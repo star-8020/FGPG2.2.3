@@ -214,6 +214,12 @@ class GearPairAnalysis:
 
     contact_ratio: float
     center_distance: float  # signed: negative for an internal pair (ISO 21771)
+    mesh_warnings: List[str] = field(default_factory=list)
+
+    @property
+    def mesh_status(self) -> str:
+        """``"OK"``, or ``"Interference"`` when a mesh check found a problem."""
+        return "OK" if not self.mesh_warnings else "Interference"
 
     @property
     def is_internal(self) -> bool:
@@ -248,6 +254,8 @@ class GearPairResult:
             "analysis": {
                 "contact_ratio": self.analysis.contact_ratio,
                 "center_distance": self.analysis.center_distance,
+                "mesh_status": self.analysis.mesh_status,
+                "mesh_warnings": list(self.analysis.mesh_warnings),
             },
             "gear1": {"undercut_status": self.gear1.undercut_status},
             "gear2": {"undercut_status": self.gear2.undercut_status},

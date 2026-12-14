@@ -59,6 +59,14 @@ def generate_gear_pair(
         tip_radius2=actual_tip('driven', p.driven.teeth),
     )
 
+    mesh_warnings = gear_math.internal_mesh_interference(
+        p.module, p.driver.teeth, p.driven.teeth,
+        p.driver.profile_shift, p.driven.profile_shift,
+        p.pressure_angle_deg, p.addendum_factor,
+        tip_radius1=actual_tip('driver', p.driver.teeth),
+        tip_radius2=actual_tip('driven', p.driven.teeth),
+    )
+
     def geometry(gear_type: str) -> GearProfileGeometry:
         profile, teeth, pitch, align, status = profiles[gear_type]
         return GearProfileGeometry(
@@ -71,7 +79,9 @@ def generate_gear_pair(
         )
 
     return GearPairResult(
-        analysis=GearPairAnalysis(contact_ratio=contact_ratio, center_distance=center_dist),
+        analysis=GearPairAnalysis(
+            contact_ratio=contact_ratio, center_distance=center_dist, mesh_warnings=mesh_warnings,
+        ),
         gear1=geometry('driver'),
         gear2=geometry('driven'),
     )

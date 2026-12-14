@@ -128,6 +128,20 @@ class TestInternalPair(unittest.TestCase):
         self.assertAlmostEqual(abs(result.analysis.center_distance), 21.0)
         self.assertAlmostEqual(result.analysis.contact_ratio, 1.9361, places=3)
 
+    def test_standard_ring_with_small_pinion_is_flagged(self):
+        # z1 = 18 with a standard 60-tooth ring: the ring tip circle (r = 29)
+        # lies just inside the circle through the pinion's interference point
+        # (r = 29.09), so the ring tip reaches below the pinion base circle.
+        result = gear_core.generate_gear_pair(_params(z2=-60, x2=0.0, x1=0.0))
+        self.assertEqual(result.analysis.mesh_status, "Interference")
+        self.assertTrue(result.analysis.mesh_warnings[0].startswith("Involute interference"))
+        self.assertEqual(result.to_dict()["analysis"]["mesh_status"], "Interference")
+        # A larger pinion, or a negative ring shift (larger ring tip circle), clears it.
+        self.assertEqual(gear_core.generate_gear_pair(
+            _params(z1=24, z2=-60, x2=0.0, x1=0.0)).analysis.mesh_status, "OK")
+        self.assertEqual(gear_core.generate_gear_pair(
+            _params(z2=-60, x2=-0.3, x1=0.0)).analysis.mesh_status, "OK")
+
 
 if __name__ == '__main__':
     unittest.main()

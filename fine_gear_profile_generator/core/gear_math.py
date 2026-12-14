@@ -117,6 +117,97 @@ def calculate_contact_ratio(
     return float(epsilon_alpha), float(center_distance)
 
 
+def internal_mesh_interference(
+    module: float,
+    z1: int,
+    z2: int,
+    x1: float,
+    x2: float,
+    alpha_deg: float,
+    a1: float = 1.0,
+    tip_radius1: Optional[float] = None,
+    tip_radius2: Optional[float] = None,
+) -> List[str]:
+    """Check an internal pair for involute and trochoid interference.
+
+    Uses the signed convention of :func:`calculate_contact_ratio` (the ring gear
+    has ``z < 0``); the gears may be given in either order.  External pairs
+    return no warnings.  The conditions are the usual ones for internal gears
+    (see e.g. KHK, *Gear Technical Reference*, internal gears):
+
+    * The ring tip circle must lie outside the ring base circle, otherwise the
+      ring has no involute at its tip.
+    * Involute interference: the ring tip must not reach past the point where
+      the line of action touches the pinion base circle, i.e.
+      ``z_p/|z_r| >= 1 - tan(alpha_a,r) / tan(alpha_w)``.
+    * Trochoid interference: when the pinion leaves the mesh its tip must not
+      cut into the ring tooth,
+      ``theta_p * z_p/|z_r| + inv(alpha_w) - inv(alpha_a,r) >= theta_r``.
+
+    Args:
+        a1: Addendum factor used for both gears (as in
+            :func:`calculate_contact_ratio`).
+        tip_radius1, tip_radius2: Optional actual tip radii, default nominal.
+
+    Returns:
+        Human readable warnings; an empty list means no interference was found.
+    """
+
+    if (z1 < 0) == (z2 < 0):
+        return []
+    if z1 < 0:  # put the pinion first
+        z1, z2, x1, x2 = z2, z1, x2, x1
+        tip_radius1, tip_radius2 = tip_radius2, tip_radius1
+
+    alpha = np.deg2rad(alpha_deg)
+    alpha_w = calculate_operating_pressure_angle(z1, z2, x1, x2, alpha_deg)
+    inv_w = inv(alpha_w)
+    zr = abs(z2)
+    centre = module * (zr - z1) / 2 * np.cos(alpha) / np.cos(alpha_w)
+    rb1 = module * z1 * np.cos(alpha) / 2
+    rb2 = module * zr * np.cos(alpha) / 2
+    ra1 = tip_radius1 if tip_radius1 is not None else tip_radius(module, z1, x1, a1)
+    ra2 = tip_radius2 if tip_radius2 is not None else tip_radius(module, z2, x2, a1)
+
+    if ra2 <= rb2:
+        return [
+            f"Involute interference: the ring gear tip circle (d = {2 * ra2:.4f}) lies inside its "
+            f"base circle (d = {2 * rb2:.4f}), so the ring has no involute at its tip. Use more "
+            f"ring teeth, a smaller ring addendum or a negative ring profile shift."
+        ]
+
+    warnings: List[str] = []
+    alpha_a1 = np.arccos(min(rb1 / ra1, 1.0))
+    alpha_a2 = np.arccos(rb2 / ra2)
+
+    if z1 / zr < 1 - np.tan(alpha_a2) / np.tan(alpha_w):
+        warnings.append(
+            "Involute interference: the ring gear tip reaches below the pinion base circle "
+            "(z1/z2 < 1 - tan(alpha_a2)/tan(alpha_w)). Reduce the ring addendum, use a negative "
+            "ring profile shift or more pinion teeth. The contact ratio shown assumes involute "
+            "contact over the full tip-to-tip path and is too high."
+        )
+
+    cos_1 = (ra2 ** 2 - ra1 ** 2 - centre ** 2) / (2 * centre * ra1)
+    cos_2 = (centre ** 2 + ra2 ** 2 - ra1 ** 2) / (2 * centre * ra2)
+    if abs(cos_1) <= 1 and abs(cos_2) <= 1:
+        theta1 = np.arccos(cos_1) + inv(alpha_a1) - inv_w
+        theta2 = np.arccos(cos_2)
+        if theta1 * z1 / zr + inv_w - inv(alpha_a2) < theta2:
+            warnings.append(
+                "Trochoid interference: the pinion tip cuts into the ring tooth as it leaves the "
+                "mesh. Increase the tooth number difference or the operating pressure angle "
+                "(profile shift)."
+            )
+    else:
+        # The tip circles do not intersect, so the teeth do not engage at all.
+        warnings.append(
+            "The tip circles of the pinion and the ring gear do not intersect, so the teeth "
+            "do not engage; check the tooth numbers and profile shifts."
+        )
+    return warnings
+
+
 def fit_tooth_tip(
     teeth: int,
     pressure_angle_deg: float,

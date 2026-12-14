@@ -204,6 +204,23 @@ docs/                     design notes
     z2 = −60 at x = 0 gives 1.9361.
   - The centre distance is shown as a positive value marked "internal".
   - Profile-shift combinations that cannot mesh raise a clear error.
+  - The mesh is checked for interference (involute interference, including a ring tip circle
+    inside the ring base circle, and trochoid interference). Any finding sets the mesh status to
+    "Interference" and is reported as a warning (GUI status line, `Warning (mesh):` lines in
+    headless mode, `mesh_warnings` in the run record). The standard pair z1 = 18 with z2 = −60
+    above is flagged: its ring tip reaches just below the pinion base circle, so the contact
+    ratio 1.9361 is too high. A ring shift of x2 = −0.3 (larger ring tip circle) or a 24-tooth pinion clears it.
+
+## Checks against published examples
+
+`tests/test_external_references.py` compares FGPG with worked examples from KHK's Gear
+Technical Reference (tables 4.3, 4.6 and 4.7) and AGMA 918-A93 (tables 2B and 8B): operating
+pressure angle, centre distance, working pitch, tip and root diameters, contact ratio and tooth
+thickness. KHK and AGMA give the profile shift of an internal gear with the opposite sign to
+FGPG. An AGMA tooth thinning Δsn corresponds to a backlash factor b = Δsn·cos α.
+
+One known difference is kept as an expected failure: KHK shortens the tips of a profile-shifted
+pair to keep the clearance at 0.25·m, and FGPG does not shorten tips yet.
 
 ## Known limitations
 

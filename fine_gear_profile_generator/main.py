@@ -106,6 +106,9 @@ def run_headless_mode(
     print(f"Contact ratio   : {analysis.contact_ratio:.4f}")
     internal = " (internal pair)" if analysis.is_internal else ""
     print(f"Center distance : {abs(analysis.center_distance):.4f} mm{internal}")
+    print(f"Mesh check      : {analysis.mesh_status}")
+    for warning in analysis.mesh_warnings:
+        print(f"Warning (mesh): {warning}")
     print(f"Gear 1 undercut : {result.gear1.undercut_status}")
     print(f"Gear 2 undercut : {result.gear2.undercut_status}")
     for label, gear in (("Gear 1", result.gear1), ("Gear 2", result.gear2)):

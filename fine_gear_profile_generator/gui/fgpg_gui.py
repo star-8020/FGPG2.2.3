@@ -357,11 +357,14 @@ class GearApp(tk.Tk):
             self.vars['contact_ratio'].set(f"{analysis.contact_ratio:.4f}")
             internal = " (internal)" if analysis.is_internal else ""
             self.vars['center_distance'].set(f"{abs(analysis.center_distance):.4f} mm{internal}")
+            run_state = "OK" if analysis.mesh_status == "OK" else "Interference, see the warnings"
             self.status_var.set(
-                f"Run: OK. Saved {base} (.png .dxf .json)\n"
+                f"Run: {run_state}. Saved {base} (.png .dxf .json)\n"
+                f"Mesh: {analysis.mesh_status}. "
                 f"G1 Undercut: {gear1.undercut_status}. G2 Undercut: {gear2.undercut_status}"
             )
-            warnings = [f"Gear 1: {n}" for n in gear1.notes] + [f"Gear 2: {n}" for n in gear2.notes]
+            warnings = ([f"Mesh: {w}" for w in analysis.mesh_warnings]
+                        + [f"Gear 1: {n}" for n in gear1.notes] + [f"Gear 2: {n}" for n in gear2.notes])
             self.warning_var.set("\n".join(f"\u26a0 {w}" for w in warnings))
             self.display_result_image(image_path)
 

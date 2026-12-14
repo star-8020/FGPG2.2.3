@@ -82,6 +82,8 @@ def write_run_record(
             "contact_ratio": result.analysis.contact_ratio,
             "center_distance_mm": abs(result.analysis.center_distance),
             "internal_pair": result.analysis.is_internal,
+            "mesh_status": result.analysis.mesh_status,
+            "mesh_warnings": list(result.analysis.mesh_warnings),
             "gear1_undercut": result.gear1.undercut_status,
             "gear2_undercut": result.gear2.undercut_status,
             "gear1_notes": result.gear1.notes,
