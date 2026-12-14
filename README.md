@@ -216,3 +216,6 @@ docs/                     design notes
 
 Lian, G. (2006). *Determining the Shaper Cut Helical Gear Fillet Profile.* Gear Technology,
 Sep/Oct 2006.
+
+The full list of sources, with where to obtain them, is in [docs/REFERENCES.md](docs/REFERENCES.md).
+The documents themselves are copyrighted and are not included in this repository.
