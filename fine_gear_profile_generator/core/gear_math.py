@@ -606,9 +606,7 @@ def solve_undercut_angles(
             raise RuntimeError(f"Undercut intersection could not be found: {message}")
         return crossing
     theta_is, theta_te = float(solution[0]), float(solution[1])
-    if crossing is not None and (
-        theta_is <= 0 or abs(theta_is - crossing[0]) > 1e-3 or abs(theta_te - crossing[1]) > 1e-3
-    ):
+    if crossing is not None and (theta_is <= 0 or abs(theta_te - crossing[1]) > 1e-3):
         # The solve jumped to another intersection (e.g. the other branch of
         # the involute): keep the sampled crossing.
         return crossing
@@ -649,7 +647,9 @@ def find_undercut_crossing(
     # > 0 where the tip round's path lies inside the tooth (undercut).
     inside = np.arctan2(y, x) - (involute_start_angle + roll - np.arctan(roll))
     best: Optional[Tuple[float, float]] = None
-    for i in np.nonzero((r[:-1] > rb) & (r[1:] > rb) & (inside[:-1] > 0) & (inside[1:] <= 0))[0]:
+    # Only the outer sample needs to lie above the base circle, so that a
+    # crossing just above it (a barely undercut tooth) is not missed.
+    for i in np.nonzero((r[1:] > rb) & (inside[:-1] > 0) & (inside[1:] <= 0))[0]:
         w = inside[i] / (inside[i] - inside[i + 1])
         theta_is = float(roll[i] + w * (roll[i + 1] - roll[i]))
         if best is None or theta_is > best[0]:
