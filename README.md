@@ -101,6 +101,15 @@ field of the mating gear.
 Lengths in `defaults` are factors of the module `m`, except the module itself and the centre
 position `x_0`, `y_0` (mm). Backlash, addendum, dedendum, `c` and `e` are shared by both gears.
 
+Allowed ranges (checked in the GUI, the headless run and parameter files; a value outside them
+stops the run with a message that names the field):
+
+- module `m` > 0 and pressure angle 0° < α < 90°;
+- addendum `a` > 0 and dedendum `d` > 0;
+- backlash `b`, hob edge radius `c` and tip edge radius `e` ≥ 0 (0 means no backlash or a sharp corner);
+- teeth: a whole number with |z| ≥ 3 (negative for an internal gear);
+- segment counts ≥ 2 (15 or more is recommended).
+
 ### Tip shortening
 
 `tip_shortening` (default `false`; GUI: *Tip Shortening* box under the mating gear; headless:
