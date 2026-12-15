@@ -192,6 +192,48 @@ def resolve_working_directory(path: str) -> str:
     return os.path.normpath(os.path.join(os.path.dirname(get_config_path()), path))
 
 
+def config_with_inputs(config_data: Dict[str, object], inputs: Dict[str, object]) -> Dict[str, object]:
+    """Return a copy of ``config_data`` with GUI-style ``inputs`` laid over its defaults.
+
+    ``inputs`` is what :func:`load_params` returns (a parameter file, an old
+    ``Inputs.dat`` or the ``inputs`` block of a result record).  Gear values use
+    the same keys as ``defaults`` in ``config.json``; the shaper cutter values
+    carry a ``shaper_`` prefix.  Keys that are not gear inputs (such as the pin
+    diameters or the working directory) are left out; values missing from
+    ``inputs`` keep the configuration default.
+    """
+
+    config = dict(config_data or {})
+    defaults = dict(config.get('defaults', {}) or {})
+    for key in FALLBACK_DEFAULTS:
+        if key != 'working_directory' and key in inputs:
+            defaults[key] = inputs[key]
+    config['defaults'] = defaults
+
+    shaper = dict(config.get('shaper_cutter_defaults', {}) or {})
+    for key in SHAPER_FALLBACK_DEFAULTS:
+        if 'shaper_' + key in inputs:
+            shaper[key] = inputs['shaper_' + key]
+    config['shaper_cutter_defaults'] = shaper
+    return config
+
+
+def pin_diameters_from_inputs(inputs: Dict[str, object]) -> Tuple[float | None, float | None]:
+    """Pin diameters for gear 1 and 2 from GUI-style ``inputs`` (blank or missing = ideal pin)."""
+
+    values = []
+    for key in ('pin_diameter_1', 'pin_diameter_2'):
+        raw = inputs.get(key)
+        if raw is None or str(raw).strip() == '':
+            values.append(None)
+            continue
+        value = float(raw)
+        if not value > 0:
+            raise ValueError(f"{key} must be positive (got {raw}).")
+        values.append(value)
+    return values[0], values[1]
+
+
 def save_params(path: str, params_dict: Dict[str, object]) -> Tuple[bool, str]:
     """Save GUI parameter values as JSON to ``path``."""
 

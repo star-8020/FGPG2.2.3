@@ -51,7 +51,19 @@ python -m fine_gear_profile_generator.main
 python -m fine_gear_profile_generator.main --headless
 python -m fine_gear_profile_generator.main --headless --fillet-method shaper_trochoid --cutter-teeth 30 --output-dir out
 python -m fine_gear_profile_generator.main --headless --tip-shortening    # see "Tip shortening" below
+python -m fine_gear_profile_generator.main --headless --params result/FGPG_..._params.json
+python -m fine_gear_profile_generator.main --headless --params result/FGPG_...json --z1 21 --x1 0.3
+python -m fine_gear_profile_generator.main --headless --module 1.5 --z1 13 --z2 -41
 ```
+
+Without `--params` a headless run uses the defaults in `config.json`. `--params FILE` reads the
+same files as the GUI's **Load**: a saved parameter file, an old `Inputs.dat` or a result
+`.json`, so a result can be run again headless (the run record of the new run holds the same
+inputs and results). Values the file does not hold come from `config.json`. The other options
+override the file: `--module`, `--z1`, `--z2`, `--x1`, `--x2`, `--fillet-method`,
+`--cutter-teeth`, `--tip-shortening`, `--pin-diameter`, `--pin-diameter-2`. A pin diameter
+saved in the file is used unless `--pin-diameter`/`--pin-diameter-2` is given, and headless
+run records now store the pin diameters too.
 
 ### Output files
 
