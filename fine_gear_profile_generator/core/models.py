@@ -38,6 +38,10 @@ class StructuredToothProfile:
     involute_radii: Optional[Tuple[float, float]] = None
 
 
+# Smallest tooth number accepted for a gear (absolute value for an internal gear).
+MIN_TEETH = 3
+
+
 @dataclass
 class GearSpec:
     """Specification for a single gear.
@@ -54,8 +58,13 @@ class GearSpec:
     def __post_init__(self) -> None:
         """Validate that the gear specification is internally consistent."""
 
-        if self.teeth == 0:
-            raise ValueError("Gear teeth count must be non-zero.")
+        if int(self.teeth) != self.teeth:
+            raise ValueError(f"Number of teeth must be a whole number, got {self.teeth!r}.")
+        if abs(self.teeth) < MIN_TEETH:
+            raise ValueError(
+                f"Number of teeth z = {self.teeth} is too small: use at least {MIN_TEETH} "
+                f"(or -{MIN_TEETH} or fewer for an internal gear)."
+            )
 
 
 @dataclass
@@ -74,8 +83,11 @@ class SegmentationSettings:
             ("edge", self.edge),
             ("root_round", self.root_round),
         ):
-            if value <= 0:
-                raise ValueError(f"Segmentation value '{name}' must be positive.")
+            if value < 2:
+                raise ValueError(
+                    f"Segment count '{name}' must be at least 2 (got {value}); "
+                    f"15 or more is recommended."
+                )
 
 
 FILLET_METHODS = ("rack_trochoid", "shaper_trochoid")
@@ -163,6 +175,15 @@ class GearPairParameters:
             raise ValueError("Module must be positive.")
         if not 0 < self.pressure_angle_deg < 90:
             raise ValueError("Pressure angle must be between 0 and 90 degrees.")
+        for label, value in (("Addendum factor a", self.addendum_factor),
+                             ("Dedendum factor d", self.dedendum_factor)):
+            if not value > 0:
+                raise ValueError(f"{label} must be positive (got {value:g}).")
+        for label, value in (("Backlash factor b", self.backlash_factor),
+                             ("Hob edge radius factor c", self.hob_edge_radius),
+                             ("Tooth edge radius factor e", self.tooth_edge_radius)):
+            if not value >= 0:
+                raise ValueError(f"{label} must not be negative (got {value:g}).")
         if self.driven_fillet_method is not None and self.driven_fillet_method not in FILLET_METHODS:
             raise ValueError(
                 f"Unknown root fillet method '{self.driven_fillet_method}' for gear 2. "

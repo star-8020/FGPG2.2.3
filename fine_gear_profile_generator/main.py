@@ -51,9 +51,9 @@ def run_headless_mode(
     print("Running in headless mode...")
 
     config_data = config_manager.load_app_config()
-    params = config_manager.get_default_gear_pair_parameters(config_data)
 
     try:
+        params = config_manager.get_default_gear_pair_parameters(config_data)
         if fillet_method is not None:
             shaper = params.shaper_cutter
             if fillet_method == 'shaper_trochoid' and shaper is None:
