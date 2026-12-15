@@ -23,6 +23,28 @@ from .io import dxf_exporter, image_exporter
 from .utils import config_manager, output_naming
 
 
+def _apply_overrides(params, overrides: dict):
+    """Apply direct command-line gear values (module, z1, z2, x1, x2) to ``params``."""
+
+    driver = params.driver
+    driven = params.driven
+    # dataclasses.replace re-runs __post_init__, so every value is validated.
+    if overrides.get('z1') is not None or overrides.get('x1') is not None:
+        driver = replace(driver,
+                         teeth=driver.teeth if overrides.get('z1') is None else overrides['z1'],
+                         profile_shift=driver.profile_shift if overrides.get('x1') is None
+                         else overrides['x1'])
+    if overrides.get('z2') is not None or overrides.get('x2') is not None:
+        driven = replace(driven,
+                         teeth=driven.teeth if overrides.get('z2') is None else overrides['z2'],
+                         profile_shift=driven.profile_shift if overrides.get('x2') is None
+                         else overrides['x2'])
+    module = params.module if overrides.get('module') is None else overrides['module']
+    if driver is params.driver and driven is params.driven and module == params.module:
+        return params
+    return replace(params, module=module, driver=driver, driven=driven)
+
+
 def run_headless_mode(
     output_dir: Optional[str] = None,
     fillet_method: Optional[str] = None,
@@ -30,8 +52,10 @@ def run_headless_mode(
     name: Optional[str] = None,
     pin_diameters: tuple = (None, None),
     tip_shortening: Optional[bool] = None,
+    params_file: Optional[str] = None,
+    overrides: Optional[dict] = None,
 ) -> int:
-    """Generate the default gear pair without a GUI.
+    """Generate a gear pair without a GUI (config.json defaults or a parameter file).
 
     Args:
         output_dir: Output directory.  Defaults to ``working_directory`` from
@@ -43,6 +67,12 @@ def run_headless_mode(
         pin_diameters: Pin (or ball) diameters in mm for gear 1 and gear 2;
             ``None`` uses the ideal pin.
         tip_shortening: Overrides ``tip_shortening`` from the configuration.
+        params_file: A parameter file, an old ``Inputs.dat`` or a result
+            ``.json`` record (the files the GUI's *Load* accepts).  Its values
+            replace the ``config.json`` defaults; values it does not hold keep
+            the defaults.  The other arguments still override it.
+        overrides: Direct gear values: ``module``, ``z1``, ``z2``, ``x1``,
+            ``x2`` (``None`` entries are ignored).  They override the file.
 
     Returns:
         Process exit code (0 on success).
@@ -53,7 +83,18 @@ def run_headless_mode(
     config_data = config_manager.load_app_config()
 
     try:
+        if params_file is not None:
+            ok, loaded = config_manager.load_params(params_file)
+            if not ok:
+                raise ValueError(loaded)
+            config_data = config_manager.config_with_inputs(config_data, loaded)
+            file_pins = config_manager.pin_diameters_from_inputs(loaded)
+            pin_diameters = tuple(
+                given if given is not None else from_file
+                for given, from_file in zip(pin_diameters, file_pins)
+            )
         params = config_manager.get_default_gear_pair_parameters(config_data)
+        params = _apply_overrides(params, overrides or {})
         if fillet_method is not None:
             shaper = params.shaper_cutter
             if fillet_method == 'shaper_trochoid' and shaper is None:
@@ -100,9 +141,12 @@ def run_headless_mode(
             filename=base + '.dxf',
         )
         record_path = os.path.join(working_dir, base + '.json')
+        record_inputs = output_naming.inputs_from_parameters(params)
+        for key, value in zip(('pin_diameter_1', 'pin_diameter_2'), pin_diameters):
+            record_inputs[key] = '' if value is None else value
         output_naming.write_run_record(
             record_path,
-            output_naming.inputs_from_parameters(params),
+            record_inputs,
             result,
             {'png': os.path.basename(image_path), 'dxf': os.path.basename(dxf_path)},
             dims,
@@ -148,8 +192,19 @@ def main(argv: Optional[list[str]] = None) -> None:
         description="A fine gear profile generator for spur and internal gears."
     )
     parser.add_argument('--headless', action='store_true',
-                        help='Run without a GUI using the defaults from config.json.')
+                        help='Run without a GUI using the defaults from config.json (or --params FILE).')
     parser.add_argument('--output-dir', help='Headless output directory.')
+    parser.add_argument('--params', metavar='FILE',
+                        help='Headless: read the gear inputs from a parameter file, an old '
+                             'Inputs.dat or a result .json (the files the GUI can Load). '
+                             'Values it does not hold come from config.json; the options '
+                             'below override it.')
+    parser.add_argument('--module', type=float, help='Headless: module m [mm].')
+    parser.add_argument('--z1', type=int, help='Headless: teeth of gear 1.')
+    parser.add_argument('--z2', type=int,
+                        help='Headless: teeth of gear 2 (negative for an internal gear).')
+    parser.add_argument('--x1', type=float, help='Headless: profile shift factor of gear 1.')
+    parser.add_argument('--x2', type=float, help='Headless: profile shift factor of gear 2.')
     parser.add_argument('--fillet-method', choices=FILLET_METHODS,
                         help='Headless: root fillet method (overrides config.json).')
     parser.add_argument('--cutter-teeth', type=int,
@@ -168,8 +223,11 @@ def main(argv: Optional[list[str]] = None) -> None:
     args = parser.parse_args(argv)
 
     if args.headless:
+        overrides = {'module': args.module, 'z1': args.z1, 'z2': args.z2,
+                     'x1': args.x1, 'x2': args.x2}
         sys.exit(run_headless_mode(args.output_dir, args.fillet_method, args.cutter_teeth, args.name,
-                                   (args.pin_diameter, args.pin_diameter_2), args.tip_shortening))
+                                   (args.pin_diameter, args.pin_diameter_2), args.tip_shortening,
+                                   args.params, overrides))
 
     try:
         import tkinter as tk
