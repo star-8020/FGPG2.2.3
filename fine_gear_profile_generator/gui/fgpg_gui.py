@@ -422,6 +422,7 @@ class GearApp(tk.Tk):
                 self.vars[key].set("\n".join(gear_dims.summary_lines(label)) or f"{label}: --")
             warnings = ([f"Mesh: {w}" for w in analysis.mesh_warnings]
                         + [f"Contact: {w}" for w in analysis.contact_warnings]
+                        + [f"Assembly: {w}" for w in analysis.assembly_warnings]
                         + [f"Gear 1: {n}" for n in gear1.notes] + [f"Gear 2: {n}" for n in gear2.notes]
                         + [f"Gear 1 inspection: {n}" for n in dims[0].notes]
                         + [f"Gear 2 inspection: {n}" for n in dims[1].notes])

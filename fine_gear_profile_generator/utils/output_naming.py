@@ -89,6 +89,7 @@ def write_run_record(
             "internal_pair": result.analysis.is_internal,
             "mesh_status": result.analysis.mesh_status,
             "mesh_warnings": list(result.analysis.mesh_warnings),
+            "assembly_warnings": list(result.analysis.assembly_warnings),
             "tip_shortening_k": result.analysis.tip_shortening,
             "gear1_undercut": result.gear1.undercut_status,
             "gear2_undercut": result.gear2.undercut_status,

@@ -248,6 +248,22 @@ docs/                     design notes (shaper fillet: fgpg_2.2.1dev_plan.md), s
     contact ratio 1.9361 is too high. A ring shift of x2 = −0.3 (larger ring tip circle) or a
     24-tooth pinion clears the interference warning, but see the contact ratio over the drawn
     flanks below.
+  - The pair is also checked for **trimming interference**, which stops the pinion from being
+    put into or taken out of the ring gear in the radial direction. The condition is eq. 5-9
+    and 5-10 of SDP/SI, *Elements of Metric Gear Technology* (KHK's article on internal ring
+    gears gives the same condition):
+    `θ1 + inv αa1 − inv αw − (z2/z1)·(θ2 + inv αa2 − inv αw) ≥ 0`, with
+    `θ1 = asin √((1 − (cos αa1/cos αa2)²) / (1 − (z1/z2)²))`,
+    `θ2 = asin √(((cos αa2/cos αa1)² − 1) / ((z2/z1)² − 1))`, `z1` the pinion and `z2` the
+    ring tooth number (both positive) and `αa1`, `αa2` the pressure angles at the tip circles.
+    When it fails, the pair has to be assembled axially. The running mesh is not affected, so
+    the mesh status stays as it is and a caution is shown instead (GUI warning text
+    `Assembly:`, headless `Warning (assembly):`, `assembly_warnings` in the run record). The
+    caution names the smallest ring tooth number that allows radial assembly with the same
+    profile shifts. Example: a 30-tooth pinion needs at least 47 ring teeth (x = 0), so
+    z = 30 / −45 is flagged and z = 30 / −47 is not. `tests/test_external_references.py`
+    reproduces SDP/SI tables 5-3a and 5-3b (smallest internal gear for a pinion cutter with
+    and without profile shift) with this condition.
 
 ## Contact ratio: nominal and over the drawn flanks
 

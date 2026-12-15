@@ -278,5 +278,60 @@ class TestDrawnFlankContact(unittest.TestCase):
         self.assertEqual(len(data['contact_warnings']), 1)
 
 
+class TestRadialAssembly(unittest.TestCase):
+    """Trimming interference: whether the pinion can be put into the ring radially."""
+
+    def test_small_tooth_difference_cannot_be_assembled_radially(self):
+        a = gear_core.generate_gear_pair(_params(z1=30, x1=0.0, z2=-45, x2=0.0)).analysis
+        self.assertEqual(len(a.assembly_warnings), 1)
+        warning = a.assembly_warnings[0]
+        self.assertTrue(warning.startswith("Trimming interference"))
+        self.assertIn("assemble the pair axially", warning)
+        self.assertIn("at least 47 ring teeth", warning)
+        # A caution about assembly only: the running mesh is still OK.
+        self.assertEqual(a.mesh_status, "OK")
+
+    def test_suggested_ring_clears_the_warning(self):
+        self.assertEqual(gear_core.generate_gear_pair(
+            _params(z1=30, x1=0.0, z2=-47, x2=0.0)).analysis.assembly_warnings, [])
+
+    def test_margin_changes_sign_at_the_limit(self):
+        self.assertLess(gear_math.trimming_margin(1, 30, -46, 0.0, 0.0, 20.0), 0.0)
+        self.assertGreater(gear_math.trimming_margin(1, 30, -47, 0.0, 0.0, 20.0), 0.0)
+
+    def test_remedies_named_in_the_warning(self):
+        base = gear_math.trimming_margin(1, 30, -45, 0.0, 0.0, 20.0)
+        # Negative ring shift (larger ring tip circle) helps, a positive pinion shift hurts,
+        # a smaller pinion tip helps.
+        self.assertGreater(gear_math.trimming_margin(1, 30, -45, 0.0, -0.3, 20.0), base)
+        self.assertLess(gear_math.trimming_margin(1, 30, -45, 0.3, 0.0, 20.0), base)
+        self.assertGreater(gear_math.trimming_margin(1, 30, -45, 0.0, 0.0, 20.0, tip_radius1=15.8),
+                           base)
+
+    def test_order_of_gears_does_not_matter(self):
+        self.assertEqual(gear_math.radial_assembly_interference(1, 30, -45, 0.0, 0.0, 20.0)[0]
+                         .replace("gear 1", "G").replace("gear 2", "R"),
+                         gear_math.radial_assembly_interference(1, -45, 30, 0.0, 0.0, 20.0)[0]
+                         .replace("gear 2", "G").replace("gear 1", "R"))
+        self.assertAlmostEqual(gear_math.trimming_margin(1, 30, -45, 0.1, -0.2, 20.0),
+                               gear_math.trimming_margin(1, -45, 30, -0.2, 0.1, 20.0))
+
+    def test_external_and_documented_pairs_have_no_warning(self):
+        for z1, x1, z2, x2 in ((18, 0.2, 36, 0.0), (18, 0.0, -60, 0.0), (18, 0.0, -60, -0.3),
+                               (24, 0.0, -60, 0.0)):
+            with self.subTest(z1=z1, z2=z2):
+                a = gear_core.generate_gear_pair(_params(z1=z1, x1=x1, z2=z2, x2=x2)).analysis
+                self.assertEqual(a.assembly_warnings, [])
+        self.assertIsNone(gear_math.trimming_margin(1, 18, 36, 0.2, 0.0, 20.0))
+
+    def test_ring_tip_inside_base_circle_is_left_to_the_mesh_check(self):
+        self.assertIsNone(gear_math.trimming_margin(1, 18, -28, 0.0, 0.0, 20.0))
+        self.assertEqual(gear_math.radial_assembly_interference(1, 18, -28, 0.0, 0.0, 20.0), [])
+
+    def test_to_dict(self):
+        data = gear_core.generate_gear_pair(_params(z1=30, x1=0.0, z2=-45, x2=0.0)).to_dict()
+        self.assertEqual(len(data['analysis']['assembly_warnings']), 1)
+
+
 if __name__ == '__main__':
     unittest.main()

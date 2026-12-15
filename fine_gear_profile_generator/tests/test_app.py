@@ -188,6 +188,7 @@ class TestParamPersistence(unittest.TestCase):
             self.assertAlmostEqual(record['results']['contact_ratio'], 1.5471, places=4)
             self.assertAlmostEqual(record['results']['contact_ratio_drawn_flanks'], 1.4784, places=4)
             self.assertEqual(record['results']['contact_warnings'], [])
+            self.assertEqual(record['results']['assembly_warnings'], [])
             self.assertEqual(record['inputs']['tip_shortening'], 'off')
             self.assertEqual(record['results']['tip_shortening_k'], 0.0)
 

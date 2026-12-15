@@ -109,6 +109,15 @@ class TestGearAppGui(unittest.TestCase):
         self.assertIn('Gear 1: Tooth tip is pointed', warning)
         self.assertIn('Gear 2: Internal gear', warning)
 
+    def test_radial_assembly_warning_is_shown(self):
+        self.app.vars['teeth_number_z'].set('30')
+        self.app.vars['offset_factor_x'].set('0')
+        self.app.vars['teeth_number_z2'].set('-45')     # small tooth difference
+        self.app.run_calculation()
+        self.assertEqual(self.errors, [])
+        self.assertIn('Assembly: Trimming interference', self.app.warning_var.get())
+        self.assertTrue(self.app.status_var.get().startswith('Run: OK'))  # mesh not affected
+
     def test_tip_shortening_checkbox(self):
         self.assertEqual(self.app.vars['tip_shortening'].get(), 'off')
         self.app.vars['teeth_number_z'].set('12')

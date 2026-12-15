@@ -333,6 +333,126 @@ def internal_mesh_interference(
     return warnings
 
 
+def trimming_margin(
+    module: float,
+    z1: int,
+    z2: int,
+    x1: float,
+    x2: float,
+    alpha_deg: float,
+    a1: float = 1.0,
+    tip_radius1: Optional[float] = None,
+    tip_radius2: Optional[float] = None,
+) -> Optional[float]:
+    """Left-hand side of the trimming interference condition of an internal pair.
+
+    Trimming interference stops the pinion from being put into or taken out of
+    the ring gear in the radial direction; the pair then has to be assembled
+    axially.  The pair can be assembled radially when (SDP/SI, *Elements of
+    Metric Gear Technology*, section 5.2 (c), eq. 5-9 and 5-10; KHK's article
+    on internal ring gears gives the same condition)::
+
+        theta1 + inv(alpha_a1) - inv(alpha_w)
+            - (z2/z1) * (theta2 + inv(alpha_a2) - inv(alpha_w)) >= 0
+
+        theta1 = asin(sqrt((1 - (cos alpha_a1 / cos alpha_a2)**2) / (1 - (z1/z2)**2)))
+        theta2 = asin(sqrt(((cos alpha_a2 / cos alpha_a1)**2 - 1) / ((z2/z1)**2 - 1)))
+
+    with ``z1`` the pinion and ``z2`` the ring tooth number (both positive here)
+    and ``alpha_a1``, ``alpha_a2`` the pressure angles at the two tip circles.
+
+    Uses the signed convention of :func:`calculate_contact_ratio`; the gears may
+    be given in either order.
+
+    Returns:
+        The margin in radians (negative means trimming interference), or
+        ``None`` for an external pair or when the condition does not apply
+        (ring tip circle inside its base circle, which
+        :func:`internal_mesh_interference` already reports, or a pinion tip
+        pressure angle not above the ring's).
+    """
+
+    if (z1 < 0) == (z2 < 0):
+        return None
+    if z1 < 0:  # put the pinion first
+        z1, z2, x1, x2 = z2, z1, x2, x1
+        tip_radius1, tip_radius2 = tip_radius2, tip_radius1
+
+    alpha = np.deg2rad(alpha_deg)
+    alpha_w = calculate_operating_pressure_angle(z1, z2, x1, x2, alpha_deg)
+    zr = abs(z2)
+    rb1 = module * z1 * np.cos(alpha) / 2
+    rb2 = module * zr * np.cos(alpha) / 2
+    ra1 = tip_radius1 if tip_radius1 is not None else tip_radius(module, z1, x1, a1)
+    ra2 = tip_radius2 if tip_radius2 is not None else tip_radius(module, z2, x2, a1)
+    if ra1 <= rb1 or ra2 <= rb2:
+        return None
+
+    alpha_a1 = np.arccos(rb1 / ra1)
+    alpha_a2 = np.arccos(rb2 / ra2)
+    ratio = np.cos(alpha_a1) / np.cos(alpha_a2)
+    if ratio >= 1.0:
+        return None
+    theta1 = np.arcsin(min(np.sqrt((1 - ratio ** 2) / (1 - (z1 / zr) ** 2)), 1.0))
+    theta2 = np.arcsin(min(np.sqrt((1 / ratio ** 2 - 1) / ((zr / z1) ** 2 - 1)), 1.0))
+    inv_w = inv(alpha_w)
+    return float(theta1 + inv(alpha_a1) - inv_w - zr / z1 * (theta2 + inv(alpha_a2) - inv_w))
+
+
+def radial_assembly_interference(
+    module: float,
+    z1: int,
+    z2: int,
+    x1: float,
+    x2: float,
+    alpha_deg: float,
+    a1: float = 1.0,
+    tip_radius1: Optional[float] = None,
+    tip_radius2: Optional[float] = None,
+) -> List[str]:
+    """Check whether an internal pair can be assembled radially.
+
+    Returns a warning when :func:`trimming_margin` is negative.  Trimming
+    interference does not affect the running mesh: the pair still works when it
+    is assembled axially, so this is a caution about assembly only.  The
+    warning names the smallest ring tooth number (same profile shifts and tip
+    radius of the pinion) that would allow radial assembly.
+
+    Returns:
+        Human readable warnings; empty for an external pair or when the pair
+        can be assembled radially.
+    """
+
+    margin = trimming_margin(module, z1, z2, x1, x2, alpha_deg, a1, tip_radius1, tip_radius2)
+    if margin is None or margin >= 0:
+        return []
+
+    labels = ("gear 1", "gear 2")
+    if z1 < 0:  # put the pinion first
+        z1, z2, x1, x2 = z2, z1, x2, x1
+        tip_radius1, tip_radius2 = tip_radius2, tip_radius1
+        labels = labels[::-1]
+
+    remedy = "use more ring teeth"
+    for teeth in range(abs(z2) + 1, abs(z2) + 201):
+        try:
+            # The ring tip radius follows its tooth number, so the given ring tip is not reused.
+            m = trimming_margin(module, z1, -teeth, x1, x2, alpha_deg, a1, tip_radius1, None)
+        except ValueError:
+            continue
+        if m is not None and m >= 0:
+            remedy = f"use at least {teeth} ring teeth (same profile shifts)"
+            break
+
+    return [
+        f"Trimming interference: the pinion ({labels[0]}) cannot be put into or taken out of "
+        f"the ring gear ({labels[1]}) in the radial direction (margin {margin:.4f} rad < 0); "
+        f"assemble the pair axially. The running mesh is not affected. For radial assembly "
+        f"{remedy}; a negative ring profile shift (larger ring tip circle) or a smaller pinion "
+        f"tip also helps."
+    ]
+
+
 def fit_tooth_tip(
     teeth: int,
     pressure_angle_deg: float,
