@@ -77,6 +77,25 @@ class SegmentationSettings:
 FILLET_METHODS = ("rack_trochoid", "shaper_trochoid")
 
 
+def parse_flag(value: object) -> bool:
+    """Read an on/off setting from config, GUI or parameter files.
+
+    Accepts booleans and the strings ``on``/``off``, ``true``/``false``,
+    ``yes``/``no`` and ``1``/``0`` (any case).  ``None`` and ``""`` are off.
+    """
+
+    if isinstance(value, bool):
+        return value
+    if value is None:
+        return False
+    text = str(value).strip().lower()
+    if text in ("on", "true", "yes", "1"):
+        return True
+    if text in ("off", "false", "no", "0", ""):
+        return False
+    raise ValueError(f"Expected on or off, got {value!r}.")
+
+
 @dataclass
 class ShaperCutterParameters:
     """Pinion-type shaper cutter used by the ``shaper_trochoid`` fillet method.
@@ -126,6 +145,10 @@ class GearPairParameters:
     root_fillet_method: str = "rack_trochoid"
     shaper_cutter: Optional[ShaperCutterParameters] = None
     driven_fillet_method: Optional[str] = None  # None = same as root_fillet_method
+    # Shorten the tips of a profile-shifted external pair so that the clearance
+    # stays (d - a) * m (KHK / ISO 21771 "tip shortening").  Off by default, so
+    # existing results are unchanged.
+    tip_shortening: bool = False
     center_x: float = 0.0
     center_y: float = 0.0
 
@@ -176,6 +199,7 @@ class GearPairParameters:
             "Y_0": self.center_y,
             "FILLET_METHOD": self.root_fillet_method,
             "FILLET_METHOD_2": self.driven_fillet_method,
+            "TIP_SHORTENING": self.tip_shortening,
         }
 
     @classmethod
@@ -203,6 +227,7 @@ class GearPairParameters:
             segmentation=segmentation,
             root_fillet_method=str(params.get("FILLET_METHOD", "rack_trochoid")),
             driven_fillet_method=params.get("FILLET_METHOD_2"),
+            tip_shortening=parse_flag(params.get("TIP_SHORTENING", False)),
             center_x=float(params.get("X_0", 0.0)),
             center_y=float(params.get("Y_0", 0.0)),
         )
@@ -215,6 +240,7 @@ class GearPairAnalysis:
     contact_ratio: float
     center_distance: float  # signed: negative for an internal pair (ISO 21771)
     mesh_warnings: List[str] = field(default_factory=list)
+    tip_shortening: float = 0.0  # k (x m) taken off both tips; 0 when not applied
 
     @property
     def mesh_status(self) -> str:
@@ -256,6 +282,7 @@ class GearPairResult:
                 "center_distance": self.analysis.center_distance,
                 "mesh_status": self.analysis.mesh_status,
                 "mesh_warnings": list(self.analysis.mesh_warnings),
+                "tip_shortening": self.analysis.tip_shortening,
             },
             "gear1": {"undercut_status": self.gear1.undercut_status},
             "gear2": {"undercut_status": self.gear2.undercut_status},

@@ -16,7 +16,7 @@ except ImportError:
     PIL_AVAILABLE = False
 
 from ..core import gear_core, inspection
-from ..core.models import FILLET_METHODS, GearPairParameters, GearSpec, SegmentationSettings
+from ..core.models import FILLET_METHODS, GearPairParameters, GearSpec, SegmentationSettings, parse_flag
 from ..io import dxf_exporter, image_exporter
 from ..utils import config_manager, output_naming
 
@@ -181,6 +181,13 @@ class GearApp(tk.Tk):
         combo.grid(row=row_index, column=1, columnspan=2, padx=5, sticky="w")
         combo.bind("<<ComboboxSelected>>", self._toggle_shaper_widgets)
 
+        # A pair setting: shortens both tips of a profile-shifted external pair.
+        var = tk.StringVar(value='on' if parse_flag(self.defaults.get('tip_shortening')) else 'off')
+        self.vars['tip_shortening'] = var
+        ttk.Checkbutton(frame, text="Tip Shortening (keep clearance (d-a)·m)", variable=var,
+                        onvalue='on', offvalue='off').grid(
+            row=row_index + 1, column=0, columnspan=3, sticky="w", pady=2)
+
     def create_analysis_widgets(self, parent: ttk.Frame) -> None:
         """Create static fields for presenting calculation results."""
 
@@ -196,6 +203,9 @@ class GearApp(tk.Tk):
         ttk.Label(frame, text="Center Distance:").grid(row=1, column=0, sticky="w")
         self.vars['center_distance'] = tk.StringVar(value="--")
         ttk.Label(frame, textvariable=self.vars['center_distance']).grid(row=1, column=1, sticky="w")
+        ttk.Label(frame, text="Tip Shortening:").grid(row=2, column=0, sticky="w")
+        self.vars['tip_shortening_k'] = tk.StringVar(value="--")
+        ttk.Label(frame, textvariable=self.vars['tip_shortening_k']).grid(row=2, column=1, sticky="w")
 
     def create_graphics_widgets(self, parent: ttk.Frame) -> None:
         """Create widgets for graphics and miscellaneous settings."""
@@ -334,6 +344,7 @@ class GearApp(tk.Tk):
                 root_fillet_method=root_fillet_method,
                 shaper_cutter=shaper_params,
                 driven_fillet_method=driven_method,
+                tip_shortening=parse_flag(self.vars['tip_shortening'].get()),
             )
             return params
         except (ValueError, KeyError) as error:
@@ -395,6 +406,8 @@ class GearApp(tk.Tk):
             self.vars['contact_ratio'].set(f"{analysis.contact_ratio:.4f}")
             internal = " (internal)" if analysis.is_internal else ""
             self.vars['center_distance'].set(f"{abs(analysis.center_distance):.4f} mm{internal}")
+            self.vars['tip_shortening_k'].set(
+                f"k = {analysis.tip_shortening:.4f} (x m)" if params.tip_shortening else "off")
             run_state = "OK" if analysis.mesh_status == "OK" else "Interference, see the warnings"
             self.status_var.set(
                 f"Run: {run_state}. Saved {base} (.png .dxf .json)\n"
@@ -421,7 +434,8 @@ class GearApp(tk.Tk):
     def _ui_values(self) -> Dict[str, str]:
         """Current input values (without results and the working directory)."""
         # results, not inputs
-        skip = {'working_directory', 'contact_ratio', 'center_distance', *INSPECTION_RESULTS}
+        skip = {'working_directory', 'contact_ratio', 'center_distance', 'tip_shortening_k',
+                *INSPECTION_RESULTS}
         return {key: var.get() for key, var in self.vars.items() if key not in skip}
 
     def open_working_directory(self) -> None:

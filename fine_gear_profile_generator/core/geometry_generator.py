@@ -83,6 +83,14 @@ def generate_tooth_profile(
                      "the rack fillet is used.")
         method = 'rack_trochoid'
 
+    if params.tip_shortening:
+        # Same k for both gears of an external pair (0 for internal pairs).
+        addendum_calc -= gear_math.tip_shortening_factor(
+            params.driver.teeth, params.driven.teeth,
+            params.driver.profile_shift, params.driven.profile_shift,
+            params.pressure_angle_deg,
+        )
+
     # Narrow or pointed tips: shrink the tip round / top the tip instead of
     # producing a folded outline.
     addendum_calc, tooth_edge_calc, tip_notes = gear_math.fit_tooth_tip(

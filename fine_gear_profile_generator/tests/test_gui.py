@@ -108,6 +108,22 @@ class TestGearAppGui(unittest.TestCase):
         self.assertIn('Gear 1: Tooth tip is pointed', warning)
         self.assertIn('Gear 2: Internal gear', warning)
 
+    def test_tip_shortening_checkbox(self):
+        self.assertEqual(self.app.vars['tip_shortening'].get(), 'off')
+        self.app.vars['teeth_number_z'].set('12')
+        self.app.vars['offset_factor_x'].set('0.6')
+        self.app.vars['teeth_number_z2'].set('24')
+        self.app.vars['offset_factor_x2'].set('0.36')
+        self.app.run_calculation()
+        self.assertEqual(self.app.vars['contact_ratio'].get(), '1.3478')
+        self.assertEqual(self.app.vars['tip_shortening_k'].get(), 'off')
+        self.app.vars['tip_shortening'].set('on')
+        self.app.run_calculation()
+        self.assertEqual(self.errors, [])
+        self.assertEqual(self.app.vars['contact_ratio'].get(), '1.2021')
+        self.assertEqual(self.app.vars['tip_shortening_k'].get(), 'k = 0.1267 (x m)')
+        self.assertEqual(self.app._ui_values()['tip_shortening'], 'on')
+
     def test_gear2_fillet_method(self):
         self.app.vars['root_fillet_method_2'].set('shaper_trochoid')
         self.app._toggle_shaper_widgets()

@@ -41,12 +41,13 @@ from fine_gear_profile_generator.core.models import (
 ALPHA = np.deg2rad(20.0)
 
 
-def _pair(module, z1, x1, z2, x2, backlash=0.0, involute_points=60):
+def _pair(module, z1, x1, z2, x2, backlash=0.0, involute_points=60, tip_shortening=False):
     return GearPairParameters(
         module=module, pressure_angle_deg=20.0, backlash_factor=backlash,
         addendum_factor=1.0, dedendum_factor=1.25, hob_edge_radius=0.2, tooth_edge_radius=0.1,
         driver=GearSpec(z1, x1), driven=GearSpec(z2, x2),
         segmentation=SegmentationSettings(involute_points, 20, 50),
+        tip_shortening=tip_shortening,
     )
 
 
@@ -103,15 +104,20 @@ class TestKHKProfileShiftedSpurPair(unittest.TestCase):
         self.assertAlmostEqual(2 * _radius_range(self.result.gear1.profile)[0], 32.100, places=3)
         self.assertAlmostEqual(2 * _radius_range(self.result.gear2.profile)[0], 66.660, places=3)
 
-    @unittest.expectedFailure
-    def test_tip_diameters(self):
-        # Known difference, kept visible on purpose: KHK shortens the tips by
-        # (x1 + x2 - y)*m so that the clearance stays 0.25*m, giving 44.840 and
-        # 79.400.  FGPG uses the nominal tip d + 2*(1 + x)*m (45.600 and 80.160)
-        # and has no tip shortening yet, so the mesh clearance here is only
-        # about 0.12*m.  Remove the decorator once tip shortening exists.
-        self.assertAlmostEqual(2 * _radius_range(self.result.gear1.profile)[1], 44.840, places=3)
-        self.assertAlmostEqual(2 * _radius_range(self.result.gear2.profile)[1], 79.400, places=3)
+    def test_tip_diameters_with_tip_shortening(self):
+        # KHK shortens the tips by (x1 + x2 - y)*m so that the clearance stays
+        # 0.25*m.  FGPG does the same when tip_shortening is on.
+        result = gear_core.generate_gear_pair(_pair(3, 12, 0.6, 24, 0.36, tip_shortening=True))
+        self.assertAlmostEqual(2 * _radius_range(result.gear1.profile)[1], 44.840, places=3)
+        self.assertAlmostEqual(2 * _radius_range(result.gear2.profile)[1], 79.400, places=3)
+        # KHK: y = 0.8333, so k = 0.6 + 0.36 - 0.8333 = 0.1267.
+        self.assertAlmostEqual(result.analysis.tip_shortening, 0.1267, places=4)
+
+    def test_tip_diameters_without_tip_shortening(self):
+        # Off by default: nominal tips d + 2*(1 + x)*m, clearance only about 0.12*m.
+        self.assertAlmostEqual(2 * _radius_range(self.result.gear1.profile)[1], 45.600, places=3)
+        self.assertAlmostEqual(2 * _radius_range(self.result.gear2.profile)[1], 80.160, places=3)
+        self.assertEqual(self.result.analysis.tip_shortening, 0.0)
 
     def test_no_mesh_warnings(self):
         self.assertEqual(self.result.analysis.mesh_status, "OK")
@@ -148,6 +154,13 @@ class TestKHKProfileShiftedInternalPair(unittest.TestCase):
         ring_tip, ring_root = _radius_range(self.result.gear2.profile)
         self.assertAlmostEqual(2 * ring_tip, 69.096, places=3)
         self.assertAlmostEqual(2 * ring_root, 82.596, places=3)
+
+    def test_tip_shortening_does_not_apply_to_internal_pairs(self):
+        # KHK Table 4.6 gives the nominal tips for the internal pair.
+        result = gear_core.generate_gear_pair(_pair(3, 16, 0.0, -24, -0.516, tip_shortening=True))
+        self.assertAlmostEqual(2 * _radius_range(result.gear1.profile)[1], 54.000, places=3)
+        self.assertAlmostEqual(2 * _radius_range(result.gear2.profile)[0], 69.096, places=3)
+        self.assertEqual(result.analysis.tip_shortening, 0.0)
 
     def test_inverse_example(self):
         # KHK Table 4.7: the same pair with a ring shift of +0.5 (KHK sign).
