@@ -58,6 +58,15 @@ class TestModelsAndConfig(unittest.TestCase):
         params = config_manager.get_default_gear_pair_parameters(config)
         gear_core.generate_gear_pair(params)
 
+    def test_tip_shortening_from_config(self):
+        self.assertFalse(config_manager.get_default_gear_pair_parameters({}).tip_shortening)
+        for value, expected in ((True, True), ('on', True), ('off', False), (False, False)):
+            params = config_manager.get_default_gear_pair_parameters(
+                {'defaults': {'tip_shortening': value}})
+            self.assertEqual(params.tip_shortening, expected, value)
+        with self.assertRaises(ValueError):
+            config_manager.get_default_gear_pair_parameters({'defaults': {'tip_shortening': 'maybe'}})
+
     def test_relative_working_directory_resolves_to_project_root(self):
         resolved = config_manager.resolve_working_directory('./result/')
         self.assertEqual(os.path.dirname(resolved), os.path.dirname(config_manager.get_config_path()))
@@ -117,6 +126,18 @@ class TestHeadless(unittest.TestCase):
         code, _, _ = self._run('shaper_trochoid', 2)  # invalid cutter
         self.assertEqual(code, 1)
 
+    def test_headless_tip_shortening_flag(self):
+        with tempfile.TemporaryDirectory() as tmp, mock.patch('sys.stdout'):
+            with self.assertRaises(SystemExit) as ctx:
+                fgpg_main.main(['--headless', '--output-dir', tmp, '--name', 'ts', '--tip-shortening'])
+            self.assertEqual(ctx.exception.code, 0)
+            with open(os.path.join(tmp, 'ts.json'), encoding='utf-8') as f:
+                record = json.load(f)
+        self.assertEqual(record['inputs']['tip_shortening'], 'on')
+        # Default pair z = 18 (x = 0.2) / 36 (x = 0): k = 0.0052.
+        self.assertAlmostEqual(record['results']['tip_shortening_k'], 0.0052, places=4)
+        self.assertAlmostEqual(record['results']['contact_ratio'], 1.5401, places=4)
+
     def test_main_does_not_need_tkinter_for_headless(self):
         with mock.patch.dict('sys.modules', {'tkinter': None}):
             with self.assertRaises(SystemExit) as ctx, tempfile.TemporaryDirectory() as tmp, \
@@ -165,6 +186,8 @@ class TestParamPersistence(unittest.TestCase):
                 record = json.load(f)
             self.assertEqual(record['files'], {'png': 'run1.png', 'dxf': 'run1.dxf'})
             self.assertAlmostEqual(record['results']['contact_ratio'], 1.5471, places=4)
+            self.assertEqual(record['inputs']['tip_shortening'], 'off')
+            self.assertEqual(record['results']['tip_shortening_k'], 0.0)
 
 
 class TestOutputNaming(unittest.TestCase):

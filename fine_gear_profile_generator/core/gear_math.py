@@ -117,6 +117,34 @@ def calculate_contact_ratio(
     return float(epsilon_alpha), float(center_distance)
 
 
+def tip_shortening_factor(
+    z1: int,
+    z2: int,
+    x1: float,
+    x2: float,
+    alpha_deg: float,
+) -> float:
+    """Tip shortening coefficient ``k`` of a profile-shifted external pair.
+
+    Profile shift moves the gears apart by ``y*m`` (centre distance
+    modification) but lengthens each tip by ``x*m``.  When ``x1 + x2 > y`` the
+    clearance between a tip and the mating root falls below the nominal
+    ``(d - a)*m``.  Shortening both tips by ``k*m`` with ``k = x1 + x2 - y``
+    restores it (KHK, *Gear Technical Reference*, Table 4.3; ISO 21771).  ``k``
+    is never negative for an external pair.
+
+    Internal pairs return 0: KHK does not shorten the tips of internal gears,
+    and their tip conditions are checked by :func:`internal_mesh_interference`.
+    """
+
+    if z1 <= 0 or z2 <= 0:
+        return 0.0
+    alpha = np.deg2rad(alpha_deg)
+    alpha_w = calculate_operating_pressure_angle(z1, z2, x1, x2, alpha_deg)
+    y = (z1 + z2) / 2 * (np.cos(alpha) / np.cos(alpha_w) - 1)
+    return float(max(x1 + x2 - y, 0.0))
+
+
 def internal_mesh_interference(
     module: float,
     z1: int,

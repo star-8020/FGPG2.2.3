@@ -14,12 +14,14 @@ from fine_gear_profile_generator.core.models import (
 )
 
 
-def _params(z1=18, x1=0.2, z2=36, x2=0.0, e=0.1, method='rack_trochoid', seg=15):
+def _params(z1=18, x1=0.2, z2=36, x2=0.0, e=0.1, method='rack_trochoid', seg=15,
+            tip_shortening=False):
     return GearPairParameters(
         module=1.0, pressure_angle_deg=20.0, backlash_factor=0.05, addendum_factor=1.0,
         dedendum_factor=1.25, hob_edge_radius=0.2, tooth_edge_radius=e,
         driver=GearSpec(z1, x1), driven=GearSpec(z2, x2),
         segmentation=SegmentationSettings(seg, 15, 15), root_fillet_method=method,
+        tip_shortening=tip_shortening,
     )
 
 
@@ -141,6 +143,52 @@ class TestInternalPair(unittest.TestCase):
             _params(z1=24, z2=-60, x2=0.0, x1=0.0)).analysis.mesh_status, "OK")
         self.assertEqual(gear_core.generate_gear_pair(
             _params(z2=-60, x2=-0.3, x1=0.0)).analysis.mesh_status, "OK")
+
+
+class TestTipShortening(unittest.TestCase):
+
+    def test_clearance_is_restored(self):
+        for z1, x1, z2, x2 in ((12, 0.6, 24, 0.36), (18, 0.2, 36, 0.0), (12, 0.5, 20, 0.5),
+                               (30, -0.3, 40, 0.0)):
+            with self.subTest(z1=z1, x1=x1, z2=z2, x2=x2):
+                result = gear_core.generate_gear_pair(_params(z1, x1, z2, x2, tip_shortening=True))
+                a = result.analysis.center_distance
+                tip1, tip2 = result.gear1.profile.tip_radius, result.gear2.profile.tip_radius
+                root1, root2 = z1 / 2 - 1.25 + x1, z2 / 2 - 1.25 + x2
+                self.assertAlmostEqual(a - tip1 - root2, 0.25, places=10)
+                self.assertAlmostEqual(a - tip2 - root1, 0.25, places=10)
+
+    def test_no_change_when_shift_sum_is_zero(self):
+        self.assertAlmostEqual(gear_math.tip_shortening_factor(18, 36, 0.3, -0.3, 20.0), 0.0, places=12)
+        self.assertAlmostEqual(gear_math.tip_shortening_factor(18, 36, 0.0, 0.0, 20.0), 0.0, places=12)
+
+    def test_factor_is_never_negative(self):
+        for x1 in (-0.5, -0.2, 0.0, 0.3, 0.8):
+            self.assertGreaterEqual(gear_math.tip_shortening_factor(20, 40, x1, 0.0, 20.0), 0.0)
+
+    def test_internal_pairs_are_not_shortened(self):
+        self.assertEqual(gear_math.tip_shortening_factor(18, -60, 0.2, 0.0, 20.0), 0.0)
+        self.assertEqual(gear_math.tip_shortening_factor(-60, 18, 0.0, 0.2, 20.0), 0.0)
+
+    def test_off_by_default_and_outputs_unchanged(self):
+        self.assertFalse(_params().tip_shortening)
+        off = gear_core.generate_gear_pair(_params(12, 0.6, 24, 0.36))
+        self.assertAlmostEqual(off.gear1.profile.tip_radius, 7.6, places=12)
+        self.assertAlmostEqual(off.analysis.contact_ratio, 1.3478, places=4)
+
+    def test_contact_ratio_uses_the_shortened_tips(self):
+        result = gear_core.generate_gear_pair(_params(12, 0.6, 24, 0.36, tip_shortening=True))
+        self.assertAlmostEqual(result.analysis.contact_ratio, 1.2021, places=4)
+        eps, _ = gear_math.calculate_contact_ratio(
+            1, 12, 24, 0.6, 0.36, 20.0,
+            tip_radius1=result.gear1.profile.tip_radius, tip_radius2=result.gear2.profile.tip_radius)
+        self.assertAlmostEqual(result.analysis.contact_ratio, eps, places=12)
+
+    def test_dict_round_trip(self):
+        data = _params(tip_shortening=True).to_calculation_dict()
+        self.assertTrue(GearPairParameters.from_dict(data).tip_shortening)
+        data.pop('TIP_SHORTENING')
+        self.assertFalse(GearPairParameters.from_dict(data).tip_shortening)
 
 
 if __name__ == '__main__':

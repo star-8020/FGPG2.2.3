@@ -28,6 +28,7 @@ def run_headless_mode(
     fillet_method: Optional[str] = None,
     cutter_teeth: Optional[int] = None,
     name: Optional[str] = None,
+    tip_shortening: Optional[bool] = None,
 ) -> int:
     """Generate the default gear pair without a GUI.
 
@@ -38,6 +39,7 @@ def run_headless_mode(
         cutter_teeth: Overrides the shaper cutter tooth count.
         name: Base name of the output files.  By default a unique name with the
             gear data and a time stamp is used, so earlier results are kept.
+        tip_shortening: Overrides ``tip_shortening`` from the configuration.
 
     Returns:
         Process exit code (0 on success).
@@ -56,6 +58,8 @@ def run_headless_mode(
                     config_manager.get_shaper_defaults(config_data)
                 )
             params = replace(params, root_fillet_method=fillet_method, shaper_cutter=shaper)
+        if tip_shortening is not None:
+            params = replace(params, tip_shortening=tip_shortening)
         if cutter_teeth is not None:
             base = params.shaper_cutter or ShaperCutterParameters()
             # dataclasses.replace re-runs __post_init__, so the value is validated.
@@ -106,6 +110,8 @@ def run_headless_mode(
     print(f"Contact ratio   : {analysis.contact_ratio:.4f}")
     internal = " (internal pair)" if analysis.is_internal else ""
     print(f"Center distance : {abs(analysis.center_distance):.4f} mm{internal}")
+    if params.tip_shortening:
+        print(f"Tip shortening  : k = {analysis.tip_shortening:.4f} (x m), both tips")
     print(f"Mesh check      : {analysis.mesh_status}")
     for warning in analysis.mesh_warnings:
         print(f"Warning (mesh): {warning}")
@@ -133,6 +139,9 @@ def main(argv: Optional[list[str]] = None) -> None:
                         help='Headless: root fillet method (overrides config.json).')
     parser.add_argument('--cutter-teeth', type=int,
                         help='Headless: shaper cutter tooth count (overrides config.json).')
+    parser.add_argument('--tip-shortening', action=argparse.BooleanOptionalAction, default=None,
+                        help='Headless: shorten the tips of a profile-shifted external pair so the '
+                             'clearance stays (d - a)*m (overrides config.json).')
     parser.add_argument('--name',
                         help='Headless: base name of the output files '
                              '(default: gear data + time stamp, never overwrites).')
@@ -140,7 +149,8 @@ def main(argv: Optional[list[str]] = None) -> None:
     args = parser.parse_args(argv)
 
     if args.headless:
-        sys.exit(run_headless_mode(args.output_dir, args.fillet_method, args.cutter_teeth, args.name))
+        sys.exit(run_headless_mode(args.output_dir, args.fillet_method, args.cutter_teeth, args.name,
+                                   args.tip_shortening))
 
     try:
         import tkinter as tk

@@ -50,6 +50,7 @@ python -m fine_gear_profile_generator.main
 ```bash
 python -m fine_gear_profile_generator.main --headless
 python -m fine_gear_profile_generator.main --headless --fillet-method shaper_trochoid --cutter-teeth 30 --output-dir out
+python -m fine_gear_profile_generator.main --headless --tip-shortening    # see "Tip shortening" below
 ```
 
 ### Output files
@@ -99,6 +100,25 @@ field of the mating gear.
 
 Lengths in `defaults` are factors of the module `m`, except the module itself and the centre
 position `x_0`, `y_0` (mm). Backlash, addendum, dedendum, `c` and `e` are shared by both gears.
+
+### Tip shortening
+
+`tip_shortening` (default `false`; GUI: *Tip Shortening* box under the mating gear; headless:
+`--tip-shortening` / `--no-tip-shortening`) shortens both tips of a profile-shifted external pair.
+
+Profile shift moves the gears apart by `y·m` but lengthens each tip by `x·m`. When
+`x1 + x2 > y`, a tip comes closer to the mating root than the nominal clearance `(d − a)·m`
+(0.25·m for the default factors). With the option on, both tips are reduced by `k·m`, with
+`k = x1 + x2 − y`, which restores that clearance (KHK Gear Technical Reference, table 4.3;
+ISO 21771). The contact ratio then uses the shortened tips. `k` is 0 when `x1 + x2 = 0` and is
+never negative, so a pair without profile shift is unchanged. Internal pairs are not shortened.
+
+The value of `k` is shown in the GUI analysis panel, in the headless output and as
+`tip_shortening_k` in the run record. Example: z = 12 / 24 with x = 0.6 / 0.36 (KHK table 4.3)
+gives k = 0.1267, tip diameters 44.840 / 79.400 mm at m = 3, and a contact ratio of 1.2021
+instead of 1.3478. The default pair z = 18 / 36 with x = 0.2 / 0 gives k = 0.0052.
+
+Without the option, the same tips can be had by entering an addendum factor of `a = 1 − k`.
 
 ### Backlash `b`
 
@@ -234,8 +254,9 @@ pressure angle, centre distance, working pitch, tip and root diameters, contact 
 thickness. KHK and AGMA give the profile shift of an internal gear with the opposite sign to
 FGPG. An AGMA tooth thinning Δsn corresponds to a backlash factor b = Δsn·cos α.
 
-One known difference is kept as an expected failure: KHK shortens the tips of a profile-shifted
-pair to keep the clearance at 0.25·m, and FGPG does not shorten tips yet.
+KHK shortens the tips of a profile-shifted pair to keep the clearance at 0.25·m. FGPG matches its
+tip diameters (44.840 and 79.400 mm in table 4.3) when tip shortening is switched on, and gives the
+nominal tips (45.600 and 80.160 mm) when it is off, which is the default.
 
 ## Known limitations
 

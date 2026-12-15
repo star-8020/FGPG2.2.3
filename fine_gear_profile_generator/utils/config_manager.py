@@ -11,6 +11,7 @@ from ..core.models import (
     GearSpec,
     SegmentationSettings,
     ShaperCutterParameters,
+    parse_flag,
 )
 
 DEFAULT_CONFIG_FILENAME = 'config.json'
@@ -34,6 +35,7 @@ FALLBACK_DEFAULTS = {
     'seg_root_r': 15,
     'root_fillet_method': 'rack_trochoid',
     'root_fillet_method_2': None,
+    'tip_shortening': False,
     'working_directory': './result/',
 }
 
@@ -157,6 +159,7 @@ def get_default_gear_pair_parameters(config_data: Dict[str, object] | None = Non
         root_fillet_method=root_fillet_method,
         shaper_cutter=shaper_cutter_params,
         driven_fillet_method=driven_method,
+        tip_shortening=parse_flag(defaults.get('tip_shortening', False)),
         center_x=float(defaults.get('x_0', FALLBACK_DEFAULTS['x_0'])),
         center_y=float(defaults.get('y_0', FALLBACK_DEFAULTS['y_0'])),
     )
