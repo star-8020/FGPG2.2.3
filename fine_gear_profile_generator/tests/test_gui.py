@@ -62,6 +62,22 @@ class TestGearAppGui(unittest.TestCase):
         self.app._toggle_shaper_widgets()
         self.assertFalse(self.app.shaper_frame.grid_info())
 
+    def test_mating_fillet_option(self):
+        self.assertEqual(self.app.vars['mating_allowance'].get(), '0.05')
+        self.assertFalse(self.app.mating_allowance_widgets[1].grid_info())
+        self.app.vars['root_fillet_method'].set('mating_optimized')
+        self.app._toggle_shaper_widgets()
+        self.assertTrue(self.app.mating_allowance_widgets[1].grid_info())
+        self.assertFalse(self.app.shaper_frame.grid_info())
+        self.app.run_calculation()
+        self.assertEqual(self.errors, [])
+        self.assertTrue(self.app.status_var.get().startswith("Run: OK"))
+        self.assertIn("Gear 1 fillet: rho_f", self.app.warning_var.get())
+        self.assertEqual(self.app.vars['contact_ratio_drawn'].get(), "1.4784")
+        self.app.vars['mating_allowance'].set('-1')
+        self.app.run_calculation()
+        self.assertEqual(len(self.errors), 1)
+
     def test_invalid_input_shows_error(self):
         self.app.vars['root_fillet_method'].set('shaper_trochoid')
         self.app.vars['shaper_n0'].set('3')

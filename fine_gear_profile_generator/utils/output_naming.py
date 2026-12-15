@@ -32,6 +32,8 @@ def describe_parameters(params: GearPairParameters) -> str:
         if method_name == 'shaper_trochoid':
             teeth = params.shaper_cutter.teeth if params.shaper_cutter else 50
             return f"shaper-n{teeth}"
+        if method_name == 'mating_optimized':
+            return "mating"
         return "rack"
 
     method = short(params.fillet_method_for('driver'))
@@ -98,6 +100,23 @@ def write_run_record(
         },
         "files": files,
     }
+    for key, gear in (("gear1_fillet", result.gear1), ("gear2_fillet", result.gear2)):
+        info = gear.fillet_info
+        if info is not None:
+            record["results"][key] = {
+                "fillet_radius_mm": info.fillet_radius,
+                "full_root_radius": info.full_root_radius,
+                "root_form_diameter_mm": info.form_diameter,
+                "sap_diameter_mm": info.sap_diameter,
+                "sap_diameter_at_min_centre_distance_mm": info.sap_diameter_min,
+                "form_over_dimension_mm": info.form_over_dimension,
+                "root_diameter_mm": info.root_diameter,
+                "nominal_root_diameter_mm": info.nominal_root_diameter,
+                "centre_distance_allowance_mm": info.allowance,
+                "tip_clearance_mm": info.tip_clearance,
+                "YF_YS": info.strength,
+                "YF_YS_rack_fillet": info.rack_strength,
+            }
     if inspection is not None:
         record["results"]["gear1_inspection"] = inspection[0].to_dict()
         record["results"]["gear2_inspection"] = inspection[1].to_dict()
@@ -121,6 +140,7 @@ def inputs_from_parameters(params: GearPairParameters) -> Dict[str, object]:
         'root_fillet_method': params.root_fillet_method,
         'root_fillet_method_2': params.driven_fillet_method or 'same as gear 1',
         'tip_shortening': 'on' if params.tip_shortening else 'off',
+        'mating_allowance': params.mating_allowance,
         'teeth_number_z2': params.driven.teeth,
         'offset_factor_x2': params.driven.profile_shift,
         'x_0': params.center_x,

@@ -36,6 +36,62 @@ class StructuredToothProfile:
     # involute (SOI) to the tangent point of the tip round.  For an internal gear
     # these are the radii of its complement (the same circles).
     involute_radii: Optional[Tuple[float, float]] = None
+    # Radius of the bottom of the tooth space as drawn (set by the
+    # mating-optimised fillet, which can raise it above the nominal root circle).
+    root_radius: Optional[float] = None
+    # Report of the mating-optimised fillet (``None`` for the other methods).
+    fillet_info: Optional["FilletReport"] = None
+
+
+@dataclass
+class FilletReport:
+    """Values of a mating-optimised root fillet (ISO 21771-1 terms, lengths in mm).
+
+    ``strength`` and ``rack_strength`` hold the ISO 6336-3 method B product
+    ``Y_F * Y_S`` (form factor x stress correction factor) of this fillet and
+    of the rack fillet with the same tooth data, when it could be estimated.
+    """
+
+    fillet_radius: float
+    full_root_radius: bool
+    form_diameter: float
+    sap_diameter: float
+    sap_diameter_min: float
+    root_diameter: float
+    nominal_root_diameter: float
+    allowance: float
+    min_clearance: float
+    strength: Optional[float] = None
+    rack_strength: Optional[float] = None
+    tip_clearance: Optional[float] = None  # mate tip to this root, at a_w (ISO 21771-1, 5.3.8)
+
+    @property
+    def form_over_dimension(self) -> float:
+        """``c_F = (d_Nf - d_Ff) / 2`` at the operating centre distance."""
+        return (self.sap_diameter - self.form_diameter) / 2
+
+    def lines(self, module: float) -> List[str]:
+        """Human readable summary lines."""
+        kind = "full root radius" if self.full_root_radius else "arc tangent to root circle"
+        out = [
+            f"rho_f = {self.fillet_radius:.4f} mm ({self.fillet_radius / module:.3f} m, {kind})",
+            f"d_Ff = {self.form_diameter:.4f} mm, d_Nf = {self.sap_diameter:.4f} mm "
+            f"({self.sap_diameter_min:.4f} mm at a_w - {self.allowance:.4g} mm), "
+            f"c_F = {self.form_over_dimension:.4f} mm",
+        ]
+        if self.root_diameter > self.nominal_root_diameter + 1e-9:
+            out.append(f"root diameter {self.nominal_root_diameter:.4f} -> {self.root_diameter:.4f} mm "
+                       f"(full root radius raises the space bottom)")
+        if self.tip_clearance is not None:
+            out.append(f"tip clearance c = {self.tip_clearance:.4f} mm "
+                       f"({self.tip_clearance / module:.3f} m) at this root")
+        if self.strength is not None:
+            text = f"Y_F*Y_S = {self.strength:.3f} (ISO 6336-3 method B estimate"
+            if self.rack_strength is not None:
+                change = (self.strength / self.rack_strength - 1) * 100
+                text += f"; rack fillet {self.rack_strength:.3f}, {change:+.1f}%"
+            out.append(text + ")")
+        return out
 
 
 # Smallest tooth number accepted for a gear (absolute value for an internal gear).
@@ -90,7 +146,10 @@ class SegmentationSettings:
                 )
 
 
-FILLET_METHODS = ("rack_trochoid", "shaper_trochoid")
+FILLET_METHODS = ("rack_trochoid", "shaper_trochoid", "mating_optimized")
+
+# Default centre distance allowance (x m) of the mating-optimised fillet.
+DEFAULT_MATING_ALLOWANCE = 0.05
 
 
 def parse_flag(value: object) -> bool:
@@ -167,6 +226,9 @@ class GearPairParameters:
     tip_shortening: bool = False
     center_x: float = 0.0
     center_y: float = 0.0
+    # Centre distance allowance (x m) of the "mating_optimized" fillet: the
+    # fillet must clear the mating tooth with the pair this much closer.
+    mating_allowance: float = DEFAULT_MATING_ALLOWANCE
 
     def __post_init__(self) -> None:
         """Validate scalar configuration values."""
@@ -184,6 +246,10 @@ class GearPairParameters:
                              ("Tooth edge radius factor e", self.tooth_edge_radius)):
             if not value >= 0:
                 raise ValueError(f"{label} must not be negative (got {value:g}).")
+        if not self.mating_allowance >= 0:
+            raise ValueError(
+                f"Mating fillet allowance must not be negative (got {self.mating_allowance:g})."
+            )
         if self.driven_fillet_method is not None and self.driven_fillet_method not in FILLET_METHODS:
             raise ValueError(
                 f"Unknown root fillet method '{self.driven_fillet_method}' for gear 2. "
@@ -225,6 +291,7 @@ class GearPairParameters:
             "FILLET_METHOD": self.root_fillet_method,
             "FILLET_METHOD_2": self.driven_fillet_method,
             "TIP_SHORTENING": self.tip_shortening,
+            "MATING_ALLOWANCE": self.mating_allowance,
         }
 
     @classmethod
@@ -255,6 +322,7 @@ class GearPairParameters:
             tip_shortening=parse_flag(params.get("TIP_SHORTENING", False)),
             center_x=float(params.get("X_0", 0.0)),
             center_y=float(params.get("Y_0", 0.0)),
+            mating_allowance=float(params.get("MATING_ALLOWANCE", DEFAULT_MATING_ALLOWANCE)),
         )
 
 
@@ -295,6 +363,11 @@ class GearProfileGeometry:
     alignment_angle: float
     undercut_status: str
     notes: List[str] = field(default_factory=list)
+
+    @property
+    def fillet_info(self) -> Optional[FilletReport]:
+        """Report of a mating-optimised fillet, if this gear has one."""
+        return getattr(self.profile, "fillet_info", None)
 
 
 @dataclass
