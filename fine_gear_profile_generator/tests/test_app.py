@@ -186,6 +186,8 @@ class TestParamPersistence(unittest.TestCase):
                 record = json.load(f)
             self.assertEqual(record['files'], {'png': 'run1.png', 'dxf': 'run1.dxf'})
             self.assertAlmostEqual(record['results']['contact_ratio'], 1.5471, places=4)
+            self.assertAlmostEqual(record['results']['contact_ratio_drawn_flanks'], 1.4784, places=4)
+            self.assertEqual(record['results']['contact_warnings'], [])
             self.assertEqual(record['inputs']['tip_shortening'], 'off')
             self.assertEqual(record['results']['tip_shortening_k'], 0.0)
 

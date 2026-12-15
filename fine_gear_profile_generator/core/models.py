@@ -32,6 +32,10 @@ class StructuredToothProfile:
     elements: List[Union[Arc, Spline]]
     notes: List[str] = field(default_factory=list)
     tip_radius: Optional[float] = None
+    # Radii (start, end) of the involute flank as drawn: from the start of the
+    # involute (SOI) to the tangent point of the tip round.  For an internal gear
+    # these are the radii of its complement (the same circles).
+    involute_radii: Optional[Tuple[float, float]] = None
 
 
 @dataclass
@@ -241,6 +245,10 @@ class GearPairAnalysis:
     center_distance: float  # signed: negative for an internal pair (ISO 21771)
     mesh_warnings: List[str] = field(default_factory=list)
     tip_shortening: float = 0.0  # k (x m) taken off both tips; 0 when not applied
+    # Contact ratio over the involute flanks as drawn (None when not computed),
+    # and cautions when a tip meets the mate outside its drawn involute.
+    contact_ratio_drawn: Optional[float] = None
+    contact_warnings: List[str] = field(default_factory=list)
 
     @property
     def mesh_status(self) -> str:
@@ -283,6 +291,8 @@ class GearPairResult:
                 "mesh_status": self.analysis.mesh_status,
                 "mesh_warnings": list(self.analysis.mesh_warnings),
                 "tip_shortening": self.analysis.tip_shortening,
+                "contact_ratio_drawn": self.analysis.contact_ratio_drawn,
+                "contact_warnings": list(self.analysis.contact_warnings),
             },
             "gear1": {"undercut_status": self.gear1.undercut_status},
             "gear2": {"undercut_status": self.gear2.undercut_status},

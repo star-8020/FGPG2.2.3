@@ -47,6 +47,7 @@ class TestGearAppGui(unittest.TestCase):
                 self.assertEqual(self.errors, [])
                 self.assertTrue(self.app.status_var.get().startswith("Run: OK"))
                 self.assertEqual(self.app.vars['contact_ratio'].get(), "1.5471")
+                self.assertEqual(self.app.vars['contact_ratio_drawn'].get(), "1.4784")
         files = sorted(os.listdir(self._tmp.name))
         # two runs -> two separate sets of files, nothing overwritten
         self.assertEqual(len(files), 6, files)

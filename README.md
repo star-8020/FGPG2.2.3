@@ -237,15 +237,44 @@ docs/                     design notes (shaper fillet: fgpg_2.2.1dev_plan.md), s
 - **Internal gears** use a negative tooth number for the ring gear, with the signed
   convention of ISO 21771. The ring tip radius is `m·(|z|/2 − a − x)`.
   - The contact ratio uses the internal-pair path of contact. Example: z1 = 18 with
-    z2 = −60 at x = 0 gives 1.9361.
+    z2 = −60 at x = 0 gives 1.9361 nominal and 1.6597 over the drawn flanks (see below).
   - The centre distance is shown as a positive value marked "internal".
   - Profile-shift combinations that cannot mesh raise a clear error.
   - The mesh is checked for interference (involute interference, including a ring tip circle
     inside the ring base circle, and trochoid interference). Any finding sets the mesh status to
     "Interference" and is reported as a warning (GUI status line, `Warning (mesh):` lines in
     headless mode, `mesh_warnings` in the run record). The standard pair z1 = 18 with z2 = −60
-    above is flagged: its ring tip reaches just below the pinion base circle, so the contact
-    ratio 1.9361 is too high. A ring shift of x2 = −0.3 (larger ring tip circle) or a 24-tooth pinion clears it.
+    above is flagged: its ring tip reaches just below the pinion base circle, so the nominal
+    contact ratio 1.9361 is too high. A ring shift of x2 = −0.3 (larger ring tip circle) or a
+    24-tooth pinion clears the interference warning, but see the contact ratio over the drawn
+    flanks below.
+
+## Contact ratio: nominal and over the drawn flanks
+
+Two contact ratios are shown for every pair (GUI analysis panel, headless output, run record):
+
+- **Nominal** (`contact_ratio`): the usual value from the path of contact between the two tip
+  circles. It assumes involute contact over the whole path.
+- **Over the drawn flanks** (`contact_ratio_drawn_flanks` in the run record; GUI
+  *Contact Ratio (drawn flanks)*): each gear only takes part where its involute is actually
+  drawn, from the start of the involute (SOI, where the root fillet ends) to the tangent point
+  of the tip round. The value is the overlap of the two parts on the line of action divided by
+  the base pitch, so it is never higher than the nominal value. The tip rounds alone make it a
+  little lower, for example 1.4784 instead of 1.5471 for the default pair.
+
+When a tip meets the mating gear outside its drawn involute (below its SOI, or past the base
+circle; for a ring gear past the end of its flank), that part of the path is not involute
+contact and a caution is shown (GUI warning text `Contact:`, headless `Warning (contact):`,
+`contact_warnings` in the run record). The caution does not change the mesh status.
+
+| Pair (m = 1, defaults) | Nominal | Drawn flanks | Caution |
+|---|---|---|---|
+| z = 18 (x = 0.2) / 36 (x = 0), default | 1.5471 | 1.4784 | no |
+| z = 18 / −60, x = 0 | 1.9361 | 1.6597 | ring tip past the pinion base circle |
+| z = 18 / −60, x2 = −0.3 | 1.8057 | 1.6327 | ring tip below the pinion SOI |
+| z = 24 / −60, x = 0 | 1.9722 | 1.6912 | ring tip below the pinion SOI |
+| z = 12 / 24, x = 0 | 1.5111 | 1.2062 | gear 2 tip past the pinion base circle (undercut pinion) |
+| KHK table 4.3, m = 3, z = 12 / 24, x = 0.6 / 0.36 | 1.3478 | 1.3008 | no |
 
 ## Inspection dimensions
 

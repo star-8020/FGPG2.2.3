@@ -145,6 +145,102 @@ def tip_shortening_factor(
     return float(max(x1 + x2 - y, 0.0))
 
 
+def drawn_flank_contact(
+    module: float,
+    z1: int,
+    z2: int,
+    x1: float,
+    x2: float,
+    alpha_deg: float,
+    flank1: Tuple[float, float],
+    flank2: Tuple[float, float],
+    a1: float = 1.0,
+    tip_radius1: Optional[float] = None,
+    tip_radius2: Optional[float] = None,
+) -> Tuple[float, List[str]]:
+    """Contact ratio over the involute flanks as drawn, with cautions.
+
+    The nominal contact ratio (:func:`calculate_contact_ratio`) takes the path
+    of contact from tip to tip and assumes involute contact over all of it.
+    Here each gear only contributes the part of the line of action that its
+    drawn involute covers, from the start of the involute (SOI) to the tangent
+    point of the tip round, and the contact ratio is the overlap of the two
+    parts divided by the base pitch.
+
+    A caution is returned when a tip meets the mating gear outside the
+    mate's drawn involute (below its start of involute, or for an internal
+    gear past the end of its flank): there the path of contact is not
+    involute contact and the nominal contact ratio is too high.
+
+    Args:
+        flank1, flank2: ``(start, end)`` radii of the drawn involute of each
+            gear (:attr:`StructuredToothProfile.involute_radii`).  For an
+            internal gear the radii of its complement, which are the same circles.
+        a1: Addendum factor used for both gears.
+        tip_radius1, tip_radius2: Optional actual tip radii, default nominal.
+
+    Returns:
+        ``(contact_ratio, cautions)``; the gears may be given in either order
+        (signed convention of :func:`calculate_contact_ratio`).
+    """
+
+    labels = ("gear 1", "gear 2")
+    if z1 < 0:  # put the external gear (pinion) first
+        z1, z2, x1, x2 = z2, z1, x2, x1
+        flank1, flank2 = flank2, flank1
+        tip_radius1, tip_radius2 = tip_radius2, tip_radius1
+        labels = labels[::-1]
+
+    alpha = np.deg2rad(alpha_deg)
+    alpha_w = calculate_operating_pressure_angle(z1, z2, x1, x2, alpha_deg)
+    centre = abs(module * (z1 + z2) / 2 * np.cos(alpha) / np.cos(alpha_w))
+    rb1 = module * z1 * np.cos(alpha) / 2
+    rb2 = module * abs(z2) * np.cos(alpha) / 2
+    ra1 = tip_radius1 if tip_radius1 is not None else tip_radius(module, z1, x1, a1)
+    ra2 = tip_radius2 if tip_radius2 is not None else tip_radius(module, z2, x2, a1)
+    span = centre * np.sin(alpha_w)  # distance between the two base tangent points
+    base_pitch = module * np.pi * np.cos(alpha)
+
+    def roll(r, rb):  # distance from the base tangent point along the line of action
+        return float(np.sqrt(max(r * r - rb * rb, 0.0)))
+
+    # Positions on the line of action, measured from the pinion's base tangent point.
+    lo1, hi1 = roll(flank1[0], rb1), roll(flank1[1], rb1)
+    tip1 = roll(ra1, rb1)
+    if z2 > 0:
+        lo2, hi2 = span - roll(flank2[1], rb2), span - roll(flank2[0], rb2)
+        tip2 = span - roll(ra2, rb2)
+    else:  # internal gear: its flank runs from its tip (inner) outwards
+        lo2, hi2 = roll(flank2[0], rb2) - span, roll(flank2[1], rb2) - span
+        tip2 = roll(ra2, rb2) - span
+
+    epsilon = max(min(hi1, hi2) - max(lo1, lo2), 0.0) / base_pitch
+
+    def diameter(u, rb):
+        return 2 * float(np.hypot(rb, u))
+
+    cautions: List[str] = []
+    def below_soi(tip_label, mate_label, u, rb, soi):
+        where = (f"reaches {mate_label} past its base circle (d = {2 * rb:.4f})" if u < 0
+                 else f"meets {mate_label} at d = {diameter(u, rb):.4f}")
+        return (f"The tip of {tip_label} {where}, below the start of its drawn involute "
+                f"(d = {2 * soi:.4f}); that part of the path is not involute contact.")
+
+    if tip2 < lo1 - 1e-9:
+        cautions.append(below_soi(labels[1], labels[0], tip2, rb1, flank1[0]))
+    if z2 > 0:
+        meets = span - tip1
+        if meets < roll(flank2[0], rb2) - 1e-9:
+            cautions.append(below_soi(labels[0], labels[1], meets, rb2, flank2[0]))
+    elif tip1 > hi2 + 1e-9:
+        cautions.append(
+            f"The tip of {labels[0]} meets {labels[1]} at d = {diameter(tip1 + span, rb2):.4f}, "
+            f"beyond the end of its drawn involute (d = {2 * flank2[1]:.4f}); that part of the path "
+            f"is not involute contact."
+        )
+    return float(epsilon), cautions
+
+
 def internal_mesh_interference(
     module: float,
     z1: int,
@@ -212,8 +308,9 @@ def internal_mesh_interference(
         warnings.append(
             "Involute interference: the ring gear tip reaches below the pinion base circle "
             "(z1/z2 < 1 - tan(alpha_a2)/tan(alpha_w)). Reduce the ring addendum, use a negative "
-            "ring profile shift or more pinion teeth. The contact ratio shown assumes involute "
-            "contact over the full tip-to-tip path and is too high."
+            "ring profile shift or more pinion teeth. The nominal contact ratio assumes involute "
+            "contact over the full tip-to-tip path and is too high; use the contact ratio over the "
+            "drawn flanks."
         )
 
     cos_1 = (ra2 ** 2 - ra1 ** 2 - centre ** 2) / (2 * centre * ra1)

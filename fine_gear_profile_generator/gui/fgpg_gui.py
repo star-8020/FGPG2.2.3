@@ -200,12 +200,15 @@ class GearApp(tk.Tk):
             textvariable=self.vars['contact_ratio'],
             font=("TkDefaultFont", 10, "bold"),
         ).grid(row=0, column=1, sticky="w")
-        ttk.Label(frame, text="Center Distance:").grid(row=1, column=0, sticky="w")
+        ttk.Label(frame, text="Contact Ratio (drawn flanks):").grid(row=1, column=0, sticky="w")
+        self.vars['contact_ratio_drawn'] = tk.StringVar(value="--")
+        ttk.Label(frame, textvariable=self.vars['contact_ratio_drawn']).grid(row=1, column=1, sticky="w")
+        ttk.Label(frame, text="Center Distance:").grid(row=2, column=0, sticky="w")
         self.vars['center_distance'] = tk.StringVar(value="--")
-        ttk.Label(frame, textvariable=self.vars['center_distance']).grid(row=1, column=1, sticky="w")
-        ttk.Label(frame, text="Tip Shortening:").grid(row=2, column=0, sticky="w")
+        ttk.Label(frame, textvariable=self.vars['center_distance']).grid(row=2, column=1, sticky="w")
+        ttk.Label(frame, text="Tip Shortening:").grid(row=3, column=0, sticky="w")
         self.vars['tip_shortening_k'] = tk.StringVar(value="--")
-        ttk.Label(frame, textvariable=self.vars['tip_shortening_k']).grid(row=2, column=1, sticky="w")
+        ttk.Label(frame, textvariable=self.vars['tip_shortening_k']).grid(row=3, column=1, sticky="w")
 
     def create_graphics_widgets(self, parent: ttk.Frame) -> None:
         """Create widgets for graphics and miscellaneous settings."""
@@ -404,6 +407,7 @@ class GearApp(tk.Tk):
             self.last_output_base = base
 
             self.vars['contact_ratio'].set(f"{analysis.contact_ratio:.4f}")
+            self.vars['contact_ratio_drawn'].set(f"{analysis.contact_ratio_drawn:.4f}")
             internal = " (internal)" if analysis.is_internal else ""
             self.vars['center_distance'].set(f"{abs(analysis.center_distance):.4f} mm{internal}")
             self.vars['tip_shortening_k'].set(
@@ -417,6 +421,7 @@ class GearApp(tk.Tk):
             for key, label, gear_dims in zip(INSPECTION_RESULTS, ("Gear 1", "Gear 2"), dims):
                 self.vars[key].set("\n".join(gear_dims.summary_lines(label)) or f"{label}: --")
             warnings = ([f"Mesh: {w}" for w in analysis.mesh_warnings]
+                        + [f"Contact: {w}" for w in analysis.contact_warnings]
                         + [f"Gear 1: {n}" for n in gear1.notes] + [f"Gear 2: {n}" for n in gear2.notes]
                         + [f"Gear 1 inspection: {n}" for n in dims[0].notes]
                         + [f"Gear 2 inspection: {n}" for n in dims[1].notes])
@@ -434,7 +439,8 @@ class GearApp(tk.Tk):
     def _ui_values(self) -> Dict[str, str]:
         """Current input values (without results and the working directory)."""
         # results, not inputs
-        skip = {'working_directory', 'contact_ratio', 'center_distance', 'tip_shortening_k',
+        skip = {'working_directory', 'contact_ratio', 'contact_ratio_drawn', 'center_distance',
+                'tip_shortening_k',
                 *INSPECTION_RESULTS}
         return {key: var.get() for key, var in self.vars.items() if key not in skip}
 
