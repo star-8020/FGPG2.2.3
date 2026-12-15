@@ -144,10 +144,11 @@ def generate_tooth_profile(
         undercut_status = "OK"
         if involute_theta_start < 0:
             undercut_status = "Corrected"
-            initial_guess = [0.01, theta_end]
+            # Start from the sampled crossing so that the flank begins on its
+            # own branch of the involute, above the base circle (issue #8).
             involute_theta_start, theta_end = gear_math.solve_undercut_angles(
                 params.module, teeth_calc, base_angle, shift_calc, dedendum_calc, hob_edge_calc,
-                involute_start_angle, alpha_transition, initial_guess,
+                involute_start_angle, alpha_transition, trochoid_end=theta_end,
             )
 
         root1_vertices = rack_trochoid_root_curve(

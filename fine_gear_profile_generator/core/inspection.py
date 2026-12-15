@@ -321,20 +321,11 @@ def _rack_undercut_roll(module: float, alpha_deg: float, zc: int, xc: float, bc:
                  - 2 * (dc - xc - cc * (1 - sin_a)) * cos_a / (zc * sin_a))
     if theta_end >= 0:
         return 0.0
-    m = module
-    rb = m * zc * cos_a / 2
     start = alpha + np.pi / (2 * zc) + bc / (zc * cos_a) - (1 + 2 * xc / zc) * np.tan(alpha)
-    t = np.linspace(0.0, 4 * theta_end, 20001)
-    x, y = gear_math.get_trochoid_coords(t, m, zc, xc, dc, cc, transition)
-    r = np.hypot(x, y)
-    roll = np.sqrt(np.maximum((r / rb) ** 2 - 1, 0.0))
-    # > 0 where the tip round's path lies inside the tooth (undercut).
-    inside = np.arctan2(y, x) - (start + roll - np.arctan(roll))
-    crossing = 0.0
-    for i in np.nonzero((r[:-1] > rb) & (r[1:] > rb) & (inside[:-1] > 0) & (inside[1:] <= 0))[0]:
-        w = inside[i] / (inside[i] - inside[i + 1])
-        crossing = max(crossing, float(roll[i] + w * (roll[i + 1] - roll[i])))
-    return crossing
+    # The same search the geometry generator starts its solve from.
+    crossing = gear_math.find_undercut_crossing(module, zc, alpha, xc, dc, cc, start,
+                                                transition, theta_end)
+    return 0.0 if crossing is None else crossing[0]
 
 
 def inspect_gear(

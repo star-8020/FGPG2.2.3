@@ -556,13 +556,24 @@ def solve_undercut_angles(
     hob_edge_radius: float,
     involute_start_angle: float,
     alpha_transition: float,
-    initial_guess: list[float],
+    initial_guess: Optional[List[float]] = None,
+    trochoid_end: Optional[float] = None,
 ) -> Tuple[float, float]:
     """
     Solve for the intersection point of involute and trochoid curves in case of an undercut.
 
     Returns the corrected involute start angle (theta_is) and trochoid end angle (theta_te).
+
+    Without ``initial_guess`` the solve starts from the crossing found by
+    sampling the trochoid up to ``trochoid_end`` (see ``find_undercut_crossing``)
+    and returns the crossing on the flank's own branch of the involute
+    (``theta_is > 0``).  A bare ``initial_guess`` can converge to the other
+    branch below the base circle (issue #8).
     """
+
+    crossing: Optional[Tuple[float, float]] = None
+    if initial_guess is None and trochoid_end is None:
+        raise ValueError("Give initial_guess or trochoid_end.")
 
     def equations(p):
         theta_i, theta_t = p
@@ -579,9 +590,68 @@ def solve_undercut_angles(
 
         return (x_i[0] - x_t[0], y_i[0] - y_t[0])
 
+    if initial_guess is None:
+        crossing = find_undercut_crossing(
+            module, teeth, base_angle, profile_shift, dedendum_factor, hob_edge_radius,
+            involute_start_angle, alpha_transition, trochoid_end,
+        )
+        if crossing is None:
+            raise RuntimeError("Undercut intersection could not be found: the path of the "
+                               "rack's tip round does not cross the involute flank.")
+        initial_guess = list(crossing)
+
     solution, _info, ier, message = fsolve(equations, initial_guess, full_output=True)
     if ier != 1:
-        raise RuntimeError(f"Undercut intersection could not be found: {message}")
-    theta_is, theta_te = solution[0], solution[1]
+        if crossing is None:
+            raise RuntimeError(f"Undercut intersection could not be found: {message}")
+        return crossing
+    theta_is, theta_te = float(solution[0]), float(solution[1])
+    if crossing is not None and (theta_is <= 0 or abs(theta_te - crossing[1]) > 1e-3):
+        # The solve jumped to another intersection (e.g. the other branch of
+        # the involute): keep the sampled crossing.
+        return crossing
 
-    return float(theta_is), float(theta_te)
+    return theta_is, theta_te
+
+
+def find_undercut_crossing(
+    module: float,
+    teeth: int,
+    base_angle: float,
+    profile_shift: float,
+    dedendum_factor: float,
+    hob_edge_radius: float,
+    involute_start_angle: float,
+    alpha_transition: float,
+    trochoid_end: float,
+    samples: int = 20001,
+) -> Optional[Tuple[float, float]]:
+    """Where the path of a rack's tip round leaves the involute flank (undercut).
+
+    The trochoid is sampled from ``0`` to ``4 * trochoid_end`` (the uncorrected
+    end parameter, negative for an undercut tooth).  The outermost point where
+    it crosses the involute above the base circle, going from inside the tooth
+    to the tooth space, is returned as ``(theta_is, theta_te)``: the roll
+    parameter of the involute (``> 0``, on the flank's own branch) and the
+    trochoid parameter.  ``None`` if the path does not cross the involute.
+    """
+
+    if trochoid_end >= 0:
+        return None
+    rb = 0.5 * module * teeth * np.cos(base_angle)
+    t = np.linspace(0.0, 4 * trochoid_end, samples)
+    x, y = get_trochoid_coords(t, module, teeth, profile_shift, dedendum_factor,
+                               hob_edge_radius, alpha_transition)
+    r = np.hypot(x, y)
+    roll = np.sqrt(np.maximum((r / rb) ** 2 - 1, 0.0))
+    # > 0 where the tip round's path lies inside the tooth (undercut).
+    inside = np.arctan2(y, x) - (involute_start_angle + roll - np.arctan(roll))
+    best: Optional[Tuple[float, float]] = None
+    # Only the outer sample needs to lie above the base circle, so that a
+    # crossing just above it (a barely undercut tooth) is not missed.
+    for i in np.nonzero((r[1:] > rb) & (inside[:-1] > 0) & (inside[1:] <= 0))[0]:
+        w = inside[i] / (inside[i] - inside[i + 1])
+        theta_is = float(roll[i] + w * (roll[i + 1] - roll[i]))
+        if best is None or theta_is > best[0]:
+            best = (theta_is, float(t[i] + w * (t[i + 1] - t[i])))
+    return best
