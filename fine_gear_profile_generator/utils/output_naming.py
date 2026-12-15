@@ -11,8 +11,9 @@ import json
 import os
 import re
 from datetime import datetime
-from typing import Dict, Iterable, Optional
+from typing import Dict, Iterable, Optional, Sequence
 
+from ..core.inspection import InspectionDimensions
 from ..core.models import GearPairParameters, GearPairResult
 
 RESULT_EXTENSIONS = ('.png', '.dxf', '.json')
@@ -67,11 +68,13 @@ def write_run_record(
     inputs: Dict[str, object],
     result: GearPairResult,
     files: Dict[str, str],
+    inspection: Optional[Sequence[InspectionDimensions]] = None,
 ) -> None:
     """Write the inputs and key results of one run as JSON.
 
     The ``inputs`` block uses the same keys as the GUI, so the file can be
-    opened again with *Load*.
+    opened again with *Load*.  ``inspection`` holds the inspection dimensions
+    of gear 1 and gear 2 (span W, measurement over/between pins M).
     """
 
     record = {
@@ -92,6 +95,9 @@ def write_run_record(
         },
         "files": files,
     }
+    if inspection is not None:
+        record["results"]["gear1_inspection"] = inspection[0].to_dict()
+        record["results"]["gear2_inspection"] = inspection[1].to_dict()
     with open(path, 'w', encoding='utf-8') as handle:
         json.dump(record, handle, indent=2, ensure_ascii=False)
 

@@ -15,7 +15,7 @@ try:
 except ImportError:
     PIL_AVAILABLE = False
 
-from ..core import gear_core
+from ..core import gear_core, inspection
 from ..core.models import FILLET_METHODS, GearPairParameters, GearSpec, SegmentationSettings, parse_flag
 from ..io import dxf_exporter, image_exporter
 from ..utils import config_manager, output_naming
@@ -52,6 +52,12 @@ GRAPHIC_FIELDS = [
     ("seg_involute", "Seg, involute", "[ea]"),
     ("seg_root_r", "Seg, root_r", "[ea]")
 ]
+
+INSPECTION_FIELDS = [
+    ("pin_diameter_1", "Pin/Ball Dia., gear 1", "[mm] (blank = ideal)"),
+    ("pin_diameter_2", "Pin/Ball Dia., gear 2", "[mm] (blank = ideal)"),
+]
+INSPECTION_RESULTS = ('inspection_1', 'inspection_2')
 
 PREVIEW_SIZE = 600  # pixels
 
@@ -91,6 +97,7 @@ class GearApp(tk.Tk):
         self.create_mating_gear_widgets(left_frame)
         self.create_analysis_widgets(left_frame)
         self.create_graphics_widgets(left_frame)
+        self.create_inspection_widgets(left_frame)
         self.create_control_widgets(right_frame)
         self.load_logo_image()
 
@@ -209,6 +216,34 @@ class GearApp(tk.Tk):
             default_val = self.defaults.get(key)
             self.create_entry(frame, i, key, label, default_val, unit)
 
+    def create_inspection_widgets(self, parent: ttk.Frame) -> None:
+        """Pin diameters and the inspection dimensions (span W, over/between pins M)."""
+
+        frame = ttk.LabelFrame(parent, text="3. Inspection Dimensions", padding="10")
+        frame.grid(row=5, column=0, sticky="ew", pady=5)
+        for i, (key, label, unit) in enumerate(INSPECTION_FIELDS):
+            default_val = self.defaults.get(key)
+            self.create_entry(frame, i, key, label, "" if default_val is None else default_val, unit)
+        for i, key in enumerate(INSPECTION_RESULTS):
+            self.vars[key] = tk.StringVar(value="--")
+            ttk.Label(frame, textvariable=self.vars[key], justify="left").grid(
+                row=len(INSPECTION_FIELDS) + i, column=0, columnspan=3, sticky="w")
+
+    def _pin_diameters_from_ui(self):
+        """Pin diameters for gear 1 and 2; ``None`` (blank field) means the ideal pin."""
+
+        values = []
+        for key, label, _ in INSPECTION_FIELDS:
+            text = self.vars[key].get().strip()
+            if not text:
+                values.append(None)
+                continue
+            value = float(text)
+            if value <= 0:
+                raise ValueError(f"{label} must be positive.")
+            values.append(value)
+        return tuple(values)
+
     def create_control_widgets(self, parent: ttk.Frame) -> None:
         """Create save/load/run controls and the preview panel."""
 
@@ -326,8 +361,10 @@ class GearApp(tk.Tk):
         working_dir = self._working_dir()
 
         try:
+            pin_diameters = self._pin_diameters_from_ui()
             os.makedirs(working_dir, exist_ok=True)
             result = gear_core.generate_gear_pair(params)
+            dims = inspection.inspect_gear_pair(params, result, pin_diameters)
 
             analysis = result.analysis
             gear1 = result.gear1
@@ -362,6 +399,7 @@ class GearApp(tk.Tk):
                 self._ui_values(),
                 result,
                 {'png': os.path.basename(image_path), 'dxf': os.path.basename(dxf_path)},
+                dims,
             )
             self.last_output_base = base
 
@@ -376,8 +414,12 @@ class GearApp(tk.Tk):
                 f"Mesh: {analysis.mesh_status}. "
                 f"G1 Undercut: {gear1.undercut_status}. G2 Undercut: {gear2.undercut_status}"
             )
+            for key, label, gear_dims in zip(INSPECTION_RESULTS, ("Gear 1", "Gear 2"), dims):
+                self.vars[key].set("\n".join(gear_dims.summary_lines(label)) or f"{label}: --")
             warnings = ([f"Mesh: {w}" for w in analysis.mesh_warnings]
-                        + [f"Gear 1: {n}" for n in gear1.notes] + [f"Gear 2: {n}" for n in gear2.notes])
+                        + [f"Gear 1: {n}" for n in gear1.notes] + [f"Gear 2: {n}" for n in gear2.notes]
+                        + [f"Gear 1 inspection: {n}" for n in dims[0].notes]
+                        + [f"Gear 2 inspection: {n}" for n in dims[1].notes])
             self.warning_var.set("\n".join(f"\u26a0 {w}" for w in warnings))
             self.display_result_image(image_path)
 
@@ -391,8 +433,9 @@ class GearApp(tk.Tk):
 
     def _ui_values(self) -> Dict[str, str]:
         """Current input values (without results and the working directory)."""
-        skip = {'working_directory', 'contact_ratio', 'center_distance',
-                'tip_shortening_k'}  # results, not inputs
+        # results, not inputs
+        skip = {'working_directory', 'contact_ratio', 'center_distance', 'tip_shortening_k',
+                *INSPECTION_RESULTS}
         return {key: var.get() for key, var in self.vars.items() if key not in skip}
 
     def open_working_directory(self) -> None:

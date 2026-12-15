@@ -17,7 +17,7 @@ import sys
 from dataclasses import replace
 from typing import Optional
 
-from .core import gear_core
+from .core import gear_core, inspection
 from .core.models import FILLET_METHODS, ShaperCutterParameters
 from .io import dxf_exporter, image_exporter
 from .utils import config_manager, output_naming
@@ -28,6 +28,7 @@ def run_headless_mode(
     fillet_method: Optional[str] = None,
     cutter_teeth: Optional[int] = None,
     name: Optional[str] = None,
+    pin_diameters: tuple = (None, None),
     tip_shortening: Optional[bool] = None,
 ) -> int:
     """Generate the default gear pair without a GUI.
@@ -39,6 +40,8 @@ def run_headless_mode(
         cutter_teeth: Overrides the shaper cutter tooth count.
         name: Base name of the output files.  By default a unique name with the
             gear data and a time stamp is used, so earlier results are kept.
+        pin_diameters: Pin (or ball) diameters in mm for gear 1 and gear 2;
+            ``None`` uses the ideal pin.
         tip_shortening: Overrides ``tip_shortening`` from the configuration.
 
     Returns:
@@ -72,6 +75,7 @@ def run_headless_mode(
 
         result = gear_core.generate_gear_pair(params)
         analysis = result.analysis
+        dims = inspection.inspect_gear_pair(params, result, pin_diameters)
         base = name or output_naming.unique_basename(working_dir, params)
 
         image_path = image_exporter.export_gear_pair_to_image(
@@ -101,6 +105,7 @@ def run_headless_mode(
             output_naming.inputs_from_parameters(params),
             result,
             {'png': os.path.basename(image_path), 'dxf': os.path.basename(dxf_path)},
+            dims,
         )
     except Exception as exc:  # report any failure as a non-zero exit code
         print(f"An error occurred during the headless run: {exc}", file=sys.stderr)
@@ -120,6 +125,11 @@ def run_headless_mode(
     for label, gear in (("Gear 1", result.gear1), ("Gear 2", result.gear2)):
         for note in gear.notes:
             print(f"Warning ({label}): {note}")
+    for label, gear_dims in (("Gear 1", dims[0]), ("Gear 2", dims[1])):
+        for line in gear_dims.summary_lines(label):
+            print(line)
+        for note in gear_dims.notes:
+            print(f"Note ({label} inspection): {note}")
     print(f"Wrote {image_path}")
     print(f"Wrote {dxf_path}")
     print(f"Wrote {record_path}")
@@ -145,12 +155,16 @@ def main(argv: Optional[list[str]] = None) -> None:
     parser.add_argument('--name',
                         help='Headless: base name of the output files '
                              '(default: gear data + time stamp, never overwrites).')
+    parser.add_argument('--pin-diameter', type=float,
+                        help='Headless: pin/ball diameter [mm] for gear 1 (default: ideal pin).')
+    parser.add_argument('--pin-diameter-2', type=float,
+                        help='Headless: pin/ball diameter [mm] for gear 2 (default: ideal pin).')
 
     args = parser.parse_args(argv)
 
     if args.headless:
         sys.exit(run_headless_mode(args.output_dir, args.fillet_method, args.cutter_teeth, args.name,
-                                   args.tip_shortening))
+                                   (args.pin_diameter, args.pin_diameter_2), args.tip_shortening))
 
     try:
         import tkinter as tk
