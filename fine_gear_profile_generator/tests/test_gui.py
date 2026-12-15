@@ -119,6 +119,38 @@ class TestGearAppGui(unittest.TestCase):
         self.assertEqual(self.app.warning_var.get(), '')
         self.assertTrue(any('_rack+shaper-n' in f for f in os.listdir(self._tmp.name)))
 
+    def test_inspection_dimensions_are_shown_and_saved(self):
+        self.app.vars['teeth_number_z'].set('20')
+        self.app.vars['offset_factor_x'].set('0')
+        self.app.vars['backlash_factor_b'].set('0')
+        self.app.vars['pin_diameter_1'].set('1.7')   # KHK example: M = 22.2941
+        self.app.run_calculation()
+        self.assertEqual(self.errors, [])
+        self.assertIn('dp=1.7000 : 22.2941 mm', self.app.vars['inspection_1'].get())
+        self.assertIn('(ideal)', self.app.vars['inspection_2'].get())
+        self.assertIn('span W (k=', self.app.vars['inspection_1'].get())
+        record = [f for f in os.listdir(self._tmp.name) if f.endswith('.json')][0]
+        import json
+        with open(os.path.join(self._tmp.name, record), encoding='utf-8') as handle:
+            data = json.load(handle)
+        self.assertEqual(data['inputs']['pin_diameter_1'], '1.7')
+        self.assertNotIn('inspection_1', data['inputs'])
+        self.assertAlmostEqual(data['results']['gear1_inspection']['pin_M_mm'], 22.2941, places=4)
+
+    def test_internal_gear_shows_between_pins(self):
+        self.app.vars['teeth_number_z2'].set('-60')
+        self.app.run_calculation()
+        self.assertEqual(self.errors, [])
+        text = self.app.vars['inspection_2'].get()
+        self.assertIn('not applicable to an internal gear', text)
+        self.assertIn('between pins', text)
+
+    def test_invalid_pin_diameter_shows_error(self):
+        self.app.vars['pin_diameter_2'].set('-1')
+        self.app.run_calculation()
+        self.assertEqual(len(self.errors), 1)
+        self.assertIn('must be positive', self.errors[0])
+
 
 if __name__ == '__main__':
     unittest.main()

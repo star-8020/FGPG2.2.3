@@ -178,6 +178,7 @@ fine_gear_profile_generator/
     shaper_fillet.py      shaper-cutter fillet (see above)
     transformations.py    mirror / rotate / translate helpers
     gear_core.py          orchestrates a gear pair
+    inspection.py         span measurement W, measurement over/between pins M
   io/                     DXF (ezdxf) and PNG (matplotlib) export
   gui/fgpg_gui.py         Tkinter GUI
   utils/config_manager.py config.json and parameter files
@@ -210,6 +211,35 @@ docs/                     design notes
     headless mode, `mesh_warnings` in the run record). The standard pair z1 = 18 with z2 = −60
     above is flagged: its ring tip reaches just below the pinion base circle, so the contact
     ratio 1.9361 is too high. A ring shift of x2 = −0.3 (larger ring tip circle) or a 24-tooth pinion clears it.
+
+## Inspection dimensions
+
+Every run also gives the dimensions used to check tooth thickness on a drawing, for the
+tooth thickness FGPG draws (profile shift `x` and backlash factor `b`):
+
+- **Span measurement `W` over `k` teeth** (base tangent length), external gears only.
+  `k` is chosen with KHK's rule `k = z·K(x/z) + 0.5` (halves rounded down, as in the usual
+  tables). If the anvils would then touch the root fillet or the tip round, another `k` is
+  chosen; if none fits, a note says to use the pin measurement. `b` reduces `W` by `b·m`.
+  Span measurement does not apply to an internal gear; the result says so.
+- **Measurement over pins `M`** (external gear) or **between pins** (internal gear). For a
+  spur gear, balls of the same diameter give the same `M`. Odd tooth numbers use the usual
+  `cos(90°/z)` factor. By default the ideal pin is used: it touches the flanks on the circle
+  `d + 2·x·m`. Enter a real pin size to get `M` for that pin. FGPG checks that the pin
+  touches the involute flank, does not sit on the root, and stands out past the tip circle so
+  it can be measured; otherwise a note explains what to change.
+
+Where to find them: the **Inspection Dimensions** panel in the GUI (pin diameters for gear 1
+and gear 2, blank = ideal pin), `span W` and `M` lines in headless mode
+(`--pin-diameter`, `--pin-diameter-2` set the pins), and `gear1_inspection` /
+`gear2_inspection` in the run record. Internal gears use FGPG's signed convention, so a ring
+shift of `+x` in KHK is `-x` here.
+
+`tests/test_inspection.py` checks the formulas against KHK's worked examples (span over 4 teeth
+of z = 24, x = +0.4; ideal pin and over-pin measurement of z = 20; ideal pin and between-pin
+measurement of an internal z = 40). No published example with an odd tooth number, a shifted
+pin case or backlash thinning was found, so those cases are checked by placing the pins on the
+outline FGPG draws and comparing with the formula.
 
 ## Checks against published examples
 
