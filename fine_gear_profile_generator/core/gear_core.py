@@ -67,6 +67,16 @@ def generate_gear_pair(
         tip_radius2=actual_tip('driven', p.driven.teeth),
     )
 
+    contact_ratio_drawn, contact_warnings = gear_math.drawn_flank_contact(
+        p.module, p.driver.teeth, p.driven.teeth,
+        p.driver.profile_shift, p.driven.profile_shift,
+        p.pressure_angle_deg,
+        profiles['driver'][0].involute_radii, profiles['driven'][0].involute_radii,
+        p.addendum_factor,
+        tip_radius1=actual_tip('driver', p.driver.teeth),
+        tip_radius2=actual_tip('driven', p.driven.teeth),
+    )
+
     tip_shortening = 0.0
     if p.tip_shortening:
         tip_shortening = gear_math.tip_shortening_factor(
@@ -89,6 +99,7 @@ def generate_gear_pair(
         analysis=GearPairAnalysis(
             contact_ratio=contact_ratio, center_distance=center_dist, mesh_warnings=mesh_warnings,
             tip_shortening=tip_shortening,
+            contact_ratio_drawn=contact_ratio_drawn, contact_warnings=contact_warnings,
         ),
         gear1=geometry('driver'),
         gear2=geometry('driven'),

@@ -83,6 +83,8 @@ def write_run_record(
         "inputs": inputs,
         "results": {
             "contact_ratio": result.analysis.contact_ratio,
+            "contact_ratio_drawn_flanks": result.analysis.contact_ratio_drawn,
+            "contact_warnings": list(result.analysis.contact_warnings),
             "center_distance_mm": abs(result.analysis.center_distance),
             "internal_pair": result.analysis.is_internal,
             "mesh_status": result.analysis.mesh_status,

@@ -213,6 +213,10 @@ def generate_tooth_profile(
                  mirrored(root1_arc)]
     elements = [el for el in side2 + side1 if el is not None]
 
-    structured_profile = StructuredToothProfile(elements=elements, notes=notes, tip_radius=float(tip_radius))
+    base_radius = 0.5 * params.module * teeth_calc * np.cos(base_angle)
+    involute_radii = (float(base_radius * np.sqrt(1 + involute_theta_start ** 2)),
+                      float(base_radius * np.sqrt(1 + involute_theta_end ** 2)))
+    structured_profile = StructuredToothProfile(elements=elements, notes=notes, tip_radius=float(tip_radius),
+                                                involute_radii=involute_radii)
 
     return structured_profile, float(teeth_calc), float(pitch_angle), float(alignment_angle), undercut_status
