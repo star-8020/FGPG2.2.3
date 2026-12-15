@@ -99,6 +99,15 @@ def generate_tooth_profile(
     )
     notes.extend(tip_notes)
 
+    if method == 'rack_trochoid':
+        # A rack tip round that does not fit makes the two root fillets cross
+        # before the space centre line (issue #14): reduce it to a full round root.
+        hob_edge_calc, rack_notes = gear_math.fit_rack_tip(
+            params.pressure_angle_deg, backlash_calc, dedendum_calc, hob_edge_calc,
+            internal=gear_spec.teeth < 0,
+        )
+        notes.extend(rack_notes)
+
     (
         base_angle, mid_angle, involute_start_angle, involute_theta_start, involute_theta_end,
         edge_angle, tooth_edge_calc, pitch_angle, alignment_angle,
@@ -197,6 +206,10 @@ def generate_tooth_profile(
 
     if outer1.end_angle - outer1.start_angle <= 1e-12:
         outer1 = None  # the two tip rounds (or flanks) meet on the centre line
+    if root1_arc.end_angle - root1_arc.start_angle <= 1e-12:
+        # The two root fillets meet on the space centre line (full round root).
+        # A reversed arc would be written to the DXF as an almost full circle.
+        root1_arc = None
 
     if undercut_status == "OK":
         profile1 = Spline(vertices=root1_vertices + flank1_vertices[1:])

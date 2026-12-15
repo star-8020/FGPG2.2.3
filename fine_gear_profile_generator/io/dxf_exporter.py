@@ -97,7 +97,7 @@ def export_gear_pair_to_dxf(
     # Process Gear 2
     profile2 = gear2.profile
     if isinstance(profile2, StructuredToothProfile):
-        initial_rotation2 = np.pi + (np.pi / gear2.teeth)
+        initial_rotation2 = transformations.mating_gear_rotation(gear2.teeth, center_dist)
         for i in range(gear2.teeth):
             rotation = initial_rotation2 + (gear2.pitch_angle * i)
             _render_tooth_profile(
