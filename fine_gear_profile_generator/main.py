@@ -123,6 +123,8 @@ def run_headless_mode(
         print(f"Warning (mesh): {warning}")
     for warning in analysis.contact_warnings:
         print(f"Warning (contact): {warning}")
+    for warning in analysis.assembly_warnings:
+        print(f"Warning (assembly): {warning}")
     print(f"Gear 1 undercut : {result.gear1.undercut_status}")
     print(f"Gear 2 undercut : {result.gear2.undercut_status}")
     for label, gear in (("Gear 1", result.gear1), ("Gear 2", result.gear2)):

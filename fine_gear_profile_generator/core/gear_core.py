@@ -67,6 +67,14 @@ def generate_gear_pair(
         tip_radius2=actual_tip('driven', p.driven.teeth),
     )
 
+    assembly_warnings = gear_math.radial_assembly_interference(
+        p.module, p.driver.teeth, p.driven.teeth,
+        p.driver.profile_shift, p.driven.profile_shift,
+        p.pressure_angle_deg, p.addendum_factor,
+        tip_radius1=actual_tip('driver', p.driver.teeth),
+        tip_radius2=actual_tip('driven', p.driven.teeth),
+    )
+
     contact_ratio_drawn, contact_warnings = gear_math.drawn_flank_contact(
         p.module, p.driver.teeth, p.driven.teeth,
         p.driver.profile_shift, p.driven.profile_shift,
@@ -100,6 +108,7 @@ def generate_gear_pair(
             contact_ratio=contact_ratio, center_distance=center_dist, mesh_warnings=mesh_warnings,
             tip_shortening=tip_shortening,
             contact_ratio_drawn=contact_ratio_drawn, contact_warnings=contact_warnings,
+            assembly_warnings=assembly_warnings,
         ),
         gear1=geometry('driver'),
         gear2=geometry('driven'),

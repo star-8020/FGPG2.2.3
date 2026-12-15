@@ -11,6 +11,10 @@ Sources:
   (khkgears.net), Table 4.3 (profile-shifted spur pair), Table 4.6 and 4.7
   (profile-shifted internal pair).  Values are printed to 4-6 significant
   decimals, so the tolerances below follow the printed precision.
+* SDP/SI, *Elements of Metric Gear Technology*, section 5.2 (c), Tables 5-3a
+  and 5-3b: the smallest internal gear that a pinion cutter can cut without
+  trimming interference (the condition FGPG uses for radial assembly, also
+  given by KHK for internal gears).
 * AGMA 918-A93, Table 2B (example 3.1.1, accurate spur gears) and Table 8B
   (example 3.1.7, spur planet and ring gear).  The examples use a diametral
   pitch of 1, so their lengths equal FGPG values at module 1.
@@ -245,6 +249,48 @@ class TestKHKInternalGearLimits(unittest.TestCase):
 
     def test_external_pairs_are_not_checked(self):
         self.assertEqual(gear_math.internal_mesh_interference(1, 18, 36, 0.2, 0.0, 20.0), [])
+
+
+class TestTrimmingInterferenceTables(unittest.TestCase):
+    """SDP/SI, *Elements of Metric Gear Technology*, Tables 5-3a and 5-3b.
+
+    The tables list, for a pinion cutter with ``zc`` teeth, the smallest
+    standard internal gear (alpha = 20 deg, x2 = 0, addendum 1) that it can cut
+    without trimming interference.  A pinion cutter has an addendum of
+    ``1.25*m``, so its tip radius is passed in.  Each entry must be the first
+    ring tooth number with a non-negative margin.
+    """
+
+    # zc: z2 (Table 5-3a, xc = 0)
+    TABLE_A = {15: 34, 16: 34, 17: 35, 18: 36, 19: 37, 20: 38, 21: 39, 22: 40, 24: 42,
+               25: 43, 27: 45, 28: 46, 30: 48, 31: 49, 32: 50, 33: 51, 34: 52, 35: 53,
+               38: 56, 40: 58, 42: 60, 44: 62, 48: 66, 50: 68, 56: 74, 60: 78, 64: 82,
+               66: 84, 80: 98, 96: 114, 100: 118}
+    # zc: z2 (Table 5-3b, xc = 0.0075*zc + 0.05)
+    TABLE_B = {15: 36, 16: 38, 17: 39, 18: 40, 19: 41, 20: 42, 21: 43, 22: 45, 24: 47,
+               25: 48, 27: 50, 28: 52, 30: 54, 31: 55, 32: 56, 33: 58, 34: 59, 35: 60,
+               38: 64, 40: 66, 42: 68, 44: 71, 48: 76, 50: 78, 56: 86, 60: 90, 64: 95,
+               66: 98, 80: 115, 96: 136, 100: 141}
+
+    def margin(self, zc, xc, ring):
+        return gear_math.trimming_margin(1, zc, -ring, xc, 0.0, 20.0,
+                                         tip_radius1=zc / 2 + xc + 1.25)
+
+    def check(self, zc, xc, ring):
+        with self.subTest(zc=zc, ring=ring):
+            self.assertGreaterEqual(self.margin(zc, xc, ring), 0.0)
+            below = self.margin(zc, xc, ring - 1)
+            # None: the smaller ring's tip circle lies inside its base circle
+            # (involute interference, the limit for the smallest cutters).
+            self.assertTrue(below is None or below < 0.0, below)
+
+    def test_table_5_3a_standard_cutter(self):
+        for zc, ring in self.TABLE_A.items():
+            self.check(zc, 0.0, ring)
+
+    def test_table_5_3b_shifted_cutter(self):
+        for zc, ring in self.TABLE_B.items():
+            self.check(zc, 0.0075 * zc + 0.05, ring)
 
 
 if __name__ == '__main__':

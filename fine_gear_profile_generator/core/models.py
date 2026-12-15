@@ -249,6 +249,9 @@ class GearPairAnalysis:
     # and cautions when a tip meets the mate outside its drawn involute.
     contact_ratio_drawn: Optional[float] = None
     contact_warnings: List[str] = field(default_factory=list)
+    # Internal pairs: trimming interference, i.e. the pinion cannot be put into
+    # the ring radially.  A caution about assembly; it does not change mesh_status.
+    assembly_warnings: List[str] = field(default_factory=list)
 
     @property
     def mesh_status(self) -> str:
@@ -293,6 +296,7 @@ class GearPairResult:
                 "tip_shortening": self.analysis.tip_shortening,
                 "contact_ratio_drawn": self.analysis.contact_ratio_drawn,
                 "contact_warnings": list(self.analysis.contact_warnings),
+                "assembly_warnings": list(self.analysis.assembly_warnings),
             },
             "gear1": {"undercut_status": self.gear1.undercut_status},
             "gear2": {"undercut_status": self.gear2.undercut_status},
