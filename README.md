@@ -20,16 +20,16 @@ The root fillet can be generated in two ways:
 
 1. Download the repository (green **Code** button → *Download ZIP*) and unzip it, or `git clone` it.
 2. Double-click **`install_windows.bat`** (once). It
-   - looks for Python 3.12 or newer. If Python is missing or older than 3.15, it offers to
-     install Python 3.15 with `winget`,
+   - looks for the newest installed Python 3.12 or newer and uses it. If none is found, it
+     installs Python 3.15 with `winget` (or 3.14 if 3.15 is not available). If it finds 3.12,
+     3.13 or 3.14, it keeps that version and only offers 3.15 as an optional upgrade,
    - creates a private environment in `.venv` and installs the packages,
    - runs a quick test generation into `result/`.
 3. Double-click **`run_fgpg.bat`** to start the GUI.
 
 ### Any OS (manual)
 
-Requirements: **Python 3.12 or newer** (tested on 3.12, 3.14 and 3.15; numpy/scipy require
-3.12+) and the packages in `fine_gear_profile_generator/requirements.txt`. Tkinter is needed
+Requirements: **Python 3.12 or newer** (CI tests 3.12, 3.14 and 3.15) and the packages in `fine_gear_profile_generator/requirements.txt`. Tkinter is needed
 only for the GUI.
 
 ```bash
@@ -97,6 +97,21 @@ counts, working directory) and `root_fillet_method`. Gear 2 can use its own meth
 `root_fillet_method_2` (`null` = same as gear 1). In the GUI it is the *Fillet Method*
 field of the mating gear.
 
+Lengths in `defaults` are factors of the module `m`, except the module itself and the centre
+position `x_0`, `y_0` (mm). Backlash, addendum, dedendum, `c` and `e` are shared by both gears.
+
+### Backlash `b`
+
+`backlash_factor_b` thins every tooth of both gears by `b·m`, measured along the line of action
+(normal to the flanks), half on each flank. On the reference circle that is `b·m / cos α`.
+
+FGPG reports the centre distance of the tight mesh (no backlash). At that centre distance the
+pair therefore has a normal backlash of `2·b·m`, or `2·b·m / cos αw` measured along the operating
+pitch circle. Example: m = 1 mm, b = 0.05 gives teeth 0.05 mm thinner (normal) and a pair
+backlash of 0.10 mm (normal). For a ring gear the same thinning applies to the ring teeth, so its
+tooth spaces become wider. An AGMA tooth thinning `Δsn` (on the reference circle) corresponds to
+`b = Δsn·cos α`.
+
 `shaper_cutter_defaults` is used when `root_fillet_method` is `shaper_trochoid`:
 
 ```json
@@ -144,7 +159,7 @@ transverse plane.
 Only external spur gears are supported by this method. If an internal gear is set to
 `shaper_trochoid`, the rack fillet is used for it and a warning is shown.
 
-### Validation (measured by `tests/test_shaper_fillet.py`)
+### Validation (measured by `fine_gear_profile_generator/tests/test_shaper_fillet.py`)
 
 As `n0 → ∞` the shaper cutter becomes a rack, so the fillet must converge to the rack
 fillet. Example: z = 18, x = 0.2, m = 1 mm, α = 20°, c = 0.2, b = 0.05. The rack SOI
@@ -183,7 +198,7 @@ fine_gear_profile_generator/
   utils/config_manager.py config.json and parameter files
   utils/output_naming.py  unique result file names and run records
   tests/                  pytest / unittest suite
-docs/                     design notes
+docs/                     design notes (shaper fillet: fgpg_2.2.1dev_plan.md), sources
 ```
 
 ## Tooth tip, internal gears and warnings
@@ -213,7 +228,7 @@ docs/                     design notes
 
 ## Checks against published examples
 
-`tests/test_external_references.py` compares FGPG with worked examples from KHK's Gear
+`fine_gear_profile_generator/tests/test_external_references.py` compares FGPG with worked examples from KHK's Gear
 Technical Reference (tables 4.3, 4.6 and 4.7) and AGMA 918-A93 (tables 2B and 8B): operating
 pressure angle, centre distance, working pitch, tip and root diameters, contact ratio and tooth
 thickness. KHK and AGMA give the profile shift of an internal gear with the opposite sign to
