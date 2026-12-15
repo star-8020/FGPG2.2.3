@@ -23,6 +23,36 @@ A shaper cutter is a gear that meshes with the work gear without backlash. Its t
 a trochoid in the work-gear frame, and the root fillet is the envelope of that tip round. As
 `n0 → ∞` the cutter becomes a rack, so the shaper fillet must converge to the rack fillet.
 
+## 1a. Design intent: root strength against the mating gear
+
+The shaper-cutter fillet, and the elliptical cutter tip that was explored for it, were never an
+end in themselves. The aim is a stronger tooth root:
+
+- **Reference is the mating gear, not a rack.** A rack or hob leaves the fillet that its tip
+  round happens to cut. What the root actually has to clear is the path that the mating
+  gear's tooth tip sweeps while the pair runs at its operating centre distance. Generating the
+  fillet gear against gear (as a shaper cutter does, after Lian 2006) is the first step towards
+  using that path as the boundary.
+- **No interference, maximum strength.** The fillet should stay clear of the mating tip path
+  by a clearance margin, leave the active involute intact, and otherwise be as full as
+  possible, so that the root section is as thick and its fillet radius as large as the mesh
+  allows.
+
+What exists today: `shaper_trochoid` generates the fillet with a circular cutter tip and an
+optional protuberance (sections 2 to 5). The fillet is still defined by a cutting tool, not
+optimised against the mating gear.
+
+Elliptical cutter tip (PR #1, closed 2026-12-15): this changed the cutter tip from a circle to
+an ellipse to shape a fuller fillet. It was closed because it was written for the earlier
+inch-based shaper code that `core/shaper_fillet.py` has since replaced, its four-unknown Newton
+solver (the sketch in `docs/AGENTS.md`) did not give usable fillets, and its tests had been
+loosened until they no longer checked convergence to the rack fillet. The closing comment on
+PR #1 has the details.
+
+Next step: [issue #21](https://github.com/star-8020/FGPG2.2.3/issues/21) proposes a fillet
+method optimised against the mating gear's tip path, with the clearance margin, the
+start-of-active-profile limit and the strength measure as open points.
+
 ## 2. Inputs
 
 All lengths are in millimetres, in the transverse plane. Cutter lengths are given as factors of
@@ -105,11 +135,12 @@ AGMA 918-A93 worked examples; it does not cover the fillet shape.
 ## 6. Not implemented
 
 - Helical gears (the method is transverse-plane only).
-- Elliptical cutter tips (the tip is a circular arc).
+- Elliptical cutter tips (the tip is a circular arc; see section 1a).
 - Shaper-cut fillets for internal gears. An internal gear set to `shaper_trochoid` uses the rack
   fillet and shows a warning.
 - The finite length of a real protuberance flank.
 - A comparison with a published shaper-cut fillet example.
+- A fillet optimised against the mating gear (section 1a, issue #21).
 
 ## 7. References
 

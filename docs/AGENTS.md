@@ -3,6 +3,8 @@
 > (`r = rb·sqrt(1+tan²φ)` at polar angle `φ`) is the straight line `x = rb`.
 > The implemented shaper-cutter fillet is documented in `README.md` and
 > `fine_gear_profile_generator/core/shaper_fillet.py`.
+> Why an elliptical tip was explored (root strength against the mating gear) and why PR #1
+> was closed: see section 1a of [fgpg_2.2.1dev_plan.md](fgpg_2.2.1dev_plan.md).
 
 # Newton–Elliptical Shaper Solver Implementation Guide
 
