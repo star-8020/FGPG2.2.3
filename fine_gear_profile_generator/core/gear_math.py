@@ -525,6 +525,71 @@ def fit_tooth_tip(
     return float(new_addendum), 0.0, notes
 
 
+def max_rack_tip_radius(pressure_angle_deg: float, backlash_factor: float,
+                        dedendum_factor: float) -> float:
+    """Largest tip radius (in module units) that fits on the tip of the rack.
+
+    The rack (hob) that cuts the root has the addendum ``d`` and a tooth that is
+    ``b`` thicker than nominal (backlash thinning of the gear).  Its tip round of
+    radius ``c`` touches the rack tip line and both flanks.  The two rounds of one
+    rack tooth meet on its centre line when
+
+        c = (pi/2 * cos(alpha) - 2 d sin(alpha) + b) / (2 (1 - sin(alpha)))
+
+    This does not depend on the tooth number or the profile shift.  A larger
+    ``c`` makes the two root fillets of a tooth space cross before the space
+    centre line (issue #14).  A negative value means that the rack tooth is
+    pointed even with a sharp tip.
+    """
+
+    alpha = np.deg2rad(pressure_angle_deg)
+    return float((np.pi / 2 * np.cos(alpha) - 2 * dedendum_factor * np.sin(alpha) + backlash_factor)
+                 / (2 * (1 - np.sin(alpha))))
+
+
+def fit_rack_tip(
+    pressure_angle_deg: float,
+    backlash_factor: float,
+    dedendum_factor: float,
+    hob_edge_radius: float,
+    internal: bool = False,
+) -> Tuple[float, List[str]]:
+    """Reduce a rack tip radius that does not fit on the rack tooth tip.
+
+    Arguments are in module units and use the values of the gear being cut
+    (for an internal gear: of its complement, see
+    :func:`handle_internal_gear_parameters`, where ``hob_edge_radius`` is the
+    ring's tip round ``e``).
+
+    Returns:
+        ``(hob_edge_radius, notes)`` with the possibly reduced radius.  When it
+        is reduced, the two root fillets meet on the space centre line (full
+        round root) and a note says so.
+
+    Raises:
+        ValueError: If even a sharp rack tip does not fit (the rack tooth is
+            pointed: dedendum too large for the pressure angle).
+    """
+
+    limit = max_rack_tip_radius(pressure_angle_deg, backlash_factor, dedendum_factor)
+    if limit < 0:
+        what = "addendum a" if internal else "dedendum d"
+        raise ValueError(
+            f"The cutting rack would be pointed: the {what} is too large for a pressure angle "
+            f"of {pressure_angle_deg:g} degrees. Reduce the {what} or the pressure angle."
+        )
+    if hob_edge_radius <= limit:
+        return hob_edge_radius, []
+    if internal:
+        note = (f"Tip round too large for the ring tooth tip: e reduced from {hob_edge_radius:g} "
+                f"to {limit:.4f} (x m), the largest that fits.")
+    else:
+        note = (f"Hob edge radius too large for the rack tooth tip: c reduced from "
+                f"{hob_edge_radius:g} to {limit:.4f} (x m); the two root fillets now meet on "
+                f"the space centre line (full round root).")
+    return limit, [note]
+
+
 def check_undercut(teeth: int, pressure_angle_deg: float, profile_shift: float, addendum: float) -> str:
     """Assess whether a gear is at risk of undercutting."""
 

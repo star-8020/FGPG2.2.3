@@ -312,6 +312,8 @@ def _rack_undercut_roll(module: float, alpha_deg: float, zc: int, xc: float, bc:
     profile shift, backlash factor, dedendum factor and hob edge radius factor.
     """
 
+    # The geometry generator reduces a tip radius that does not fit on the rack.
+    cc, _ = gear_math.fit_rack_tip(alpha_deg, bc, dc, cc)
     alpha = np.deg2rad(alpha_deg)
     sin_a, cos_a = np.sin(alpha), np.cos(alpha)
     # Same rack path as the geometry generator (rack_trochoid branch).

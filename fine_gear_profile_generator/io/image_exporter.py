@@ -98,7 +98,7 @@ def export_gear_pair_to_image(
 
     # Plot gear 2
     z2, pitch_angle2 = gear2.teeth, gear2.pitch_angle
-    initial_rotation2 = np.pi + (np.pi / z2)
+    initial_rotation2 = transformations.mating_gear_rotation(z2, center_dist)
     for i in range(int(z2)):
         x_temp, y_temp = transformations.rotate(x_tooth2, y_tooth2, initial_rotation2 + (pitch_angle2 * i))
         x_final, y_final = transformations.translate(x_temp, y_temp, x_offset + center_dist, y_offset)

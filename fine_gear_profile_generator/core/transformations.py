@@ -34,3 +34,24 @@ def rotate(Xtemp, Ytemp, ANGLE):
     XX = np.cos(ANGLE) * Xtemp - np.sin(ANGLE) * Ytemp
     YY = np.sin(ANGLE) * Xtemp + np.cos(ANGLE) * Ytemp
     return XX, YY
+
+
+def mating_gear_rotation(teeth: int, center_distance: float) -> float:
+    """Rotation of gear 2's tooth outline so that it meshes with gear 1.
+
+    Gear 1 is drawn with a tooth space centred on the +x axis, facing gear 2.
+
+    * External gear 2 (``center_distance > 0``): its centre lies on +x, so a
+      tooth must point along -x (angle ``pi``).  The outline has a tooth at
+      ``pi/teeth``, hence the rotation ``pi + pi/teeth``.
+    * Internal gear 2 (``center_distance < 0``): the outline is the complement
+      of the ring (its "teeth" are the ring's tooth spaces) and the ring centre
+      lies on -x, so the mesh is at the ring's angle 0.  A ring tooth (a space
+      of the complement, at angle 0 of the outline) must face gear 1's space
+      there, so no rotation is needed.  ``pi + pi/teeth`` is only the same
+      for an odd tooth number (issue #13).
+    """
+
+    if center_distance < 0:
+        return 0.0
+    return float(np.pi + np.pi / teeth)

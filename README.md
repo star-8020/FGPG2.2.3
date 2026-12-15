@@ -234,6 +234,13 @@ docs/                     design notes (shaper fillet: fgpg_2.2.1dev_plan.md), s
   - If the flanks cross before the tip circle (a pointed tooth), the tip circle is reduced to
     the point where they meet, and the tip round is removed. The contact ratio then uses the
     reduced tip.
+- **Hob edge radius too large:** the rack (hob) tip round `c·m` must fit on the rack tooth tip,
+  `c ≤ (π/2·cos α − 2·d·sin α + b) / (2·(1 − sin α))`, independent of `z` and `x` (0.510 for the
+  defaults, 0.361 at α = 25°). A larger `c` is reduced to this value with a warning; the two root
+  fillets then meet on the space centre line (full round root). For a ring gear the same check
+  applies to the ring's tip round `e`. If the rack would be pointed even with a sharp tip (for
+  example α = 35° with d = 1.25), FGPG stops with an error asking for a smaller dedendum or
+  pressure angle.
 - **Internal gears** use a negative tooth number for the ring gear, with the signed
   convention of ISO 21771. The ring tip radius is `m·(|z|/2 − a − x)`.
   - The contact ratio uses the internal-pair path of contact. Example: z1 = 18 with
