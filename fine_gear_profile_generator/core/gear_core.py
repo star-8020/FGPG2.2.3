@@ -67,6 +67,15 @@ def generate_gear_pair(
         tip_radius2=actual_tip('driven', p.driven.teeth),
     )
 
+    _clearances, tip_warnings = gear_math.tip_root_clearance(
+        p.module, p.driver.teeth, p.driven.teeth,
+        p.driver.profile_shift, p.driven.profile_shift,
+        p.pressure_angle_deg, p.addendum_factor, p.dedendum_factor,
+        tip_radius1=profiles['driver'][0].tip_radius if p.driver.teeth > 0 else None,
+        tip_radius2=profiles['driven'][0].tip_radius if p.driven.teeth > 0 else None,
+    )
+    mesh_warnings = mesh_warnings + tip_warnings
+
     assembly_warnings = gear_math.radial_assembly_interference(
         p.module, p.driver.teeth, p.driven.teeth,
         p.driver.profile_shift, p.driven.profile_shift,
@@ -84,6 +93,9 @@ def generate_gear_pair(
         tip_radius1=actual_tip('driver', p.driver.teeth),
         tip_radius2=actual_tip('driven', p.driven.teeth),
     )
+
+    contact_warnings = contact_warnings + gear_math.contact_ratio_cautions(
+        contact_ratio, contact_ratio_drawn)
 
     tip_shortening = 0.0
     if p.tip_shortening:

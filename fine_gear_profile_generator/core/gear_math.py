@@ -453,6 +453,94 @@ def radial_assembly_interference(
     ]
 
 
+def root_radius(module: float, teeth: int, profile_shift: float, dedendum: float) -> float:
+    """Root radius (always positive), signed convention for internal gears.
+
+    For an internal gear (``teeth < 0``) the root circle is the *outer* circle of
+    the ring: ``m * (|z|/2 + d - x)``.
+    """
+
+    if teeth > 0:
+        return module * (teeth / 2 - dedendum + profile_shift)
+    return module * (abs(teeth) / 2 + dedendum - profile_shift)
+
+
+def tip_root_clearance(
+    module: float,
+    z1: int,
+    z2: int,
+    x1: float,
+    x2: float,
+    alpha_deg: float,
+    a1: float = 1.0,
+    d1: float = 1.25,
+    tip_radius1: Optional[float] = None,
+    tip_radius2: Optional[float] = None,
+) -> Tuple[Tuple[float, float], List[str]]:
+    """Radial clearance between each tip and the mating root circle.
+
+    At the operating centre distance ``a_w`` the tip of gear 1 and the root of
+    gear 2 lie on the line of centres, so the clearance is
+    ``a_w - r_a1 - r_f2`` for an external pair and ``r_f2 - a_w - r_a1`` for a
+    pinion in a ring gear (and the same with the gears swapped).  It is
+    ``(d - a) * m`` for a pair without profile shift and shrinks by
+    ``(x1 + x2 - y) * m`` with profile shift (see :func:`tip_shortening_factor`).
+    A negative clearance means the tip cuts into the mating root.
+
+    Uses the signed convention of :func:`calculate_contact_ratio`; ``a1`` and
+    ``d1`` are the addendum and dedendum factors of both gears and the tip radii
+    default to the nominal ones.
+
+    Returns:
+        ``((clearance at gear 2's root, clearance at gear 1's root), warnings)``
+        in mm, with a warning for each negative clearance.
+    """
+
+    alpha = np.deg2rad(alpha_deg)
+    alpha_w = calculate_operating_pressure_angle(z1, z2, x1, x2, alpha_deg)
+    centre = abs(module * (z1 + z2) / 2 * np.cos(alpha) / np.cos(alpha_w))
+    ra1 = tip_radius1 if tip_radius1 is not None else tip_radius(module, z1, x1, a1)
+    ra2 = tip_radius2 if tip_radius2 is not None else tip_radius(module, z2, x2, a1)
+    rf1 = root_radius(module, z1, x1, d1)
+    rf2 = root_radius(module, z2, x2, d1)
+
+    def clearance(tip_teeth, ra, root_teeth, rf):
+        if tip_teeth > 0 and root_teeth > 0:
+            return centre - ra - rf
+        if tip_teeth > 0:  # pinion tip in the ring root (outer circle)
+            return rf - centre - ra
+        return ra - centre - rf  # ring tip (inner circle) over the pinion root
+
+    values = (clearance(z1, ra1, z2, rf2), clearance(z2, ra2, z1, rf1))
+    warnings: List[str] = []
+    for (tip_label, root_label), value in zip((("gear 1", "gear 2"), ("gear 2", "gear 1")), values):
+        if value < -1e-9:
+            warnings.append(
+                f"Tip interference: the tip of {tip_label} reaches {-value:.4f} mm past the root "
+                f"circle of {root_label} (clearance {value:.4f} mm < 0). Switch on tip shortening, "
+                f"reduce the addendum or the profile shifts, or increase the dedendum."
+            )
+    return (float(values[0]), float(values[1])), warnings
+
+
+def contact_ratio_cautions(nominal: float, drawn: Optional[float]) -> List[str]:
+    """Cautions for a contact ratio below 1 (no continuous contact)."""
+
+    if nominal < 1.0:
+        return [
+            f"The contact ratio {nominal:.4f} is below 1: one pair of teeth leaves the mesh before "
+            f"the next one engages, so the motion is not transmitted smoothly. Use more teeth, a "
+            f"larger addendum or a smaller pressure angle."
+        ]
+    if drawn is not None and drawn < 1.0:
+        return [
+            f"The contact ratio over the drawn involute flanks is {drawn:.4f}, below 1 (nominal "
+            f"{nominal:.4f}): the involute contact is not continuous. Reduce the undercut (positive "
+            f"profile shift on the small gear) or the tip rounds."
+        ]
+    return []
+
+
 def fit_tooth_tip(
     teeth: int,
     pressure_angle_deg: float,
