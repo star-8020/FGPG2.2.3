@@ -272,6 +272,16 @@ docs/                     design notes (shaper fillet: fgpg_2.2.1dev_plan.md), s
     reproduces SDP/SI tables 5-3a and 5-3b (smallest internal gear for a pinion cutter with
     and without profile shift) with this condition.
 
+## Tip-to-root clearance
+
+Every pair is checked for the radial clearance between each tip and the mating root circle at the
+operating centre distance. Without profile shift it is `(d − a)·m` (0.25·m for the defaults); profile
+shift reduces it by `k·m` with `k = x1 + x2 − y` (see *Tip shortening*). When a tip reaches past the
+mating root circle, the mesh status is "Interference" and a `Tip interference` warning suggests tip
+shortening, a smaller addendum or profile shift, or a larger dedendum. Example: z = 12 / 24 with
+x = 0.8 / 0.8 (k = 0.292) is flagged; with tip shortening on it is not. Internal pairs are checked the
+same way (pinion tip against the ring root, ring tip against the pinion root).
+
 ## Contact ratio: nominal and over the drawn flanks
 
 Two contact ratios are shown for every pair (GUI analysis panel, headless output, run record):
@@ -289,6 +299,10 @@ When a tip meets the mating gear outside its drawn involute (below its SOI, or p
 circle; for a ring gear past the end of its flank), that part of the path is not involute
 contact and a caution is shown (GUI warning text `Contact:`, headless `Warning (contact):`,
 `contact_warnings` in the run record). The caution does not change the mesh status.
+
+A contact ratio below 1 also gives a caution: the nominal one (for example z = 5 / 30 with x1 = 1.0,
+0.929), or, if only that one is below 1, the one over the drawn flanks (for example an undercut
+pinion z = 8 / 30, x = 0, 0.860).
 
 | Pair (m = 1, defaults) | Nominal | Drawn flanks | Caution |
 |---|---|---|---|
