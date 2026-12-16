@@ -287,7 +287,23 @@ class TestInspectGear(unittest.TestCase):
         params = _pair(1, 30, 0.0, 40, 0.0)
         result = gear_core.generate_gear_pair(params)
         self.assertEqual(result.gear1.undercut_status, "OK")
-        self.assertEqual(inspection._rack_undercut_roll(1, 20.0, 30, 0.0, 0.0, 1.25, 0.2), 0.0)
+        self.assertEqual(inspection._rack_undercut_roll(
+            params, geometry_generator.resolve_tooth(params, 'driver')), 0.0)
+
+    def test_undercut_roll_is_the_one_drawn(self):
+        # Inspection and the outline share one undercut calculation
+        # (gear_math.rack_fillet_start): the flank start used for the checks is
+        # exactly the first point of the drawn involute.
+        for z1, x1, z2, x2 in ((8, 0.0, 40, 0.0), (12, -0.5, 30, 0.5), (16, 0.0, -24, -0.516)):
+            with self.subTest(z1=z1, x1=x1):
+                params = _pair(1, z1, x1, z2, x2)
+                result = gear_core.generate_gear_pair(params)
+                self.assertEqual(result.gear1.undercut_status, "Undercut (profile corrected)")
+                tooth = geometry_generator.resolve_tooth(params, 'driver')
+                rb = params.module * tooth.teeth * np.cos(tooth.base_angle) / 2
+                drawn = result.gear1.profile.involute_radii[0]
+                roll = inspection._rack_undercut_roll(params, tooth)
+                self.assertAlmostEqual(rb * np.sqrt(1 + roll ** 2), drawn, places=12)
 
     def test_shaper_fillet_outline_is_read(self):
         params = _pair(1, 18, 0.2, 36, 0.0, 0.05, method='shaper_trochoid')

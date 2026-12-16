@@ -317,26 +317,11 @@ def generate_tooth_profile(
         involute_theta_start = mating.form_roll
         undercut_status = "OK"
     else:  # 'rack_trochoid'
-        alpha_transition = (
-            (2 * (hob_edge_calc * (1 - np.sin(base_angle)) - dedendum_calc) * np.sin(base_angle) + backlash_calc)
-            / (teeth_calc * np.cos(base_angle))
-            - 2 * hob_edge_calc * np.cos(base_angle) / teeth_calc + np.pi / (2 * teeth_calc)
+        involute_theta_start, alpha_transition, theta_end, undercut = gear_math.rack_fillet_start(
+            params.module, teeth_calc, base_angle, shift_calc, backlash_calc, dedendum_calc,
+            hob_edge_calc, involute_start_angle, involute_theta_start,
         )
-        theta_end = (
-            2 * hob_edge_calc * np.cos(base_angle) / teeth_calc
-            - 2 * (dedendum_calc - shift_calc - hob_edge_calc * (1 - np.sin(base_angle)))
-            * np.cos(base_angle) / (teeth_calc * np.sin(base_angle))
-        )
-
-        undercut_status = "OK"
-        if involute_theta_start < 0:
-            undercut_status = "Corrected"
-            # Start from the sampled crossing so that the flank begins on its
-            # own branch of the involute, above the base circle (issue #8).
-            involute_theta_start, theta_end = gear_math.solve_undercut_angles(
-                params.module, teeth_calc, base_angle, shift_calc, dedendum_calc, hob_edge_calc,
-                involute_start_angle, alpha_transition, trochoid_end=theta_end,
-            )
+        undercut_status = "Corrected" if undercut else "OK"
 
         root1_vertices = rack_trochoid_root_curve(
             params.module, teeth_calc, shift_calc, dedendum_calc, hob_edge_calc,

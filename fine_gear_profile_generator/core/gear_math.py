@@ -824,6 +824,72 @@ def get_trochoid_coords(
     return x_coords, y_coords
 
 
+def rack_tip_path(
+    teeth: int,
+    base_angle: float,
+    profile_shift: float,
+    backlash_factor: float,
+    dedendum_factor: float,
+    hob_edge_radius: float,
+) -> Tuple[float, float]:
+    """Path of the rack's tip round relative to the tooth it cuts.
+
+    Arguments are the external (calculation) values of the tooth, as in
+    :func:`handle_internal_gear_parameters`, with the hob edge radius already
+    fitted by :func:`fit_rack_tip`.
+
+    Returns ``(alpha_transition, theta_end)``: the polar angle where the
+    trochoid (see :func:`get_trochoid_coords`) meets the root circle, and the
+    trochoid parameter where it would join the involute tangentially (negative
+    for an undercut tooth).
+    """
+
+    sin_a, cos_a = np.sin(base_angle), np.cos(base_angle)
+    c, d, z = hob_edge_radius, dedendum_factor, teeth
+    alpha_transition = (
+        (2 * (c * (1 - sin_a) - d) * sin_a + backlash_factor) / (z * cos_a)
+        - 2 * c * cos_a / z + np.pi / (2 * z)
+    )
+    theta_end = 2 * c * cos_a / z - 2 * (d - profile_shift - c * (1 - sin_a)) * cos_a / (z * sin_a)
+    return float(alpha_transition), float(theta_end)
+
+
+def rack_fillet_start(
+    module: float,
+    teeth: int,
+    base_angle: float,
+    profile_shift: float,
+    backlash_factor: float,
+    dedendum_factor: float,
+    hob_edge_radius: float,
+    involute_start_angle: float,
+    involute_theta_start: float,
+) -> Tuple[float, float, float, bool]:
+    """Where a rack-cut flank starts: the single place this is worked out.
+
+    Arguments as in :func:`rack_tip_path`, plus the polar angle of the flank on
+    the base circle and the roll parameter where the fillet would join the
+    involute tangentially (from :func:`calculate_gear_parameters`, negative
+    when the rack undercuts the tooth).
+
+    Returns ``(involute_theta_start, alpha_transition, theta_end, undercut)``.
+    Without undercut the inputs come back unchanged.  With undercut the flank
+    starts where the path of the rack's tip round leaves the involute, on the
+    flank's own branch above the base circle (issue #8), and ``theta_end`` is
+    the trochoid parameter of that point.
+    """
+
+    alpha_transition, theta_end = rack_tip_path(
+        teeth, base_angle, profile_shift, backlash_factor, dedendum_factor, hob_edge_radius)
+    if involute_theta_start >= 0:
+        return float(involute_theta_start), alpha_transition, theta_end, False
+    theta_is, theta_end = solve_undercut_angles(
+        module, teeth, base_angle, profile_shift, dedendum_factor, hob_edge_radius,
+        involute_start_angle, alpha_transition, trochoid_end=theta_end,
+    )
+    return theta_is, alpha_transition, theta_end, True
+
+
 def solve_undercut_angles(
     module: float,
     teeth: int,

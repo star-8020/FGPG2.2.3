@@ -32,7 +32,7 @@ from typing import Dict, List, Optional, Tuple
 
 import numpy as np
 
-from . import gear_math
+from . import gear_math, geometry_generator
 from .models import GearPairParameters, GearPairResult, GearProfileGeometry, Spline
 
 
@@ -268,17 +268,11 @@ def _involute_roll_range(profile_geometry: GearProfileGeometry, params: GearPair
     complementary external tooth, whose flank is the ring's flank.
     """
 
-    spec = params.driver if gear_type == 'driver' else params.driven
-    zc, xc, bc, _, dc, cc, _ = gear_math.handle_internal_gear_parameters(
-        spec.teeth, spec.profile_shift, params.backlash_factor, params.addendum_factor,
-        params.dedendum_factor, params.hob_edge_radius, params.tooth_edge_radius,
-    )
-    alpha = np.deg2rad(params.pressure_angle_deg)
-    rb = params.module * zc * np.cos(alpha) / 2
+    tooth = geometry_generator.resolve_tooth(params, gear_type)
+    rb = params.module * tooth.teeth * np.cos(tooth.base_angle) / 2
     # Polar angle of the flank on the base circle (the tooth space is centred on
-    # the x axis), the same expression the geometry generator uses.
-    start = (alpha + np.pi / (2 * zc) + bc / (zc * np.cos(alpha))
-             - (1 + 2 * xc / zc) * np.tan(alpha))
+    # the x axis), as the geometry generator draws it.
+    start = tooth.involute_start_angle
     rolls = []
     profile = profile_geometry.profile
     for element in getattr(profile, "elements", []):
@@ -294,40 +288,22 @@ def _involute_roll_range(profile_geometry: GearProfileGeometry, params: GearPair
     if not rolls:
         raise ValueError("No involute flank found in the tooth outline.")
     low = float(min(rolls))
-    if spec.teeth < 0 or params.fillet_method_for(gear_type) == 'rack_trochoid':
+    if tooth.method == 'rack_trochoid':
         # Undercut by a rack: the flank starts where the path of the rack's tip
-        # round crosses the involute.  Computed here rather than read from the
-        # outline, because the outline of a strongly undercut tooth can follow
-        # the wrong branch of the involute below this point.
-        low = max(low, _rack_undercut_roll(params.module, params.pressure_angle_deg,
-                                           zc, xc, bc, dc, cc))
+        # round crosses the involute.  Taken from the calculation the geometry
+        # generator uses, not read from the outline.
+        low = max(low, _rack_undercut_roll(params, tooth))
     return low, float(max(rolls))
 
 
-def _rack_undercut_roll(module: float, alpha_deg: float, zc: int, xc: float, bc: float,
-                        dc: float, cc: float) -> float:
-    """Roll parameter where a rack-cut flank leaves the undercut (0 if not undercut).
+def _rack_undercut_roll(params: GearPairParameters, tooth) -> float:
+    """Roll parameter where a rack-cut flank leaves the undercut (0 if not undercut)."""
 
-    Arguments are the external (calculation) values of the tooth: tooth number,
-    profile shift, backlash factor, dedendum factor and hob edge radius factor.
-    """
-
-    # The geometry generator reduces a tip radius that does not fit on the rack.
-    cc, _ = gear_math.fit_rack_tip(alpha_deg, bc, dc, cc)
-    alpha = np.deg2rad(alpha_deg)
-    sin_a, cos_a = np.sin(alpha), np.cos(alpha)
-    # Same rack path as the geometry generator (rack_trochoid branch).
-    transition = ((2 * (cc * (1 - sin_a) - dc) * sin_a + bc) / (zc * cos_a)
-                  - 2 * cc * cos_a / zc + np.pi / (2 * zc))
-    theta_end = (2 * cc * cos_a / zc
-                 - 2 * (dc - xc - cc * (1 - sin_a)) * cos_a / (zc * sin_a))
-    if theta_end >= 0:
-        return 0.0
-    start = alpha + np.pi / (2 * zc) + bc / (zc * cos_a) - (1 + 2 * xc / zc) * np.tan(alpha)
-    # The same search the geometry generator starts its solve from.
-    crossing = gear_math.find_undercut_crossing(module, zc, alpha, xc, dc, cc, start,
-                                                transition, theta_end)
-    return 0.0 if crossing is None else crossing[0]
+    theta_is, _, _, undercut = gear_math.rack_fillet_start(
+        params.module, tooth.teeth, tooth.base_angle, tooth.shift, tooth.backlash,
+        tooth.dedendum, tooth.hob_edge, tooth.involute_start_angle, tooth.involute_theta_start,
+    )
+    return theta_is if undercut else 0.0
 
 
 def inspect_gear(
