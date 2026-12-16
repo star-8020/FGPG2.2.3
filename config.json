@@ -13,6 +13,7 @@
     "root_fillet_method": "rack_trochoid",
     "root_fillet_method_2": null,
     "tip_shortening": false,
+    "mating_allowance": 0.05,
     "hob_edge_radius_c": 0.2,
     "tooth_edge_radius_e": 0.1,
     "teeth_number_z2": 36,

@@ -49,9 +49,10 @@ solver (the sketch in `docs/AGENTS.md`) did not give usable fillets, and its tes
 loosened until they no longer checked convergence to the rack fillet. The closing comment on
 PR #1 has the details.
 
-Next step: [issue #21](https://github.com/star-8020/FGPG2.2.3/issues/21) proposes a fillet
-method optimised against the mating gear's tip path, with the clearance margin, the
-start-of-active-profile limit and the strength measure as open points.
+The `mating_optimized` method ([issue #21](https://github.com/star-8020/FGPG2.2.3/issues/21))
+implements this intent for external pairs: the largest circular-arc fillet that clears the
+mating tooth over the whole mesh with the pair moved closer by a centre distance allowance.
+The README section "Mating-optimised fillet" describes it.
 
 ## 2. Inputs
 
@@ -140,7 +141,7 @@ AGMA 918-A93 worked examples; it does not cover the fillet shape.
   fillet and shows a warning.
 - The finite length of a real protuberance flank.
 - A comparison with a published shaper-cut fillet example.
-- A fillet optimised against the mating gear (section 1a, issue #21).
+- A fillet optimised against the mating gear for internal pairs (external pairs: `mating_optimized`).
 
 ## 7. References
 

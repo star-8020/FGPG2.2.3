@@ -476,6 +476,8 @@ def tip_root_clearance(
     d1: float = 1.25,
     tip_radius1: Optional[float] = None,
     tip_radius2: Optional[float] = None,
+    root_radius1: Optional[float] = None,
+    root_radius2: Optional[float] = None,
 ) -> Tuple[Tuple[float, float], List[str]]:
     """Radial clearance between each tip and the mating root circle.
 
@@ -489,7 +491,9 @@ def tip_root_clearance(
 
     Uses the signed convention of :func:`calculate_contact_ratio`; ``a1`` and
     ``d1`` are the addendum and dedendum factors of both gears and the tip radii
-    default to the nominal ones.
+    default to the nominal ones.  ``root_radius1`` / ``root_radius2`` are the
+    radii of the bottom of the tooth space as drawn (external gears), when a
+    fillet raised it above the nominal root circle.
 
     Returns:
         ``((clearance at gear 2's root, clearance at gear 1's root), warnings)``
@@ -501,8 +505,8 @@ def tip_root_clearance(
     centre = abs(module * (z1 + z2) / 2 * np.cos(alpha) / np.cos(alpha_w))
     ra1 = tip_radius1 if tip_radius1 is not None else tip_radius(module, z1, x1, a1)
     ra2 = tip_radius2 if tip_radius2 is not None else tip_radius(module, z2, x2, a1)
-    rf1 = root_radius(module, z1, x1, d1)
-    rf2 = root_radius(module, z2, x2, d1)
+    rf1 = root_radius1 if root_radius1 is not None else root_radius(module, z1, x1, d1)
+    rf2 = root_radius2 if root_radius2 is not None else root_radius(module, z2, x2, d1)
 
     def clearance(tip_teeth, ra, root_teeth, rf):
         if tip_teeth > 0 and root_teeth > 0:

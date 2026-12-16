@@ -73,8 +73,15 @@ def generate_gear_pair(
         p.pressure_angle_deg, p.addendum_factor, p.dedendum_factor,
         tip_radius1=profiles['driver'][0].tip_radius if p.driver.teeth > 0 else None,
         tip_radius2=profiles['driven'][0].tip_radius if p.driven.teeth > 0 else None,
+        root_radius1=getattr(profiles['driver'][0], 'root_radius', None),
+        root_radius2=getattr(profiles['driven'][0], 'root_radius', None),
     )
     mesh_warnings = mesh_warnings + tip_warnings
+    # Tip clearance over a mating-optimised root (ISO 21771-1, 5.3.8).
+    for gear_type, value in (('driven', _clearances[0]), ('driver', _clearances[1])):
+        info = getattr(profiles[gear_type][0], 'fillet_info', None)
+        if info is not None:
+            info.tip_clearance = value
 
     assembly_warnings = gear_math.radial_assembly_interference(
         p.module, p.driver.teeth, p.driven.teeth,

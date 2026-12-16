@@ -2,13 +2,17 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from typing import List, Optional, Tuple, Union
 
 import numpy as np
 
 from . import gear_math, transformations
+from . import mating_fillet as mating_fillet_generator
+from . import root_strength
 from . import shaper_fillet as shaper_fillet_generator
-from .models import Arc, GearPairParameters, ShaperCutterParameters, Spline, StructuredToothProfile
+from .models import (Arc, FilletReport, GearPairParameters, ShaperCutterParameters, Spline,
+                     StructuredToothProfile)
 
 
 def involute_curve(
@@ -60,13 +64,35 @@ def root_arc(
     return Arc(center=(0, 0), radius=radius, start_angle=0, end_angle=transition_angle)
 
 
-def generate_tooth_profile(
-    params: GearPairParameters, gear_type: str, use_structured_output: bool = True
-) -> Union[
-    Tuple[np.ndarray, np.ndarray, float, float, float],
-    Tuple[StructuredToothProfile, float, float, float, str],
-]:
-    """Generate a single gear tooth profile with associated metadata."""
+@dataclass
+class ResolvedTooth:
+    """Tooth values after internal-gear handling, tip shortening and tip fitting.
+
+    Lengths in ``teeth``-scaled module units are kept as factors (x m) as in
+    :func:`gear_math.calculate_gear_parameters`; angles are in radians.
+    """
+
+    method: str
+    notes: List[str]
+    teeth: int
+    shift: float
+    backlash: float
+    addendum: float
+    dedendum: float
+    hob_edge: float
+    tooth_edge: float
+    base_angle: float
+    mid_angle: float
+    involute_start_angle: float
+    involute_theta_start: float
+    involute_theta_end: float
+    edge_angle: float
+    pitch_angle: float
+    alignment_angle: float
+
+
+def resolve_tooth(params: GearPairParameters, gear_type: str) -> ResolvedTooth:
+    """Resolve the values that :func:`generate_tooth_profile` draws one tooth from."""
 
     gear_spec = params.driver if gear_type == 'driver' else params.driven
 
@@ -81,6 +107,10 @@ def generate_tooth_profile(
     if method == 'shaper_trochoid' and gear_spec.teeth < 0:
         notes.append("Internal gear: the shaper-cutter fillet is not available yet, "
                      "the rack fillet is used.")
+        method = 'rack_trochoid'
+    if method == 'mating_optimized' and (params.driver.teeth < 0 or params.driven.teeth < 0):
+        notes.append("Internal pair: the mating-optimised fillet is available for external pairs "
+                     "only, the rack fillet is used.")
         method = 'rack_trochoid'
 
     if params.tip_shortening:
@@ -116,6 +146,143 @@ def generate_tooth_profile(
         addendum_calc, dedendum_calc, hob_edge_calc, tooth_edge_calc,
     )
 
+    return ResolvedTooth(
+        method=method, notes=notes, teeth=teeth_calc, shift=shift_calc, backlash=backlash_calc,
+        addendum=addendum_calc, dedendum=dedendum_calc, hob_edge=hob_edge_calc,
+        tooth_edge=tooth_edge_calc, base_angle=base_angle, mid_angle=mid_angle,
+        involute_start_angle=involute_start_angle, involute_theta_start=involute_theta_start,
+        involute_theta_end=involute_theta_end, edge_angle=edge_angle, pitch_angle=pitch_angle,
+        alignment_angle=alignment_angle,
+    )
+
+
+
+def _tooth_tip(params: GearPairParameters, tooth: ResolvedTooth) -> mating_fillet_generator.ToothTip:
+    """Tip region of a resolved external tooth, in a frame with the tooth axis on +x."""
+    m, z = params.module, tooth.teeth
+    rb = 0.5 * m * z * np.cos(tooth.base_angle)
+    return mating_fillet_generator.ToothTip(
+        teeth=z, base_radius=float(rb),
+        tip_radius=float(m * (z / 2 + tooth.shift + tooth.addendum)),
+        edge_radius=float(m * tooth.tooth_edge),
+        half_base_angle=float(tooth.mid_angle - tooth.involute_start_angle),
+        round_angle=float(tooth.mid_angle - tooth.edge_angle),
+        tip_form_radius=float(rb * np.sqrt(1 + tooth.involute_theta_end ** 2)),
+    )
+
+
+def _mating_fillet(params: GearPairParameters, gear_type: str, tooth: ResolvedTooth,
+                   root_radius: float) -> mating_fillet_generator.MatingFilletResult:
+    """Largest root fillet of ``gear_type`` that clears the other gear (issue #21)."""
+    other = 'driven' if gear_type == 'driver' else 'driver'
+    mate = _tooth_tip(params, resolve_tooth(params, other))
+    work_tip = _tooth_tip(params, tooth)
+    work = mating_fillet_generator.WorkGear(
+        teeth=tooth.teeth, base_radius=work_tip.base_radius,
+        flank_base_angle=tooth.involute_start_angle, root_radius=float(root_radius),
+        tip_form_radius=work_tip.tip_form_radius,
+    )
+    _, centre_distance = gear_math.calculate_contact_ratio(
+        params.module, params.driver.teeth, params.driven.teeth,
+        params.driver.profile_shift, params.driven.profile_shift, params.pressure_angle_deg,
+    )
+    return mating_fillet_generator.optimise_fillet(
+        work, mate, abs(centre_distance), params.mating_allowance * params.module,
+    )
+
+
+def _flank_points(fillet_points, rb: float, psi: float, roll_start: float, roll_end: float,
+                  samples: int = 400) -> np.ndarray:
+    """Fillet points followed by the involute of flank 1, root to tip."""
+    u = np.linspace(roll_start, roll_end, samples)[1:]
+    r = rb * np.sqrt(1 + u * u)
+    a = psi + u - np.arctan(u)
+    return np.vstack([np.asarray(fillet_points), np.column_stack([r * np.cos(a), r * np.sin(a)])])
+
+
+def _fillet_report(params: GearPairParameters, gear_type: str, tooth: ResolvedTooth,
+                   mating: mating_fillet_generator.MatingFilletResult, root_radius: float,
+                   base_radius: float) -> FilletReport:
+    """Summary of a mating-optimised fillet, with the root strength compared to the rack fillet."""
+    report = FilletReport(
+        fillet_radius=mating.radius, full_root_radius=mating.full_root_radius,
+        form_diameter=2 * mating.form_radius, sap_diameter=2 * mating.sap_radius,
+        sap_diameter_min=2 * mating.sap_radius_min, root_diameter=2 * mating.root_radius,
+        nominal_root_diameter=2 * root_radius, allowance=mating.allowance,
+        min_clearance=mating.min_clearance,
+    )
+    try:
+        sap_roll = float(np.sqrt(max(mating.sap_radius ** 2 - base_radius ** 2, 0.0)))
+        load = root_strength.load_roll_length(params.module, tooth.base_angle, sap_roll)
+        roll_end = tooth.involute_theta_end
+        own = root_strength.root_form_factors(
+            _flank_points(mating.points(400), base_radius, tooth.involute_start_angle,
+                          mating.form_roll, roll_end),
+            params.module, tooth.teeth, tooth.base_angle, tooth.involute_start_angle, load)
+        report.strength = own.product if own else None
+        rack = _rack_flank(params, gear_type)
+        if rack is not None:
+            ref = root_strength.root_form_factors(
+                rack, params.module, tooth.teeth, tooth.base_angle, tooth.involute_start_angle, load)
+            report.rack_strength = ref.product if ref else None
+    except (ValueError, FloatingPointError):  # pragma: no cover - report only
+        pass
+    return report
+
+
+def _rack_flank(params: GearPairParameters, gear_type: str):
+    """Densely sampled flank 1 (root to tip) of the same gear with the rack fillet."""
+    from dataclasses import replace
+    from .models import SegmentationSettings
+
+    rack_params = replace(
+        params, root_fillet_method='rack_trochoid', driven_fillet_method='rack_trochoid',
+        segmentation=SegmentationSettings(involute=400, edge=params.segmentation.edge, root_round=400),
+    )
+    profile = generate_tooth_profile(rack_params, gear_type)[0]
+    pts = []
+    for element in profile.elements:
+        if isinstance(element, Spline):
+            v = np.asarray(element.vertices)
+            if np.mean(v[:, 1]) > 0:
+                pts.append(v if not pts else v[1:])
+    if not pts:
+        return None
+    return np.vstack(pts)
+
+
+def _rack_instead(params: GearPairParameters, gear_type: str, use_structured_output: bool, note: str):
+    """Generate this gear with the rack fillet and add ``note`` to its notes."""
+    from dataclasses import replace
+
+    if gear_type == 'driver':
+        rack = replace(params, root_fillet_method='rack_trochoid',
+                       driven_fillet_method=params.fillet_method_for('driven'))
+    else:
+        rack = replace(params, driven_fillet_method='rack_trochoid')
+    result = generate_tooth_profile(rack, gear_type, use_structured_output)
+    result[0].notes.insert(0, note)
+    return result
+
+def generate_tooth_profile(
+    params: GearPairParameters, gear_type: str, use_structured_output: bool = True
+) -> Union[
+    Tuple[np.ndarray, np.ndarray, float, float, float],
+    Tuple[StructuredToothProfile, float, float, float, str],
+]:
+    """Generate a single gear tooth profile with associated metadata."""
+
+    tooth = resolve_tooth(params, gear_type)
+    gear_spec = params.driver if gear_type == 'driver' else params.driven
+    method, notes = tooth.method, tooth.notes
+    teeth_calc, shift_calc, backlash_calc = tooth.teeth, tooth.shift, tooth.backlash
+    addendum_calc, dedendum_calc, hob_edge_calc = tooth.addendum, tooth.dedendum, tooth.hob_edge
+    tooth_edge_calc = tooth.tooth_edge
+    base_angle, mid_angle = tooth.base_angle, tooth.mid_angle
+    involute_start_angle = tooth.involute_start_angle
+    involute_theta_start, involute_theta_end = tooth.involute_theta_start, tooth.involute_theta_end
+    edge_angle, pitch_angle, alignment_angle = tooth.edge_angle, tooth.pitch_angle, tooth.alignment_angle
+
     root_radius = params.module * (teeth_calc / 2 - dedendum_calc + shift_calc)
 
     if method == 'shaper_trochoid':
@@ -138,6 +305,17 @@ def generate_tooth_profile(
         base_radius = 0.5 * params.module * teeth_calc * np.cos(base_angle)
         involute_theta_start = float(np.sqrt(max((fillet.soi_radius / base_radius) ** 2 - 1.0, 0.0)))
         undercut_status = "OK" if fillet.tangent_to_involute else "Corrected"
+    elif method == 'mating_optimized':
+        try:
+            mating = _mating_fillet(params, gear_type, tooth, root_radius)
+        except mating_fillet_generator.FilletNotFound as exc:
+            return _rack_instead(params, gear_type, use_structured_output,
+                                 f"Mating-optimised fillet not possible: {exc}. The rack fillet is used.")
+        root1_vertices = [(float(x), float(y)) for x, y in mating.points(params.segmentation.root_round)]
+        root_end_angle = 0.0 if mating.full_root_radius else float(
+            np.arctan2(mating.root_point[1], mating.root_point[0]))
+        involute_theta_start = mating.form_roll
+        undercut_status = "OK"
     else:  # 'rack_trochoid'
         alpha_transition = (
             (2 * (hob_edge_calc * (1 - np.sin(base_angle)) - dedendum_calc) * np.sin(base_angle) + backlash_calc)
@@ -176,7 +354,7 @@ def generate_tooth_profile(
         params.module, teeth_calc, params.segmentation.involute,
         involute_theta_start, involute_theta_end, base_angle, involute_start_angle,
     )
-    if method == 'shaper_trochoid':
+    if method in ('shaper_trochoid', 'mating_optimized'):
         # Make the junction exact (the fillet end lies on the involute to ~1e-12).
         flank1_vertices[0] = root1_vertices[-1]
 
@@ -211,7 +389,16 @@ def generate_tooth_profile(
         # A reversed arc would be written to the DXF as an almost full circle.
         root1_arc = None
 
-    if undercut_status == "OK":
+    if method == 'mating_optimized':
+        # The fillet is a true circular arc (ISO 21771-1, Annex A.2.3 / A.2.4).
+        start, end = mating.arc_angles()
+        fillet1 = Arc(center=mating.centre, radius=mating.radius, start_angle=start, end_angle=end)
+        flank1 = Spline(vertices=flank1_vertices)
+        side1 = [root1_arc, fillet1, flank1, edge1, outer1]
+        side2 = [mirrored(outer1), mirrored(edge1),
+                 Spline(vertices=transformations.reflect_y_vertices(flank1_vertices)),
+                 mirrored(fillet1), mirrored(root1_arc)]
+    elif undercut_status == "OK":
         profile1 = Spline(vertices=root1_vertices + flank1_vertices[1:])
         profile2 = Spline(vertices=list(reversed(
             transformations.reflect_y_vertices(profile1.vertices))))
@@ -232,5 +419,9 @@ def generate_tooth_profile(
                       float(base_radius * np.sqrt(1 + involute_theta_end ** 2)))
     structured_profile = StructuredToothProfile(elements=elements, notes=notes, tip_radius=float(tip_radius),
                                                 involute_radii=involute_radii)
+    if method == 'mating_optimized':
+        structured_profile.root_radius = mating.root_radius
+        structured_profile.fillet_info = _fillet_report(
+            params, gear_type, tooth, mating, root_radius, base_radius)
 
     return structured_profile, float(teeth_calc), float(pitch_angle), float(alignment_angle), undercut_status

@@ -16,7 +16,8 @@ except ImportError:
     PIL_AVAILABLE = False
 
 from ..core import gear_core, inspection
-from ..core.models import FILLET_METHODS, GearPairParameters, GearSpec, SegmentationSettings, parse_flag
+from ..core.models import (DEFAULT_MATING_ALLOWANCE, FILLET_METHODS, GearPairParameters, GearSpec,
+                           SegmentationSettings, parse_flag)
 from ..io import dxf_exporter, image_exporter
 from ..utils import config_manager, output_naming
 
@@ -162,6 +163,11 @@ class GearApp(tk.Tk):
             self.shaper_frame.grid(row=1, column=0, sticky="ew", pady=5)
         else:
             self.shaper_frame.grid_remove()
+        for column, widget in enumerate(getattr(self, 'mating_allowance_widgets', [])):
+            if 'mating_optimized' in methods:
+                widget.grid(row=self._mating_allowance_row, column=column, sticky="w", padx=(0, 5), pady=2)
+            else:
+                widget.grid_remove()
 
     def create_mating_gear_widgets(self, parent: ttk.Frame) -> None:
         """Create widgets that capture the mating gear specification."""
@@ -187,6 +193,17 @@ class GearApp(tk.Tk):
         ttk.Checkbutton(frame, text="Tip Shortening (keep clearance (d-a)·m)", variable=var,
                         onvalue='on', offvalue='off').grid(
             row=row_index + 1, column=0, columnspan=3, sticky="w", pady=2)
+
+        # Centre distance allowance of the mating-optimised fillet (shown only
+        # when that method is selected for either gear).
+        default = self.defaults.get('mating_allowance', DEFAULT_MATING_ALLOWANCE)
+        self.vars['mating_allowance'] = tk.StringVar(value=str(default))
+        self.mating_allowance_widgets = [
+            ttk.Label(frame, text="Mating Fillet \u0394a ="),
+            ttk.Entry(frame, textvariable=self.vars['mating_allowance'], width=10),
+            ttk.Label(frame, text="x m"),
+        ]
+        self._mating_allowance_row = row_index + 2
 
     def create_analysis_widgets(self, parent: ttk.Frame) -> None:
         """Create static fields for presenting calculation results."""
@@ -348,6 +365,7 @@ class GearApp(tk.Tk):
                 shaper_cutter=shaper_params,
                 driven_fillet_method=driven_method,
                 tip_shortening=parse_flag(self.vars['tip_shortening'].get()),
+                mating_allowance=float(self.vars['mating_allowance'].get()),
             )
             return params
         except (ValueError, KeyError) as error:
@@ -426,7 +444,11 @@ class GearApp(tk.Tk):
                         + [f"Gear 1: {n}" for n in gear1.notes] + [f"Gear 2: {n}" for n in gear2.notes]
                         + [f"Gear 1 inspection: {n}" for n in dims[0].notes]
                         + [f"Gear 2 inspection: {n}" for n in dims[1].notes])
-            self.warning_var.set("\n".join(f"\u26a0 {w}" for w in warnings))
+            lines = [f"\u26a0 {w}" for w in warnings]
+            for label, gear in (("Gear 1", gear1), ("Gear 2", gear2)):
+                if gear.fillet_info is not None:
+                    lines += [f"\u2139 {label} fillet: {line}" for line in gear.fillet_info.lines(params.module)]
+            self.warning_var.set("\n".join(lines))
             self.display_result_image(image_path)
 
         except Exception as exc:  # pragma: no cover - UI feedback

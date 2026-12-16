@@ -106,7 +106,9 @@ Xvfb). It also runs `install_windows.bat` on a Windows runner.
 
 `defaults` holds the gear parameters (module, teeth, pressure angle, profile shift, backlash,
 addendum/dedendum factors, hob edge radius `c`, tip edge radius `e`, mating gear, segment
-counts, working directory) and `root_fillet_method`. Gear 2 can use its own method with
+counts, working directory) and `root_fillet_method` (`rack_trochoid`, `shaper_trochoid` or
+`mating_optimized`, see "Mating-optimised fillet"; `mating_allowance` is that method's
+centre distance allowance in x m). Gear 2 can use its own method with
 `root_fillet_method_2` (`null` = same as gear 1). In the GUI it is the *Fillet Method*
 field of the mating gear.
 
@@ -222,6 +224,63 @@ The deviation falls as `1/n0`. The tests also check four more properties:
 
 ---
 
+## Mating-optimised fillet (`mating_optimized`)
+
+Off by default. Choose it as the *Fillet Method* of gear 1 and/or gear 2 (headless:
+`--fillet-method mating_optimized`; `config.json`: `root_fillet_method` / `root_fillet_method_2`).
+
+A rack or shaper cutter leaves the fillet that its tip round happens to cut. What the root
+has to clear in service is the path of the **mating** tooth. This method makes the root fillet
+as large as that path allows, which lowers the root stress (see section 1a of
+`docs/fgpg_2.2.1dev_plan.md`). The fillet is pure geometry, not tied to a cutting tool, so it
+suits moulded, sintered, EDM-cut or ground-to-profile gears (ISO 21771-1, Annex A.1).
+
+Implemented in `core/mating_fillet.py`; terms follow ISO 21771-1:2024.
+
+1. **Shape.** A circular arc tangent to the involute at the root form diameter `d_Ff` and to
+   the root circle (Annex A.2.3). When the arc centre reaches the axis of the tooth space the
+   fillet is the full root radius (A.2.4). A larger arc is still a full root radius, and the
+   bottom of the space then rises above the nominal root circle. The fillet never goes below the
+   root circle, and `d_Ff` never below the base circle.
+2. **Clearance.** The fillet must clear the mating tooth (tip round, top land and flanks) over
+   the whole mesh at the centre distance `a_w − Δa`, with the mating tooth pressed against the
+   flank (Annex A.1 recommends checking the whole meshing cycle). `Δa = mating_allowance · m`,
+   default `0.05` (GUI: *Mating Fillet Δa*, shown when the method is selected). This also keeps
+   the form over dimension `c_F = (d_Nf − d_Ff)/2 ≥ 0` (5.5.5) at `a_w − Δa`, where `d_Nf` is the
+   start of active profile set by the mate's tip form diameter (5.5.2).
+3. **Largest arc.** Among the arcs that clear, the one with the largest radius is used. In this
+   family the largest arc also gives the lowest root stress.
+
+For each gear with this method the GUI, the headless output and the run record report: `ρ_f`,
+`d_Ff`, `d_Nf` at `a_w` and at `a_w − Δa`, `c_F`, the root diameter if it rose, the tip clearance
+`c` of the mate over this root (5.3.8), and `Y_F·Y_S` compared with the rack fillet of the same
+tooth. `Y_F·Y_S` is an estimate after ISO 6336-3 method B taken from the drawn outline (30°
+tangent section, load at the outer point of single tooth contact, `core/root_strength.py`).
+It compares fillets of one tooth; it is not a full strength rating.
+
+Default pair (m = 1, z = 18/36, x = 0.2/0, α = 20°, d = 1.25, c = 0.2, e = 0.1, b = 0.05, Δa = 0.05):
+
+| | Rack fillet | Mating-optimised |
+|---|---|---|
+| Gear 1 `Y_F·Y_S` | 3.55 | 2.71 (−23%) |
+| Gear 1 fillet | trochoid | full root radius ρ_f = 0.584 mm, d_Ff = 17.014 mm |
+| Gear 1 root diameter | 15.900 mm | 16.011 mm |
+| Gear 2 `Y_F·Y_S` | 3.49 | 2.70 (−23%) |
+
+The involute above the start of active profile, the contact ratio and the inspection dimensions
+do not change. Limits:
+
+- External pairs only. An internal pair uses the rack fillet and shows a note.
+- When no arc tangent to the involute at or above the base circle clears the mate (for example
+  z = 18 without profile shift against z = 36), the rack fillet is used for that gear and a
+  note says so.
+- An allowance so large that the teeth jam at `a_w − Δa` (no backlash left) stops the run with
+  a message.
+- The fillet clears this one mating gear. A gear that must run with other mates needs the
+  check against each of them.
+
+---
+
 ## Project structure
 
 ```
@@ -232,6 +291,8 @@ fine_gear_profile_generator/
     gear_math.py          involute function, contact ratio, tooth angles, rack curves
     geometry_generator.py assembles one tooth (fillet, involute, tip round, arcs)
     shaper_fillet.py      shaper-cutter fillet (see above)
+    mating_fillet.py      fillet optimised against the mating gear (issue #21)
+    root_strength.py      Y_F, Y_S estimate (ISO 6336-3 method B) from a drawn outline
     transformations.py    mirror / rotate / translate helpers
     gear_core.py          orchestrates a gear pair
     inspection.py         span measurement W, measurement over/between pins M
@@ -386,6 +447,9 @@ nominal tips (45.600 and 80.160 mm) when it is off, which is the default.
 
 Lian, G. (2006). *Determining the Shaper Cut Helical Gear Fillet Profile.* Gear Technology,
 Sep/Oct 2006.
+
+ISO 21771-1:2024 (gear geometry; mating-optimised fillet) and ISO 6336-3:2019 method B
+(root stress factors).
 
 The full list of sources, with where to obtain them, is in [docs/REFERENCES.md](docs/REFERENCES.md).
 The documents themselves are copyrighted and are not included in this repository.

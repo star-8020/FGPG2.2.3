@@ -36,6 +36,7 @@ FALLBACK_DEFAULTS = {
     'root_fillet_method': 'rack_trochoid',
     'root_fillet_method_2': None,
     'tip_shortening': False,
+    'mating_allowance': 0.05,
     'working_directory': './result/',
 }
 
@@ -160,6 +161,7 @@ def get_default_gear_pair_parameters(config_data: Dict[str, object] | None = Non
         shaper_cutter=shaper_cutter_params,
         driven_fillet_method=driven_method,
         tip_shortening=parse_flag(defaults.get('tip_shortening', False)),
+        mating_allowance=float(defaults.get('mating_allowance', FALLBACK_DEFAULTS['mating_allowance'])),
         center_x=float(defaults.get('x_0', FALLBACK_DEFAULTS['x_0'])),
         center_y=float(defaults.get('y_0', FALLBACK_DEFAULTS['y_0'])),
     )
