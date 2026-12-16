@@ -100,6 +100,17 @@ xvfb-run -a python -m pytest   # Linux without a desktop: include the GUI tests
 CI runs the tests on Linux (Python 3.12, 3.14 and 3.15, including the real Tk GUI under
 Xvfb). It also runs `install_windows.bat` on a Windows runner.
 
+`tests/test_regression.py` pins everything FGPG reports for twelve representative pairs
+(the default pair, rack undercut, mating-optimised and shaper fillets, internal pairs,
+25° with tip shortening): the tooth outline, tip and root radii, involute range, contact
+ratios, warnings, inspection dimensions and the fillet report with Y_F·Y_S. The values are in
+`tests/data/regression_baseline.json` and must match to 1e-7 mm. When a change to the
+results is intended, rewrite the file and commit it with the change:
+
+```bash
+python -m fine_gear_profile_generator.tests.test_regression --update
+```
+
 ---
 
 ## Configuration (`config.json`)
