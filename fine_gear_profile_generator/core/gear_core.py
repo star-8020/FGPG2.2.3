@@ -10,6 +10,7 @@ from .models import (
     GearPairParameters,
     GearPairResult,
     GearProfileGeometry,
+    StructuredToothProfile,
 )
 
 
@@ -82,6 +83,14 @@ def generate_gear_pair(
         info = getattr(profiles[gear_type][0], 'fillet_info', None)
         if info is not None:
             info.tip_clearance = value
+
+    # Root strength (ISO 6336-3 method B Y_F*Y_S) of every fillet method, so that
+    # methods can be compared; the mating-optimised fillet already has its own.
+    for gear_type, other in (('driver', 'driven'), ('driven', 'driver')):
+        profile = profiles[gear_type][0]
+        if isinstance(profile, StructuredToothProfile) and profile.root_strength is None:
+            profile.root_strength = geometry_generator.root_strength_report(
+                p, gear_type, profile, profiles[other][0], center_dist)
 
     assembly_warnings = gear_math.radial_assembly_interference(
         p.module, p.driver.teeth, p.driven.teeth,

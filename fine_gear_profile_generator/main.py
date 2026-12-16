@@ -177,6 +177,9 @@ def run_headless_mode(
         if gear.fillet_info is not None:
             for line in gear.fillet_info.lines(params.module):
                 print(f"Fillet ({label}): {line}")
+        if gear.root_strength is not None:
+            for line in gear.root_strength.lines(params.module):
+                print(f"Root strength ({label}): {line}")
     for label, gear_dims in (("Gear 1", dims[0]), ("Gear 2", dims[1])):
         for line in gear_dims.summary_lines(label):
             print(line)
