@@ -103,7 +103,8 @@ Xvfb). It also runs `install_windows.bat` on a Windows runner.
 `tests/test_regression.py` pins everything FGPG reports for twelve representative pairs
 (the default pair, rack undercut, mating-optimised and shaper fillets, internal pairs,
 25° with tip shortening): the tooth outline, tip and root radii, involute range, contact
-ratios, warnings, inspection dimensions and the fillet report with Y_F·Y_S. The values are in
+ratios, warnings, inspection dimensions, `Y_F`·`Y_S` of every fillet and the mating-optimised
+fillet report. The values are in
 `tests/data/regression_baseline.json` and must match to 1e-7 mm. When a change to the
 results is intended, rewrite the file and commit it with the change:
 
@@ -289,6 +290,34 @@ do not change. Limits:
   a message.
 - The fillet clears this one mating gear. A gear that must run with other mates needs the
   check against each of them.
+
+---
+
+## Root strength `Y_F·Y_S` of every fillet method
+
+For every external gear the GUI, the headless output (`Root strength (Gear n): ...`) and the run
+record (`gear1_root_strength`, `gear2_root_strength`) give `Y_F`, `Y_S` and `Y_F·Y_S` of the
+fillet as drawn, whichever fillet method it has, so the methods can be compared on the same
+tooth. Rack fillet, shaper-cutter fillet and mating-optimised fillet all use the same
+calculation (`core/root_strength.py`): ISO 6336-3 method B read from the outline, critical
+section at the 30° tangent points (`s_Fn`, `ρ_F`), load at the outer point of single tooth
+contact with the mating gear (start of active profile, where the mate's drawn involute ends,
+plus one base pitch). The shaper-cutter and mating-optimised fillets also show the change
+against the rack fillet of the same tooth. Lower `Y_F·Y_S` means lower root stress; it is a
+comparison, not a full strength rating.
+
+Default pair (as above; shaper cutter n0 = 50, tip radius = c):
+
+| | Rack fillet | Shaper-cutter fillet | Mating-optimised |
+|---|---|---|---|
+| Gear 1 `Y_F·Y_S` | 3.55 | 3.26 (−8%) | 2.71 (−23%) |
+| Gear 2 `Y_F·Y_S` | 3.49 | 3.15 (−10%) | 2.70 (−23%) |
+
+For the rack fillet, `s_Fn` and `ρ_F` agree with the closed ISO 6336-3 method B formulas for a
+rack-generated tooth, undercut teeth included (`tests/test_root_strength.py`); the shaper-cutter
+value tends to the rack value as the cutter gets larger.
+
+Not estimated for an internal gear (the run shows why); the pinion of an internal pair is.
 
 ---
 

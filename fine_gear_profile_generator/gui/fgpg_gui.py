@@ -448,6 +448,9 @@ class GearApp(tk.Tk):
             for label, gear in (("Gear 1", gear1), ("Gear 2", gear2)):
                 if gear.fillet_info is not None:
                     lines += [f"\u2139 {label} fillet: {line}" for line in gear.fillet_info.lines(params.module)]
+                if gear.root_strength is not None:
+                    lines += [f"\u2139 {label} root strength: {line}"
+                              for line in gear.root_strength.lines(params.module)]
             self.warning_var.set("\n".join(lines))
             self.display_result_image(image_path)
 

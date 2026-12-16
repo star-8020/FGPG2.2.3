@@ -41,6 +41,9 @@ class StructuredToothProfile:
     root_radius: Optional[float] = None
     # Report of the mating-optimised fillet (``None`` for the other methods).
     fillet_info: Optional["FilletReport"] = None
+    # Root strength estimate (Y_F, Y_S) of the fillet as drawn, set for every
+    # fillet method by :func:`gear_core.generate_gear_pair`.
+    root_strength: Optional["RootStrengthReport"] = None
 
 
 @dataclass
@@ -92,6 +95,80 @@ class FilletReport:
                 text += f"; rack fillet {self.rack_strength:.3f}, {change:+.1f}%"
             out.append(text + ")")
         return out
+
+
+FILLET_METHOD_LABELS = {
+    "rack_trochoid": "rack fillet",
+    "shaper_trochoid": "shaper-cutter fillet",
+    "mating_optimized": "mating-optimised fillet",
+}
+
+
+@dataclass
+class RootStrengthReport:
+    """ISO 6336-3 method B estimate of ``Y_F`` and ``Y_S`` for the fillet as drawn.
+
+    Given for every fillet method so that methods can be compared on the same
+    tooth (lower ``Y_F * Y_S`` = lower root stress).  The load is applied at the
+    outer point of single tooth contact with the mating gear.  ``rack_product``
+    is ``Y_F * Y_S`` of the rack fillet with the same tooth data (``None`` when
+    this fillet is the rack fillet).  When no estimate is made the factors are
+    ``None`` and ``note`` says why (for example an internal gear).
+    Lengths in mm.
+    """
+
+    method: str
+    form_factor: Optional[float] = None
+    stress_correction: Optional[float] = None
+    critical_thickness: Optional[float] = None  # s_Fn
+    critical_radius: Optional[float] = None  # rho_F
+    bending_arm: Optional[float] = None  # h_Fe
+    load_diameter: Optional[float] = None  # outer point of single tooth contact
+    rack_product: Optional[float] = None
+    note: Optional[str] = None
+
+    @property
+    def product(self) -> Optional[float]:
+        """``Y_F * Y_S``, or ``None`` when not estimated."""
+        if self.form_factor is None or self.stress_correction is None:
+            return None
+        return self.form_factor * self.stress_correction
+
+    @property
+    def method_label(self) -> str:
+        return FILLET_METHOD_LABELS.get(self.method, self.method)
+
+    def lines(self, module: float) -> List[str]:
+        """Human readable summary lines."""
+        product = self.product
+        if product is None:
+            return [f"Y_F*Y_S not estimated ({self.method_label}): {self.note}"]
+        text = (f"Y_F*Y_S = {product:.3f} (Y_F = {self.form_factor:.3f}, "
+                f"Y_S = {self.stress_correction:.3f}; {self.method_label}, "
+                f"ISO 6336-3 method B estimate")
+        if self.rack_product is not None:
+            change = (product / self.rack_product - 1) * 100
+            text += f"; rack fillet {self.rack_product:.3f}, {change:+.1f}%"
+        out = [text + ")"]
+        out.append(f"s_Fn = {self.critical_thickness:.4f} mm, rho_F = {self.critical_radius:.4f} mm "
+                   f"({self.critical_radius / module:.3f} m), h_Fe = {self.bending_arm:.4f} mm, "
+                   f"load at d = {self.load_diameter:.4f} mm")
+        return out
+
+    def to_dict(self) -> Dict[str, object]:
+        """Plain values for the result record."""
+        return {
+            "fillet_method": self.method,
+            "YF": self.form_factor,
+            "YS": self.stress_correction,
+            "YF_YS": self.product,
+            "YF_YS_rack_fillet": self.rack_product,
+            "critical_section_thickness_s_Fn_mm": self.critical_thickness,
+            "critical_section_fillet_radius_rho_F_mm": self.critical_radius,
+            "bending_moment_arm_h_Fe_mm": self.bending_arm,
+            "load_diameter_mm": self.load_diameter,
+            "note": self.note,
+        }
 
 
 # Smallest tooth number accepted for a gear (absolute value for an internal gear).
@@ -368,6 +445,11 @@ class GearProfileGeometry:
     def fillet_info(self) -> Optional[FilletReport]:
         """Report of a mating-optimised fillet, if this gear has one."""
         return getattr(self.profile, "fillet_info", None)
+
+    @property
+    def root_strength(self) -> Optional[RootStrengthReport]:
+        """Root strength estimate (Y_F, Y_S) of the fillet as drawn."""
+        return getattr(self.profile, "root_strength", None)
 
 
 @dataclass

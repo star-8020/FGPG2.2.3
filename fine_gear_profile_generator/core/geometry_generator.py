@@ -11,8 +11,8 @@ from . import gear_math, transformations
 from . import mating_fillet as mating_fillet_generator
 from . import root_strength
 from . import shaper_fillet as shaper_fillet_generator
-from .models import (Arc, FilletReport, GearPairParameters, ShaperCutterParameters, Spline,
-                     StructuredToothProfile)
+from .models import (Arc, FilletReport, GearPairParameters, RootStrengthReport,
+                     ShaperCutterParameters, Spline, StructuredToothProfile)
 
 
 def involute_curve(
@@ -200,9 +200,26 @@ def _flank_points(fillet_points, rb: float, psi: float, roll_start: float, roll_
     return np.vstack([np.asarray(fillet_points), np.column_stack([r * np.cos(a), r * np.sin(a)])])
 
 
+def _strength_report(method: str, own, load: float, base_radius: float,
+                     rack=None, note: Optional[str] = None) -> RootStrengthReport:
+    """Root strength report from :func:`root_strength.root_form_factors` results."""
+    report = RootStrengthReport(method=method, rack_product=rack.product if rack else None)
+    if own is None:
+        report.note = note or ("the 30 deg tangent point of the critical section was not found "
+                               "on the fillet")
+        return report
+    report.form_factor = own.form_factor
+    report.stress_correction = own.stress_correction
+    report.critical_thickness = own.critical_thickness
+    report.critical_radius = own.critical_radius
+    report.bending_arm = own.bending_arm
+    report.load_diameter = float(2 * np.hypot(base_radius, load))
+    return report
+
+
 def _fillet_report(params: GearPairParameters, gear_type: str, tooth: ResolvedTooth,
                    mating: mating_fillet_generator.MatingFilletResult, root_radius: float,
-                   base_radius: float) -> FilletReport:
+                   base_radius: float) -> Tuple[FilletReport, Optional[RootStrengthReport]]:
     """Summary of a mating-optimised fillet, with the root strength compared to the rack fillet."""
     report = FilletReport(
         fillet_radius=mating.radius, full_root_radius=mating.full_root_radius,
@@ -211,6 +228,7 @@ def _fillet_report(params: GearPairParameters, gear_type: str, tooth: ResolvedTo
         nominal_root_diameter=2 * root_radius, allowance=mating.allowance,
         min_clearance=mating.min_clearance,
     )
+    strength = None
     try:
         sap_roll = float(np.sqrt(max(mating.sap_radius ** 2 - base_radius ** 2, 0.0)))
         load = root_strength.load_roll_length(params.module, tooth.base_angle, sap_roll)
@@ -220,26 +238,33 @@ def _fillet_report(params: GearPairParameters, gear_type: str, tooth: ResolvedTo
                           mating.form_roll, roll_end),
             params.module, tooth.teeth, tooth.base_angle, tooth.involute_start_angle, load)
         report.strength = own.product if own else None
+        ref = None
         rack = _rack_flank(params, gear_type)
         if rack is not None:
             ref = root_strength.root_form_factors(
                 rack, params.module, tooth.teeth, tooth.base_angle, tooth.involute_start_angle, load)
             report.rack_strength = ref.product if ref else None
+        strength = _strength_report('mating_optimized', own, load, base_radius, rack=ref)
     except (ValueError, FloatingPointError):  # pragma: no cover - report only
         pass
-    return report
+    return report, strength
 
 
 def _rack_flank(params: GearPairParameters, gear_type: str):
     """Densely sampled flank 1 (root to tip) of the same gear with the rack fillet."""
+    return _method_flank(params, gear_type, 'rack_trochoid')
+
+
+def _method_flank(params: GearPairParameters, gear_type: str, method: str):
+    """Densely sampled flank 1 (root to tip) of the same gear with fillet ``method``."""
     from dataclasses import replace
     from .models import SegmentationSettings
 
-    rack_params = replace(
-        params, root_fillet_method='rack_trochoid', driven_fillet_method='rack_trochoid',
+    dense = replace(
+        params, root_fillet_method=method, driven_fillet_method=method,
         segmentation=SegmentationSettings(involute=400, edge=params.segmentation.edge, root_round=400),
     )
-    profile = generate_tooth_profile(rack_params, gear_type)[0]
+    profile = generate_tooth_profile(dense, gear_type)[0]
     pts = []
     for element in profile.elements:
         if isinstance(element, Spline):
@@ -249,6 +274,57 @@ def _rack_flank(params: GearPairParameters, gear_type: str):
     if not pts:
         return None
     return np.vstack(pts)
+
+
+def root_strength_report(params: GearPairParameters, gear_type: str,
+                         profile: StructuredToothProfile, mate_profile: StructuredToothProfile,
+                         centre_distance: float) -> RootStrengthReport:
+    """ISO 6336-3 method B ``Y_F``, ``Y_S`` of the fillet of ``gear_type`` as drawn.
+
+    The mating-optimised fillet carries its own report (made with the fillet
+    arc itself); for the rack and shaper-cutter fillets the flank is generated
+    again with dense sampling.  The load is applied at the outer point of single
+    tooth contact: the start of active profile, set by where the mate's drawn
+    involute ends, plus one base pitch.  Internal gears are not estimated.
+    """
+
+    tooth = resolve_tooth(params, gear_type)
+    method = tooth.method if tooth.method != 'mating_optimized' else 'rack_trochoid'
+    spec, mate = ((params.driver, params.driven) if gear_type == 'driver'
+                  else (params.driven, params.driver))
+    if spec.teeth < 0:
+        return RootStrengthReport(
+            method=method, note="not estimated for an internal gear (the estimate is for an "
+                                "external tooth)")
+    m, alpha = params.module, tooth.base_angle
+    rb1 = 0.5 * m * tooth.teeth * np.cos(alpha)
+    rb2 = 0.5 * m * abs(mate.teeth) * np.cos(alpha)
+    a = abs(float(centre_distance))
+    radii = getattr(mate_profile, 'involute_radii', None)
+    if radii is None or a <= 0:
+        return RootStrengthReport(method=method, note="the mating flank is not known")
+    try:
+        if mate.teeth > 0:
+            # External mate: its involute ends where its tip round starts.
+            alpha_w = np.arccos(np.clip((rb1 + rb2) / a, -1.0, 1.0))
+            sap_roll = a * np.sin(alpha_w) - np.sqrt(max(radii[1] ** 2 - rb2 ** 2, 0.0))
+        else:
+            # Internal mate: its involute ends towards its tip, on the inner circle.
+            alpha_w = np.arccos(np.clip((rb2 - rb1) / a, -1.0, 1.0))
+            sap_roll = np.sqrt(max(radii[0] ** 2 - rb2 ** 2, 0.0)) - a * np.sin(alpha_w)
+        load = root_strength.load_roll_length(m, alpha, float(max(sap_roll, 0.0)))
+        flank = _method_flank(params, gear_type, method)
+        own = None if flank is None else root_strength.root_form_factors(
+            flank, m, tooth.teeth, alpha, tooth.involute_start_angle, load)
+        ref = None
+        if method != 'rack_trochoid':
+            rack = _rack_flank(params, gear_type)
+            if rack is not None:
+                ref = root_strength.root_form_factors(
+                    rack, m, tooth.teeth, alpha, tooth.involute_start_angle, load)
+    except (ValueError, FloatingPointError) as exc:  # pragma: no cover - report only
+        return RootStrengthReport(method=method, note=f"could not be estimated: {exc}")
+    return _strength_report(method, own, load, rb1, rack=ref)
 
 
 def _rack_instead(params: GearPairParameters, gear_type: str, use_structured_output: bool, note: str):
@@ -406,7 +482,7 @@ def generate_tooth_profile(
                                                 involute_radii=involute_radii)
     if method == 'mating_optimized':
         structured_profile.root_radius = mating.root_radius
-        structured_profile.fillet_info = _fillet_report(
+        structured_profile.fillet_info, structured_profile.root_strength = _fillet_report(
             params, gear_type, tooth, mating, root_radius, base_radius)
 
     return structured_profile, float(teeth_calc), float(pitch_angle), float(alignment_angle), undercut_status

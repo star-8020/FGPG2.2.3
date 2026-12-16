@@ -1,8 +1,9 @@
 """Regression tests: pin the outputs of a few representative gear pairs.
 
 Each case in ``CASES`` is generated and summarised (tooth outline, tip and root
-radii, involute range, contact ratios, warnings, inspection dimensions and,
-for the mating-optimised fillet, the fillet report with Y_F*Y_S).  The summary
+radii, involute range, contact ratios, warnings, inspection dimensions, the
+root strength estimate Y_F, Y_S of every fillet method and, for the
+mating-optimised fillet, the fillet report).  The summary
 is compared with ``data/regression_baseline.json``.
 
 Any change to these numbers is a change in what FGPG draws or reports, so it
@@ -122,6 +123,12 @@ def _fillet(info) -> Dict[str, object]:
     }
 
 
+def _strength(report) -> Dict[str, object]:
+    if report is None:
+        return None
+    return {key: _num(value) for key, value in report.to_dict().items()}
+
+
 def _gear(gear, dims) -> Dict[str, object]:
     profile = gear.profile
     inspection_values = {key: _num(value) if not isinstance(value, list) else value
@@ -136,6 +143,7 @@ def _gear(gear, dims) -> Dict[str, object]:
         "root_radius": _num(profile.root_radius),
         "involute_radii": _list(profile.involute_radii),
         "fillet": _fillet(gear.fillet_info),
+        "root_strength": _strength(gear.root_strength),
         "inspection": inspection_values,
         "outline": _elements(profile),
     }
@@ -232,6 +240,21 @@ class RegressionBaselineTest(unittest.TestCase):
             self.assertIsNotNone(b[name]["gear2"]["inspection"]["span_note"], name)
             self.assertLess(b[name]["analysis"]["center_distance"], 0, name)
         self.assertGreater(b["alpha25_tip_shortening"]["analysis"]["tip_shortening"], 0)
+        # Y_F*Y_S is given for every fillet method of an external gear.
+        for name, gear, method in (("default_pair", "gear1", "rack_trochoid"),
+                                   ("undercut_z8", "gear1", "rack_trochoid"),
+                                   ("shaper_default_pair", "gear1", "shaper_trochoid"),
+                                   ("mating_optimized_default_pair", "gear1", "mating_optimized"),
+                                   ("mating_optimized_rack_fallback", "gear1", "rack_trochoid"),
+                                   ("internal_shaper", "gear1", "shaper_trochoid")):
+            strength = b[name][gear]["root_strength"]
+            self.assertEqual(strength["fillet_method"], method, name)
+            self.assertIsNotNone(strength["YF_YS"], name)
+        shaper = b["shaper_default_pair"]["gear1"]["root_strength"]
+        self.assertLess(shaper["YF_YS"], shaper["YF_YS_rack_fillet"])
+        mating = b["mating_optimized_default_pair"]["gear1"]
+        self.assertEqual(mating["root_strength"]["YF_YS"], mating["fillet"]["YF_YS"])
+        self.assertIsNone(b["internal_z28_z-85"]["gear2"]["root_strength"]["YF_YS"])
 
 
 def write_baseline() -> None:

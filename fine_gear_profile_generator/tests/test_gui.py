@@ -158,7 +158,11 @@ class TestGearAppGui(unittest.TestCase):
         self.assertEqual(params.root_fillet_method, 'rack_trochoid')
         self.assertEqual(params.driven_fillet_method, 'shaper_trochoid')
         self.app.run_calculation()
-        self.assertEqual(self.app.warning_var.get(), '')
+        shown = self.app.warning_var.get()
+        self.assertNotIn('\u26a0', shown)  # no warnings, only the root strength of each gear
+        self.assertIn('Gear 1 root strength: Y_F*Y_S', shown)
+        self.assertIn('Gear 2 root strength: Y_F*Y_S', shown)
+        self.assertIn('shaper-cutter fillet', shown)
         self.assertTrue(any('_rack+shaper-n' in f for f in os.listdir(self._tmp.name)))
 
     def test_inspection_dimensions_are_shown_and_saved(self):
