@@ -5,12 +5,16 @@ rack method) and exports them as DXF (CAD) and PNG (preview). Each tooth is asse
 exact primitives: involute flanks and root fillets as fit-point SPLINEs, and the tip and root
 circles as ARCs.
 
-The root fillet can be generated in two ways:
+The root fillet can be generated in three ways, chosen per gear:
 
 | Method | Model | When to use |
 |---|---|---|
 | `rack_trochoid` (default) | Fillet cut by a rack / hob with tip radius `c·m` | Hobbed gears |
-| `shaper_trochoid` | Fillet cut by a pinion-type shaper cutter with `n0` teeth (gear–gear generation, Lian 2006) | Shaped gears, internal-gear cutters, small cutters |
+| `shaper_trochoid` | Fillet cut by a pinion-type shaper cutter with `n0` teeth (gear–gear generation, Lian 2006) | Shaped external gears (an internal gear falls back to the rack fillet) |
+| `mating_optimized` | Largest circular-arc fillet that clears the mating tooth over the whole mesh (see "Mating-optimised fillet") | Moulded, sintered, EDM-cut or ground-to-profile external pairs; highest root strength |
+
+For every method FGPG also reports the root strength factor `Y_F·Y_S` (see "Root strength"),
+the contact ratio, the mesh and assembly checks and the inspection dimensions.
 
 ---
 
@@ -480,6 +484,9 @@ nominal tips (45.600 and 80.160 mm) when it is off, which is the default.
 
 - Spur gears only (no helix angle).
 - The shaper-cutter fillet is not available for internal gears yet (the rack fillet is used).
+- The mating-optimised fillet is for external pairs only; an internal pair uses the rack fillet.
+- `Y_F·Y_S` is an estimate for comparing fillets of one tooth, not a full ISO 6336 rating, and
+  is not given for an internal gear.
 - Protuberance is modelled as a tip round shifted towards the flank. The finite length of a
   real protuberance flank is not modelled.
 
