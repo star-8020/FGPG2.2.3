@@ -142,8 +142,6 @@ AGMA 918-A93 worked examples; it does not cover the fillet shape.
 
 - Helical gears (the method is transverse-plane only).
 - Elliptical cutter tips (the tip is a circular arc; see section 1a).
-- Shaper-cut fillets for internal gears. An internal gear set to `shaper_trochoid` uses the rack
-  fillet and shows a warning.
 - The finite length of a real protuberance flank.
 - A comparison with a published shaper-cut fillet example.
 - A fillet optimised against the mating gear for internal pairs (external pairs: `mating_optimized`).

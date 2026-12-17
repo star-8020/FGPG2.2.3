@@ -72,8 +72,9 @@ CASES: Dict[str, GearPairParameters] = {
     # Internal pairs (signed teeth).
     "internal_m3_z16_z-24": _pair(16, 0.0, -24, -0.516, module=3.0, backlash=0.0),
     "internal_z28_z-85": _pair(28, 0.4098, -85, -0.6678, backlash=0.065),
-    # Mating-optimised and shaper fillets requested on an internal pair: rack fillet with a note.
+    # Mating-optimised fillet requested on an internal pair: rack fillet with a note.
     "internal_mating_optimized": _pair(20, 0.0, -60, 0.0, method="mating_optimized"),
+    # Shaper-cut ring (default 50-tooth cutter): flagged for trimming interference.
     "internal_shaper": _pair(20, 0.0, -60, 0.0, method="shaper_trochoid"),
     # Other pressure angle, no tip round, tip shortening.
     "alpha25_tip_shortening": _pair(14, 0.4, 21, 0.3, alpha=25.0, tooth_edge=0.0,
@@ -255,6 +256,9 @@ class RegressionBaselineTest(unittest.TestCase):
         mating = b["mating_optimized_default_pair"]["gear1"]
         self.assertEqual(mating["root_strength"]["YF_YS"], mating["fillet"]["YF_YS"])
         self.assertIsNone(b["internal_z28_z-85"]["gear2"]["root_strength"]["YF_YS"])
+        ring = b["internal_shaper"]["gear2"]
+        self.assertEqual(ring["root_strength"]["fillet_method"], "shaper_trochoid")
+        self.assertTrue(ring["notes"][0].startswith("Cutter trimming interference"), ring["notes"])
 
 
 def write_baseline() -> None:
