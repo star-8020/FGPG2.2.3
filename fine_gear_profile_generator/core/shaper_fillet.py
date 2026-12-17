@@ -250,20 +250,26 @@ def generate_shaper_fillet(
             return 1.0
         return (np.arctan2(p[1], p[0]) - flank_base_angle - _inv(np.arccos(rb / r))) * r
 
+    def radius(theta):
+        return float(np.hypot(*contact(theta)[0]))
+
     tangent = True
     tol = 1e-7 * m
-    probe = np.linspace(theta_deep, theta_end, 400)
-    probe_gap = np.array([gap(t) for t in probe])
-    probe_r = np.array([np.hypot(*contact(t)[0]) for t in probe])
-    cutting = np.where((probe_r >= rb) & (probe_gap > tol))[0]
-    if gap(theta_end) <= tol and cutting.size:
+    end_gap = gap(theta_end)
+    if end_gap <= tol:
         # Classic undercut: the fillet cuts into the involute above the base
         # circle and leaves it again before the flank takes over.  The profile
         # follows the fillet up to that last crossing, then the involute.
-        tangent = False
-        k = int(cutting[-1])
-        theta_end = brentq(gap, probe[k], probe[k + 1], xtol=1e-14)
-    elif gap(theta_end) > tol:
+        # When the fillet ends in the tooth space (end_gap < 0), the cutter's
+        # form point has passed the interference point and the undercut is
+        # certain, however narrow it is.
+        crossing = _last_involute_crossing(
+            gap, radius, theta_deep, theta_end, rb, tol, certain=end_gap < -tol
+        )
+        if crossing is not None:
+            tangent = False
+            theta_end = crossing
+    elif end_gap > tol:
         # The tip round cuts into the involute.  The cutter body contains the
         # whole tip circle, so the profile follows the envelope of that circle
         # until it re-crosses the involute (same treatment as the rack method).
@@ -293,6 +299,34 @@ def generate_shaper_fillet(
         operating_pressure_angle=float(alpha_w),
         cutter_outside_radius=float(ra0),
     )
+
+
+def _last_involute_crossing(gap, radius, theta_start, theta_end, rb, tol, certain):
+    """Gear rotation of the last point where the fillet leaves the involute.
+
+    Only the part of the fillet above the base circle can cut the involute, so
+    the search grid covers just that part (it can be a small fraction of the
+    fillet).  Returns ``None`` when the fillet does not cut into the involute.
+    With ``certain`` the grid is refined until the cut is found; if it is still
+    too narrow to resolve, the undercut reaches the base circle.
+    """
+
+    if radius(theta_start) < rb < radius(theta_end):
+        theta_start = brentq(lambda t: radius(t) - rb, theta_start, theta_end, xtol=1e-14)
+    threshold = 0.0 if certain else tol
+    for count in (400, 4000, 40000):
+        grid = np.linspace(theta_start, theta_end, count)
+        values = np.array([gap(t) if radius(t) >= rb else -1.0 for t in grid])
+        cutting = np.where(values > threshold)[0]
+        if cutting.size:
+            after = np.where(values[cutting[-1]:] <= 0.0)[0]
+            if not after.size:  # ends on the involute (within tol)
+                return float(theta_end)
+            j = int(cutting[-1] + after[0])
+            return brentq(gap, grid[j - 1], grid[j], xtol=1e-14)
+        if not certain:
+            return None
+    return float(theta_start)
 
 
 def _cross(u, v):
