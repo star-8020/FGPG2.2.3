@@ -474,9 +474,11 @@ The transverse contact ratio `ε_α` is computed as for a spur gear, in the tran
 hand of the helix (`helix_hand`, gear 1; gear 2 has the opposite hand) is recorded in the output
 and file name but does not change the section.
 
+The inspection dimensions of a helical gear are the normal tooth thickness, the span `W`
+measured normal to the teeth and the measurement over two balls (see "Inspection dimensions").
+
 What is not available for helical gears yet: the shaper-cutter and mating-optimised fillets
-(the rack fillet is used, with a note), `Y_F·Y_S`, the span and pin measurements (the normal
-tooth thickness on the reference circle is given), internal helical pairs and a 3D model.
+(the rack fillet is used, with a note), `Y_F·Y_S`, internal helical pairs and a 3D model.
 
 Checked by `fine_gear_profile_generator/tests/test_helical.py`:
 
@@ -630,6 +632,25 @@ and gear 2, blank = ideal pin), `span W` and `M` lines in headless mode
 `gear2_inspection` in the run record. Internal gears use FGPG's signed convention, so a ring
 shift of `+x` in KHK is `-x` here.
 
+**Helical gears.** All inputs are normal-plane values, and:
+
+- the tooth thickness is the normal circular thickness on the reference circle;
+- `W = m_n·cos α_n·(π·(k − 0.5) + z·inv α_t) + 2·x_n·m_n·sin α_n − b·m_n`, measured normal to
+  the teeth (the transverse span of the drawn section times `cos β_b`). The anvils touch where
+  the transverse roll length is `W / (2·cos β_b)`, and `k` is chosen so that this is near the
+  circle `d + 2·x_n·m_n`. With a face width given, a note warns when it is shorter than
+  `W·sin β_b`, the length the anvils need along the teeth;
+- `M` is measured over two **balls** (a pin does not fit a helical space):
+  `inv φ = inv α_t + d_p / (z·m_n·cos α_n) − e_t/d`, `M = d_b / cos φ + d_p` (times
+  `cos(90°/z)` for odd `z`), with the transverse base diameter `d_b`. The ball touches the flank
+  at the transverse roll `tan φ − d_p·cos β_b / d_b`; the ideal ball touches on `d + 2·x_n·m_n`
+  (KHK sizes it from the virtual tooth number instead, which gives a slightly different ball).
+
+`tests/test_helical_inspection.py` checks the ball measurement in 3D: the flank is built as an
+involute helicoid and the distance from the ball centre to it equals the ball radius (1e-9 mm),
+at the reported contact point. It also checks `W` against the spur formula on the transverse
+section and the choice of `k`.
+
 `tests/test_inspection.py` checks the formulas against KHK's worked examples (span over 4 teeth
 of z = 24, x = +0.4; ideal pin and over-pin measurement of z = 20; ideal pin and between-pin
 measurement of an internal z = 40). No published example with an odd tooth number, a shifted
@@ -651,8 +672,8 @@ nominal tips (45.600 and 80.160 mm) when it is off, which is the default.
 ## Known limitations
 
 - Helical gears: the transverse section is drawn with the rack fillet only; the shaper and
-  mating-optimised fillets, `Y_F·Y_S`, the span and pin measurements and internal helical pairs
-  are not available for them yet (see "Helical gears"). No 3D model is made.
+  mating-optimised fillets, `Y_F·Y_S` and internal helical pairs are not available for them yet
+  (see "Helical gears"). No 3D model is made.
 - `Y_F·Y_S` is an estimate for comparing fillets of one tooth, not a full ISO 6336 rating, and
   is not given for an internal gear.
 - Protuberance is modelled as a tip round shifted towards the flank. The finite length of a
