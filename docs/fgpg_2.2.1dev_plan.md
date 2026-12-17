@@ -133,7 +133,11 @@ fillet and against itself:
 - A protuberance relieves the involute and raises the SOI.
 - The whole tooth outline is continuous for both methods.
 
-The shaper fillet has **not** been compared with a published shaper-cut example yet.
+`TestShaperFilletAgainstTheory` compares it with independent results: the closed-form generating
+centre distance, the start of involute from the line of action (Van Gerpen & Reece 1989, eq. 2;
+ISO 21771-1:2024, clause 11), the interference-point undercut criterion and a brute-force swept
+cutter. The README ("Comparison with independent theory and a published example") also lists the
+comparison with Lian (2006), table 1: same cutter diameters, SOI shift within 7–9 %.
 `tests/test_external_references.py` compares the basic gear geometry (operating pressure angle,
 centre distance, tip and root diameters, contact ratio, tooth thickness) with KHK and
 AGMA 918-A93 worked examples; it does not cover the fillet shape.
@@ -145,7 +149,8 @@ AGMA 918-A93 worked examples; it does not cover the fillet shape.
 - Shaper-cut fillets for internal gears. An internal gear set to `shaper_trochoid` uses the rack
   fillet and shows a warning.
 - The finite length of a real protuberance flank.
-- A comparison with a published shaper-cut fillet example.
+- A published spur-gear shaper example with fillet coordinates to compare against (the Lian 2006
+  example is helical, so only its trend is compared).
 - A fillet optimised against the mating gear for internal pairs (external pairs: `mating_optimized`).
 
 ## 7. References
