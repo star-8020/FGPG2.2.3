@@ -10,6 +10,7 @@ import numpy as np
 from . import gear_math, transformations
 from . import internal_shaper_fillet as internal_shaper_generator
 from . import mating_fillet as mating_fillet_generator
+from . import internal_mating_fillet as internal_mating_generator
 from . import root_strength
 from . import shaper_fillet as shaper_fillet_generator
 from .models import (Arc, FilletReport, GearPairParameters, RootStrengthReport,
@@ -105,10 +106,6 @@ def resolve_tooth(params: GearPairParameters, gear_type: str) -> ResolvedTooth:
 
     notes: List[str] = []
     method = params.fillet_method_for(gear_type)
-    if method == 'mating_optimized' and (params.driver.teeth < 0 or params.driven.teeth < 0):
-        notes.append("Internal pair: the mating-optimised fillet is available for external pairs "
-                     "only, the rack fillet is used.")
-        method = 'rack_trochoid'
 
     if params.tip_shortening:
         # Same k for both gears of an external pair (0 for internal pairs).
@@ -126,9 +123,9 @@ def resolve_tooth(params: GearPairParameters, gear_type: str) -> ResolvedTooth:
     )
     notes.extend(tip_notes)
 
-    if method == 'rack_trochoid' or (method == 'shaper_trochoid' and gear_spec.teeth < 0):
+    if method == 'rack_trochoid' or (method != 'rack_trochoid' and gear_spec.teeth < 0):
         # For an internal gear this is the ring's tip round, which the rack
-        # model also draws when its root is shaper-cut.
+        # model also draws when its root is shaper-cut or mating-optimised.
         # A rack tip round that does not fit makes the two root fillets cross
         # before the space centre line (issue #14): reduce it to a full round root.
         hob_edge_calc, rack_notes = gear_math.fit_rack_tip(
@@ -170,24 +167,76 @@ def _tooth_tip(params: GearPairParameters, tooth: ResolvedTooth) -> mating_fille
     )
 
 
+def _centre_distance(params: GearPairParameters) -> float:
+    _, centre_distance = gear_math.calculate_contact_ratio(
+        params.module, params.driver.teeth, params.driven.teeth,
+        params.driver.profile_shift, params.driven.profile_shift, params.pressure_angle_deg,
+    )
+    return abs(float(centre_distance))
+
+
 def _mating_fillet(params: GearPairParameters, gear_type: str, tooth: ResolvedTooth,
                    root_radius: float) -> mating_fillet_generator.MatingFilletResult:
-    """Largest root fillet of ``gear_type`` that clears the other gear (issue #21)."""
+    """Largest root fillet of the external gear ``gear_type`` that clears the other gear (issue #21)."""
     other = 'driven' if gear_type == 'driver' else 'driver'
-    mate = _tooth_tip(params, resolve_tooth(params, other))
     work_tip = _tooth_tip(params, tooth)
     work = mating_fillet_generator.WorkGear(
         teeth=tooth.teeth, base_radius=work_tip.base_radius,
         flank_base_angle=tooth.involute_start_angle, root_radius=float(root_radius),
         tip_form_radius=work_tip.tip_form_radius,
     )
-    _, centre_distance = gear_math.calculate_contact_ratio(
-        params.module, params.driver.teeth, params.driven.teeth,
-        params.driver.profile_shift, params.driven.profile_shift, params.pressure_angle_deg,
+    centre_distance = _centre_distance(params)
+    allowance = params.mating_allowance * params.module
+    mate_spec = params.driven if gear_type == 'driver' else params.driver
+    if mate_spec.teeth < 0:
+        ring = _ring_tooth(params, other, centre_distance + allowance + work_tip.tip_form_radius)
+        return internal_mating_generator.optimise_pinion_fillet(work, ring, centre_distance, allowance)
+    mate = _tooth_tip(params, resolve_tooth(params, other))
+    return mating_fillet_generator.optimise_fillet(work, mate, centre_distance, allowance)
+
+
+def _ring_tooth(params: GearPairParameters, gear_type: str,
+                reach: float) -> internal_mating_generator.RingTooth:
+    """The ring ``gear_type`` as a mating tooth, from its drawn outline (complement frame)."""
+    from dataclasses import replace
+    from .models import SegmentationSettings
+
+    # The ring tip is drawn by the rack model whatever the ring's own fillet method.
+    if gear_type == 'driver':
+        rack = replace(params, root_fillet_method='rack_trochoid',
+                       driven_fillet_method=params.fillet_method_for('driven'))
+    else:
+        rack = replace(params, driven_fillet_method='rack_trochoid')
+    rack = replace(rack, segmentation=SegmentationSettings(
+        involute=400, edge=max(params.segmentation.edge, 100), root_round=400))
+    profile = generate_tooth_profile(rack, gear_type)[0]
+    half = internal_mating_generator.ring_outline_half(profile.elements)
+    outline = np.vstack([(half * np.array([1.0, -1.0]))[::-1], half[1:]])
+    tooth = resolve_tooth(rack, gear_type)
+    m, z = params.module, tooth.teeth
+    rb = 0.5 * m * z * np.cos(tooth.base_angle)
+    outer = float(np.hypot(outline[:, 0], outline[:, 1]).max())
+    clip = min(1.02 * reach, outer * (1 - 1e-6))
+    return internal_mating_generator.RingTooth(
+        teeth=z, base_radius=float(rb), flank_base_angle=tooth.involute_start_angle,
+        tip_form_radius=float(profile.involute_radii[0]), outline=outline, clip_radius=clip,
     )
-    return mating_fillet_generator.optimise_fillet(
-        work, mate, abs(centre_distance), params.mating_allowance * params.module,
+
+
+def _ring_mating_fillet(params: GearPairParameters, gear_type: str, tooth: ResolvedTooth,
+                        ring_tip_form_radius: float) -> mating_fillet_generator.MatingFilletResult:
+    """Largest root fillet of the ring ``gear_type`` that clears the pinion (complement frame)."""
+    other = 'driven' if gear_type == 'driver' else 'driver'
+    m, z = params.module, tooth.teeth
+    work = internal_mating_generator.RingWork(
+        teeth=z, base_radius=float(0.5 * m * z * np.cos(tooth.base_angle)),
+        flank_base_angle=tooth.involute_start_angle,
+        root_radius=float(m * (z / 2 + tooth.shift + tooth.addendum)),
+        tip_form_radius=float(ring_tip_form_radius),
     )
+    pinion = _tooth_tip(params, resolve_tooth(params, other))
+    return internal_mating_generator.optimise_ring_fillet(
+        work, pinion, _centre_distance(params), params.mating_allowance * params.module)
 
 
 def _flank_points(fillet_points, rb: float, psi: float, roll_start: float, roll_end: float,
@@ -226,6 +275,7 @@ def _fillet_report(params: GearPairParameters, gear_type: str, tooth: ResolvedTo
         sap_diameter_min=2 * mating.sap_radius_min, root_diameter=2 * mating.root_radius,
         nominal_root_diameter=2 * root_radius, allowance=mating.allowance,
         min_clearance=mating.min_clearance,
+        internal_pair=(params.driver.teeth < 0 or params.driven.teeth < 0),
     )
     strength = None
     try:
@@ -246,6 +296,22 @@ def _fillet_report(params: GearPairParameters, gear_type: str, tooth: ResolvedTo
         strength = _strength_report('mating_optimized', own, load, base_radius, rack=ref)
     except (ValueError, FloatingPointError):  # pragma: no cover - report only
         pass
+    return report, strength
+
+
+def _ring_fillet_report(params: GearPairParameters, mating: mating_fillet_generator.MatingFilletResult,
+                        root_radius: float) -> Tuple[FilletReport, RootStrengthReport]:
+    """Summary of a ring's mating-optimised root fillet (no strength estimate for a ring)."""
+    report = FilletReport(
+        fillet_radius=mating.radius, full_root_radius=mating.full_root_radius,
+        form_diameter=2 * mating.form_radius, sap_diameter=2 * mating.sap_radius,
+        sap_diameter_min=2 * mating.sap_radius_min, root_diameter=2 * mating.root_radius,
+        nominal_root_diameter=2 * root_radius, allowance=mating.allowance,
+        min_clearance=mating.min_clearance, internal_pair=True, ring=True,
+    )
+    strength = RootStrengthReport(
+        method='mating_optimized',
+        note="not estimated for an internal gear (the estimate is for an external tooth)")
     return report, strength
 
 
@@ -348,6 +414,11 @@ def _internal_shaper_fillet(params: GearPairParameters, tooth: ResolvedTooth, ri
     )
 
 
+def ring_mating_nominal_root(params: GearPairParameters, tooth: ResolvedTooth) -> float:
+    """Nominal ring root radius (the complement's tip circle)."""
+    return float(params.module * (tooth.teeth / 2 + tooth.shift + tooth.addendum))
+
+
 def _rack_instead(params: GearPairParameters, gear_type: str, use_structured_output: bool, note: str):
     """Generate this gear with the rack fillet and add ``note`` to its notes."""
     from dataclasses import replace
@@ -416,7 +487,7 @@ def generate_tooth_profile(
         base_radius = 0.5 * params.module * teeth_calc * np.cos(base_angle)
         involute_theta_start = float(np.sqrt(max((fillet.soi_radius / base_radius) ** 2 - 1.0, 0.0)))
         undercut_status = "OK" if fillet.tangent_to_involute else "Corrected"
-    elif method == 'mating_optimized':
+    elif method == 'mating_optimized' and gear_spec.teeth > 0:
         try:
             mating = _mating_fillet(params, gear_type, tooth, root_radius)
         except mating_fillet_generator.FilletNotFound as exc:
@@ -427,7 +498,7 @@ def generate_tooth_profile(
             np.arctan2(mating.root_point[1], mating.root_point[0]))
         involute_theta_start = mating.form_roll
         undercut_status = "OK"
-    else:  # 'rack_trochoid' (and the tip of a shaper-cut ring)
+    else:  # 'rack_trochoid' (and the tip of a shaper-cut or mating-optimised ring)
         involute_theta_start, alpha_transition, theta_end, undercut = gear_math.rack_fillet_start(
             params.module, teeth_calc, base_angle, shift_calc, backlash_calc, dedendum_calc,
             hob_edge_calc, involute_start_angle, involute_theta_start,
@@ -441,6 +512,16 @@ def generate_tooth_profile(
         root_end_angle = alpha_transition
 
     base_radius = 0.5 * params.module * teeth_calc * np.cos(base_angle)
+    # Mating-optimised ring: its root fillet is where the complement has its tip round.
+    ring_mating = None
+    if method == 'mating_optimized' and gear_spec.teeth < 0:
+        try:
+            ring_mating = _ring_mating_fillet(
+                params, gear_type, tooth, float(base_radius * np.sqrt(1 + involute_theta_start ** 2)))
+        except mating_fillet_generator.FilletNotFound as exc:
+            return _rack_instead(params, gear_type, use_structured_output,
+                                 f"Mating-optimised fillet not possible: {exc}. The rack fillet is used.")
+        involute_theta_end = ring_mating.form_roll
     if ring_fillet is not None:
         # The ring involute ends where the cutter's tip round leaves it.
         involute_theta_end = float(np.sqrt(max((ring_fillet.soi_radius / base_radius) ** 2 - 1.0, 0.0)))
@@ -457,7 +538,8 @@ def generate_tooth_profile(
         params.module, teeth_calc, params.segmentation.involute,
         involute_theta_start, involute_theta_end, base_angle, involute_start_angle,
     )
-    if method in ('shaper_trochoid', 'mating_optimized'):
+    pinion_mating = method == 'mating_optimized' and ring_mating is None
+    if method == 'shaper_trochoid' or pinion_mating:
         # Make the junction exact (the fillet end lies on the involute to ~1e-12).
         flank1_vertices[0] = root1_vertices[-1]
 
@@ -473,6 +555,15 @@ def generate_tooth_profile(
         ring_root = [(float(x), float(y)) for x, y in ring_fillet.points[::-1]]
         flank1_vertices[-1] = ring_root[0]
         edge_angle = ring_fillet.root_angle
+    elif ring_mating is not None:
+        # Mating-optimised ring root: a circular arc from the involute to the
+        # ring root circle (the complement's tip circle), ISO 21771-1 A.2.3/A.2.4.
+        start, end = ring_mating.arc_angles()
+        edge1 = Arc(center=ring_mating.centre, radius=ring_mating.radius,
+                    start_angle=start, end_angle=end)
+        flank1_vertices[-1] = tuple(float(v) for v in ring_mating.points(2)[-1])
+        edge_angle = mid_angle if ring_mating.full_root_radius else float(
+            np.arctan2(ring_mating.root_point[1], ring_mating.root_point[0]))
     elif edge_radius > 0:
         centre = (tip_radius - edge_radius) * np.array([np.cos(edge_angle), np.sin(edge_angle)])
         tangent_point = np.array(flank1_vertices[-1])
@@ -510,7 +601,7 @@ def generate_tooth_profile(
         # A reversed arc would be written to the DXF as an almost full circle.
         root1_arc = None
 
-    if method == 'mating_optimized':
+    if pinion_mating:
         # The fillet is a true circular arc (ISO 21771-1, Annex A.2.3 / A.2.4).
         start, end = mating.arc_angles()
         fillet1 = Arc(center=mating.centre, radius=mating.radius, start_angle=start, end_angle=end)
@@ -540,7 +631,12 @@ def generate_tooth_profile(
                       float(base_radius * np.sqrt(1 + involute_theta_end ** 2)))
     structured_profile = StructuredToothProfile(elements=elements, notes=notes, tip_radius=float(tip_radius),
                                                 involute_radii=involute_radii)
-    if method == 'mating_optimized':
+    if ring_mating is not None:
+        if ring_mating.full_root_radius:
+            structured_profile.root_radius = ring_mating.root_radius
+        structured_profile.fillet_info, structured_profile.root_strength = _ring_fillet_report(
+            params, ring_mating, ring_mating_nominal_root(params, tooth))
+    elif pinion_mating:
         structured_profile.root_radius = mating.root_radius
         structured_profile.fillet_info, structured_profile.root_strength = _fillet_report(
             params, gear_type, tooth, mating, root_radius, base_radius)

@@ -67,10 +67,20 @@ class FilletReport:
     strength: Optional[float] = None
     rack_strength: Optional[float] = None
     tip_clearance: Optional[float] = None  # mate tip to this root, at a_w (ISO 21771-1, 5.3.8)
+    # Internal pair: the clearance is checked at a_w + allowance (deeper mesh).
+    internal_pair: bool = False
+    # The work gear is the ring: its root and fillet lie on the outer side.
+    ring: bool = False
 
     @property
     def form_over_dimension(self) -> float:
-        """``c_F = (d_Nf - d_Ff) / 2`` at the operating centre distance."""
+        """``c_F = (d_Nf - d_Ff) / 2`` at the operating centre distance.
+
+        For a ring the active profile ends towards the root at the larger
+        diameter, so ``c_F = (d_Ff - d_Nf) / 2``.
+        """
+        if self.ring:
+            return (self.form_diameter - self.sap_diameter) / 2
         return (self.sap_diameter - self.form_diameter) / 2
 
     def lines(self, module: float) -> List[str]:
@@ -79,10 +89,14 @@ class FilletReport:
         out = [
             f"rho_f = {self.fillet_radius:.4f} mm ({self.fillet_radius / module:.3f} m, {kind})",
             f"d_Ff = {self.form_diameter:.4f} mm, d_Nf = {self.sap_diameter:.4f} mm "
-            f"({self.sap_diameter_min:.4f} mm at a_w - {self.allowance:.4g} mm), "
+            f"({self.sap_diameter_min:.4f} mm at a_w {'+' if self.internal_pair else '-'} "
+            f"{self.allowance:.4g} mm), "
             f"c_F = {self.form_over_dimension:.4f} mm",
         ]
-        if self.root_diameter > self.nominal_root_diameter + 1e-9:
+        if self.ring and self.root_diameter < self.nominal_root_diameter - 1e-9:
+            out.append(f"root diameter {self.nominal_root_diameter:.4f} -> {self.root_diameter:.4f} mm "
+                       f"(full root radius makes the tooth space shallower)")
+        elif not self.ring and self.root_diameter > self.nominal_root_diameter + 1e-9:
             out.append(f"root diameter {self.nominal_root_diameter:.4f} -> {self.root_diameter:.4f} mm "
                        f"(full root radius raises the space bottom)")
         if self.tip_clearance is not None:

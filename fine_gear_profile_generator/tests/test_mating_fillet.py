@@ -207,12 +207,6 @@ class TestMatingFillet(unittest.TestCase):
         self.assertIn('rack fillet is used', result.gear1.notes[0])
         self.assertIsNotNone(result.gear2.fillet_info)
 
-    def test_internal_pair_uses_rack_fillet(self):
-        result = gear_core.generate_gear_pair(make_params(z2=-60, x1=0.0, seg=15))
-        for gear in (result.gear1, result.gear2):
-            self.assertIsNone(gear.fillet_info)
-            self.assertTrue(any('external pairs only' in n for n in gear.notes))
-
     def test_parameters_round_trip(self):
         params = make_params(allowance=0.08, seg=15)
         again = GearPairParameters.from_dict(params.to_calculation_dict())
