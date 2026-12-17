@@ -234,6 +234,40 @@ The deviation falls as `1/n0`. The tests also check four more properties:
 - For undercut gears (z = 10) the SOI converges to the rack method's undercut intersection.
 - The whole tooth outline is continuous (all element end points meet within 1e-9 mm).
 
+### Comparison with independent theory and a published example
+
+`TestShaperFilletAgainstTheory` in the same test file checks the method against results that do
+not use its code:
+
+| Check | Reference | Agreement |
+|---|---|---|
+| Generating centre distance and pressure angle | `inv αw0 = inv α + 2 tan α (x + x0) / (z + n0)`, the gear thinning `b·m` counted as a shift of `−b / (2 sin α)` | 1e-11 mm, 2 820 gear/cutter combinations |
+| Start of involute (SOI) | The cutter's form point mapped along the line of action: `ρFf = a0 sin αw0 − √(rFa0² − rb0²)`, `dFf = 2 √(rb² + ρFf²)` (Van Gerpen & Reece 1989, eq. 2; ISO 21771-1:2024, clause 11) | 1e-11 mm |
+| Undercut or not | Undercut when the cutter's form point passes the interference point (`ρFf < 0`) | all 2 669 combinations of a z = 8…36 sweep |
+| Fillet shape | A brute-force cutter tooth (own construction) swept through the whole mesh: points 0.02 µm on the space side of the fillet are cut, points on the tooth side are not, and the involute above the SOI is not touched | 4 gears, incl. a narrow undercut |
+
+Lian (2006, table 1) lists the SOI of a hobbed gear and of the same gear cut with 100-, 1 000-
+and 10 000-tooth shaper cutters (AGMA 918-A93 example 3.1.5, z = 35, 12 DP, helical
+β = 22.109°, tool tip radius 0.010 in, protuberance 0.0025 in). FGPG run in the transverse plane
+of that gear, with the circular tip and protuberance model described above:
+
+| Cutter | Published SOI − hob SOI [in] | FGPG [in] | Published cutter outside diameter [in] | FGPG (derived from the hob root) [in] |
+|---|---|---|---|---|
+| 100 teeth | 0.010209 | 0.010938 | 9.2357 | 9.2349 |
+| 1 000 teeth | 0.001158 | 0.001258 | 90.1882 | 90.1881 |
+| 10 000 teeth | 0.000117 | 0.000127 | 899.7129 | 899.7129 |
+
+The cutter diameters agree, so the generating mesh is the same. The SOI shift agrees within
+7–9 % and falls with `1/n0` in both. The gap is expected: on a helical tool the normal-plane tip
+round is an ellipse in the transverse plane and Lian models the protuberance flank in full; FGPG
+uses a circle and an offset flank (spur gears only). The absolute SOI is therefore not compared.
+
+Fixed by this comparison: when the cutter's form point passes the interference point only
+slightly, the fillet cuts the involute in a narrow band just above the base circle. Earlier
+versions missed that band and reported no undercut, with the SOI up to 12 µm too high (radius)
+and a step of up to 1.3 µm between fillet and involute; 143 of the 2 669 sweep combinations were
+affected. The rack and mating-optimised fillets were not affected.
+
 ---
 
 ## Mating-optimised fillet (`mating_optimized`)
@@ -484,6 +518,8 @@ nominal tips (45.600 and 80.160 mm) when it is off, which is the default.
   real protuberance flank is not modelled.
 
 ## Reference
+
+Van Gerpen, H.; Reece, C. K. (1989). *Form Diameter of Gears.* Gear Technology, May/June 1989.
 
 Lian, G. (2006). *Determining the Shaper Cut Helical Gear Fillet Profile.* Gear Technology,
 Sep/Oct 2006.

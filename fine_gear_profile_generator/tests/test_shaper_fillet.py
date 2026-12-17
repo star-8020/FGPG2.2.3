@@ -132,6 +132,199 @@ class TestShaperFilletGeometry(unittest.TestCase):
                                    g['root_radius'], 50, 0.2)  # internal gear
 
 
+def _inv(angle):
+    return np.tan(angle) - angle
+
+
+def _gear(teeth, shift, backlash=BACKLASH, pressure_angle_deg=ALPHA_DEG):
+    """Gear data for the independent checks (any backlash and pressure angle)."""
+    (z, x, b, a, d, c, e) = gear_math.handle_internal_gear_parameters(
+        teeth, shift, backlash, ADDENDUM, DEDENDUM, HOB_EDGE, TIP_EDGE
+    )
+    (alpha, _, flank_base, *_) = gear_math.calculate_gear_parameters(MODULE, z, pressure_angle_deg, x, b, a, d, c, e)
+    return dict(z=z, x=x, b=b, alpha=alpha, flank_base=flank_base,
+                root_radius=MODULE * (z / 2 + x - d), rb=0.5 * MODULE * z * np.cos(alpha))
+
+
+def _line_of_action(g, n0, x0, rho):
+    """Generating mesh and start of involute from the standard closed forms.
+
+    Generating centre distance of a pinion-type cutter (zero backlash; the gear
+    thinning ``b·m`` acts like a profile shift of ``-b / (2 sin α)``):
+    ``inv αw0 = inv α + 2 tan α (x + x0) / (z + n0)``,
+    ``a0 = m (z + n0) cos α / (2 cos αw0)``.
+    The gear's start of involute is conjugate to the cutter's form point (end of
+    the cutter involute at its tip round) along the line of action
+    (Van Gerpen & Reece 1989, eq. 2; ISO 21771-1:2024, clause 11):
+    ``ρFf = a0 sin αw0 − sqrt(rFa0² − rb0²)``, ``rFf = sqrt(rb² + ρFf²)``.
+    A negative ``ρFf`` means the form point passes the interference point: undercut.
+    """
+    from scipy.optimize import brentq
+
+    alpha, z = g['alpha'], g['z']
+    x_eff = g['x'] - g['b'] / (2 * np.sin(alpha))
+    inv_w = _inv(alpha) + 2 * np.tan(alpha) * (x_eff + x0) / (z + n0)
+    alpha_w = brentq(lambda a: _inv(a) - inv_w, 1e-6, 1.5, xtol=1e-15)
+    a0 = MODULE * (z + n0) * np.cos(alpha) / (2 * np.cos(alpha_w))
+    rb0 = 0.5 * MODULE * n0 * np.cos(alpha)
+    ra0 = a0 - g['root_radius']
+    # Tip round tangent to the outside circle (centre at ra0 - rho) and to the
+    # involute: the involute normal through the centre touches the base circle.
+    roll_length = rho + np.sqrt((ra0 - rho) ** 2 - rb0 ** 2)
+    rho_ff = a0 * np.sin(alpha_w) - roll_length
+    return alpha_w, a0, rho_ff, np.hypot(g['rb'], rho_ff)
+
+
+class _SweptCutter:
+    """Brute-force pinion cutter, built from its own definition (no shared code).
+
+    One cutter tooth: involute flanks, a tip round of radius ``rho`` tangent to the
+    flank and to the outside circle, and the outside circle.  The tip-round centre
+    is found numerically.  ``removed`` tells whether gear-frame points are inside
+    the cutter (this tooth or a neighbour) for any of the given gear rotations.
+    """
+
+    def __init__(self, g, n0, x0, rho, center_distance):
+        from scipy.optimize import brentq
+
+        self.z, self.n0, self.rho, self.C = g['z'], n0, rho, center_distance
+        alpha = g['alpha']
+        self.rb0 = 0.5 * MODULE * n0 * np.cos(alpha)
+        self.ra0 = center_distance - g['root_radius']
+        self.half_base = (np.pi / 2 + 2 * x0 * np.tan(alpha)) / n0 + _inv(alpha)
+        rs = self.ra0 - rho
+        centre = lambda u: self._flank(u) + rho * self._inward_normal(u)
+        us = np.linspace(1e-6, 3.0, 3001)
+        values = [np.linalg.norm(centre(u)) - rs for u in us]
+        i = int(np.where(np.diff(np.sign(values)))[0][0])
+        u = brentq(lambda u: np.linalg.norm(centre(u)) - rs, us[i], us[i + 1], xtol=1e-15)
+        self.r_form = np.linalg.norm(self._flank(u))
+        self.S = centre(u)
+        self.centre_angle = np.pi - np.arctan2(self.S[1], self.S[0])
+
+    def _flank(self, u):
+        """Flank point (+y side of the tooth axis, which points to -x) at roll ``u``."""
+        angle = np.pi - (self.half_base - (u - np.arctan(u)))
+        return self.rb0 * np.sqrt(1 + u * u) * np.array([np.cos(angle), np.sin(angle)])
+
+    def _inward_normal(self, u, h=1e-7):
+        t = self._flank(u + h) - self._flank(u - h)
+        n = np.array([t[1], -t[0]]) / np.linalg.norm(t)
+        return n if n[1] < 0 else -n
+
+    def _inside(self, q):
+        r = np.hypot(q[..., 0], q[..., 1])
+        off_axis = np.abs(np.angle(-(q[..., 0] + 1j * q[..., 1])))
+        mirrored = np.stack([-r * np.cos(off_axis), r * np.sin(off_axis)], -1)
+        psi = self.half_base - _inv(np.arccos(np.clip(self.rb0 / np.maximum(r, 1e-12), -1.0, 1.0)))
+        in_round = np.hypot(mirrored[..., 0] - self.S[0], mirrored[..., 1] - self.S[1]) <= self.rho
+        in_flank = (r <= self.r_form) & (off_axis <= np.where(r >= self.rb0, psi, self.half_base))
+        return (r <= self.ra0) & ((off_axis <= self.centre_angle) | in_round | in_flank)
+
+    def removed(self, points, thetas):
+        points = np.asarray(points, float)
+        out = np.zeros(len(points), bool)
+        for chunk in np.array_split(thetas, max(1, len(thetas) // 2000)):
+            c, s = np.cos(chunk)[:, None], np.sin(chunk)[:, None]
+            fx = c * points[None, :, 0] - s * points[None, :, 1] - self.C
+            fy = s * points[None, :, 0] + c * points[None, :, 1]
+            for k in (-1, 0, 1):
+                turn = (self.z / self.n0) * chunk[:, None] - 2 * np.pi * k / self.n0
+                ct, st = np.cos(turn), np.sin(turn)
+                q = np.stack([ct * fx - st * fy, st * fx + ct * fy], -1)
+                out |= self._inside(q).any(axis=0)
+        return out
+
+
+class TestShaperFilletAgainstTheory(unittest.TestCase):
+    """Independent checks: closed-form theory and a brute-force swept cutter."""
+
+    CASES = [  # (teeth, shift, backlash, alpha, n0, x0, rho / m)
+        (18, 0.2, 0.05, 20.0, 50, 0.0, 0.2),
+        (25, 0.0, 0.05, 20.0, 20, 0.0, 0.3),
+        (36, -0.3, 0.0, 20.0, 12, 0.2, 0.1),
+        (60, 0.6, 0.05, 25.0, 200, 0.0, 0.2),
+        (14, 0.6, 0.0, 25.0, 30, 0.1, 0.2),
+    ]
+
+    def _fillet(self, g, n0, x0, rho, samples=60):
+        return generate_shaper_fillet(MODULE, g['z'], g['alpha'], g['flank_base'], g['root_radius'],
+                                      n0, rho, 0.0, x0, samples=samples)
+
+    def test_generating_mesh_and_start_of_involute_match_closed_forms(self):
+        for z, x, b, alpha, n0, x0, rho in self.CASES:
+            with self.subTest(z=z, x=x, n0=n0, x0=x0):
+                g = _gear(z, x, b, alpha)
+                alpha_w, a0, rho_ff, r_ff = _line_of_action(g, n0, x0, rho * MODULE)
+                result = self._fillet(g, n0, x0, rho * MODULE)
+                self.assertAlmostEqual(result.operating_pressure_angle, alpha_w, places=11)
+                self.assertAlmostEqual(result.center_distance, a0, places=9)
+                self.assertGreater(rho_ff, 0)
+                self.assertTrue(result.tangent_to_involute)
+                self.assertAlmostEqual(result.soi_radius, r_ff, places=9)
+
+    def test_undercut_flag_matches_interference_point_criterion(self):
+        checked = 0
+        for z in (10, 12, 14, 18, 25):
+            for x in (-0.3, 0.0, 0.2):
+                for n0 in (12, 20, 50, 200):
+                    for rho in (0.1, 0.3):
+                        g = _gear(z, x, 0.0)
+                        _, _, rho_ff, r_ff = _line_of_action(g, n0, 0.0, rho * MODULE)
+                        if r_ff - g['rb'] < 1e-4 * MODULE:
+                            continue  # too close to the onset of undercut to call
+                        try:
+                            result = self._fillet(g, n0, 0.0, rho * MODULE, samples=5)
+                        except ValueError:
+                            continue
+                        checked += 1
+                        with self.subTest(z=z, x=x, n0=n0, rho=rho):
+                            self.assertEqual(result.tangent_to_involute, rho_ff > 0, rho_ff)
+                            self.assertAlmostEqual(_gap_to_involute(g, result.points[-1]), 0.0, places=9)
+        self.assertGreater(checked, 80)
+
+    def test_fillet_is_the_boundary_of_the_swept_cutter(self):
+        """The fillet separates material the cutter removes from material it leaves."""
+        eps = 2e-5 * MODULE
+        for z, x, b, alpha, n0, x0, rho in self.CASES[:3] + [(12, 0.0, 0.0, 20.0, 12, 0.0, 0.2)]:
+            with self.subTest(z=z, x=x, n0=n0):
+                g = _gear(z, x, b, alpha)
+                result = self._fillet(g, n0, x0, rho * MODULE, samples=40)
+                cutter = _SweptCutter(g, n0, x0, rho * MODULE, result.center_distance)
+                thetas = np.linspace(-4 * np.pi / z, 4 * np.pi / z, 30001)
+                points = result.points[1:-1]
+                tangent = np.gradient(result.points, axis=0)[1:-1]
+                tangent /= np.linalg.norm(tangent, axis=1)[:, None]
+                into_tooth = np.stack([-tangent[:, 1], tangent[:, 0]], 1)
+                self.assertTrue(cutter.removed(points - eps * into_tooth, thetas).all())
+                self.assertFalse(cutter.removed(points + eps * into_tooth, thetas).any())
+                # The involute above the start of involute is left intact ...
+                r = np.linspace(result.soi_radius + 1e-3, result.soi_radius + 0.3, 30)
+                angle = g['flank_base'] + _inv(np.arccos(g['rb'] / r)) + eps / r
+                flank = np.stack([r * np.cos(angle), r * np.sin(angle)], 1)
+                self.assertFalse(cutter.removed(flank, thetas).any())
+                if not result.tangent_to_involute:
+                    # ... and below it, down to the base circle, it is cut away (undercut).
+                    r = np.linspace(g['rb'] + 1e-4, result.soi_radius - 1e-4, 5)
+                    angle = g['flank_base'] + _inv(np.arccos(g['rb'] / r)) + eps / r
+                    flank = np.stack([r * np.cos(angle), r * np.sin(angle)], 1)
+                    self.assertTrue(cutter.removed(flank[:1], thetas).all())
+
+    def test_narrow_undercut_just_above_the_base_circle(self):
+        """z = 12 with a 12-tooth cutter: the cutter's form point passes the
+        interference point, so the fillet cuts the involute just above the base
+        circle.  The cut is narrow (a few micrometres) and was reported as no
+        undercut before, with the start of involute at the line-of-action radius."""
+        g = _gear(12, 0.0, 0.0)
+        _, _, rho_ff, r_ff = _line_of_action(g, 12, 0.0, 0.2)
+        self.assertLess(rho_ff, 0)
+        result = self._fillet(g, 12, 0.0, 0.2)
+        self.assertFalse(result.tangent_to_involute)
+        self.assertGreater(result.soi_radius, g['rb'])
+        self.assertLess(result.soi_radius, r_ff - 5e-3)
+        self.assertAlmostEqual(_gap_to_involute(g, result.points[-1]), 0.0, places=9)
+
+
 class TestShaperFilletIntegration(unittest.TestCase):
 
     def _params(self, method, teeth=18, shift=0.2, cutter=None):
