@@ -123,7 +123,7 @@ class TestGearAppGui(unittest.TestCase):
         self.assertTrue(self.app.vars['center_distance'].get().endswith('mm (internal)'))
         warning = self.app.warning_var.get()
         self.assertIn('Gear 1: Tooth tip is pointed', warning)
-        self.assertIn('Gear 2: Internal gear', warning)
+        self.assertIn('Gear 2: Cutter trimming interference', warning)  # 50-tooth cutter in a 60-tooth ring
 
     def test_radial_assembly_warning_is_shown(self):
         self.app.vars['teeth_number_z'].set('30')
