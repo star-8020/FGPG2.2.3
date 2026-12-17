@@ -23,6 +23,18 @@ the circular tooth thickness on the reference circle is
 Formulas: KHK, *Gear Technical Reference*, "Gear tooth thickness" (span
 measurement over ``k`` teeth, ideal pin diameter, over-pin and between-pin
 measurement), the same as in ISO 21771 and most gear handbooks.
+
+**Helical gears** (normal-plane inputs ``m_n``, ``alpha_n``, ``x_n``, ``b``):
+the tooth thickness is the normal circular thickness on the reference circle.
+The span is measured normal to the teeth,
+``W = m_n*cos(alpha_n)*(pi*(k - 0.5) + z*inv(alpha_t)) + 2*x_n*m_n*sin(alpha_n) - b*m_n``,
+and the anvils touch where the transverse roll length is ``W / (2*cos(beta_b))``.
+The over-pin measurement becomes a measurement over two **balls** (a pin does
+not fit a helical space): a ball of diameter ``dp`` sits in the transverse
+section like a pin of diameter ``dp / cos(beta_b)``, so
+``inv(phi) = inv(alpha_t) + dp/(z*m_n*cos(alpha_n)) - e_t/d`` and
+``M = d_b/cos(phi) + dp`` (times ``cos(90 deg / z)`` for odd ``z``), while it
+touches the flank at the transverse roll ``tan(phi) - dp*cos(beta_b)/d_b``.
 """
 
 from __future__ import annotations
@@ -32,7 +44,9 @@ from typing import Dict, List, Optional, Tuple
 
 import numpy as np
 
-from . import gear_math, geometry_generator
+from scipy.optimize import brentq
+
+from . import gear_math, geometry_generator, helical
 from .models import GearPairParameters, GearPairResult, GearProfileGeometry, Spline
 
 
@@ -41,7 +55,29 @@ INTERNAL_SPAN_NOTE = ("not applicable to an internal gear (the anvils cannot rea
 
 
 HELICAL_NOTE = ("Helical gear: the tooth thickness is the normal circular thickness on the "
-                "reference circle; the span and pin measurements are not given for helical gears yet.")
+                "reference circle, the span W is measured normal to the teeth, and M is the "
+                "measurement over two balls.")
+
+
+def _helix(module: float, teeth: int, alpha_deg: float, helix_angle_deg: float):
+    """Transverse values of a helical gear: ``(m_t, alpha_t, d_b, cos(beta_b))``."""
+
+    alpha_n = _check_inputs(module, teeth, alpha_deg)
+    beta = np.deg2rad(helix_angle_deg)
+    alpha_t = float(np.arctan(np.tan(alpha_n) / np.cos(beta)))
+    m_t = module / np.cos(beta)
+    beta_b = np.arctan(np.tan(beta) * np.cos(alpha_t))
+    return float(m_t), alpha_t, float(m_t * abs(teeth) * np.cos(alpha_t)), float(np.cos(beta_b))
+
+
+def _helical_space_half_angle(module: float, teeth: int, alpha_deg: float, profile_shift: float,
+                              backlash_factor: float, helix_angle_deg: float) -> float:
+    """``e_t/d`` of a helical gear: half the space angle in the transverse plane."""
+
+    m_t = _helix(module, teeth, alpha_deg, helix_angle_deg)[0]
+    # The transverse circular thickness is the normal one divided by cos(beta).
+    s_t = tooth_thickness(module, teeth, alpha_deg, profile_shift, backlash_factor) * m_t / module
+    return float((np.pi * m_t - s_t) / (m_t * abs(teeth)))
 
 
 def _check_inputs(module: float, teeth: int, alpha_deg: float) -> float:
@@ -76,18 +112,22 @@ def _space_half_angle(module: float, teeth: int, alpha_deg: float, profile_shift
     return float((np.pi * module - s) / (module * z))
 
 
-def span_teeth(teeth: int, alpha_deg: float, profile_shift: float) -> int:
+def span_teeth(teeth: int, alpha_deg: float, profile_shift: float,
+               helix_angle_deg: float = 0.0) -> int:
     """Number of teeth ``k`` to span, so that the anvils touch near ``d + 2xm``.
 
     KHK: ``k_th = z*K(f) + 0.5`` with ``f = x/z`` and
     ``K(f) = (sec(a)*sqrt((1+2f)^2 - cos^2(a)) - inv(a) - 2f*tan(a)) / pi``;
     ``k`` is the nearest whole number, halves rounded down as in the usual
     tables (``z = 36`` at 20 deg gives ``k_th = 4.5`` and ``k = 4``), at least 1.
-    External gears only.
+    External gears only.  A helical gear (normal ``alpha_deg`` and
+    ``profile_shift``) aims at the transverse circle ``d + 2*x_n*m_n``.
     """
 
     if teeth <= 0:
         raise ValueError("Span measurement applies to external gears only.")
+    if helix_angle_deg:
+        return _helical_span_teeth(teeth, alpha_deg, profile_shift, helix_angle_deg)
     alpha = np.deg2rad(alpha_deg)
     f = profile_shift / teeth
     # max(): when d + 2xm lies inside the base circle aim at the base circle.
@@ -98,11 +138,27 @@ def span_teeth(teeth: int, alpha_deg: float, profile_shift: float) -> int:
     return int(min(max(k, 1), teeth - 1))
 
 
+def _helical_span_teeth(teeth: int, alpha_deg: float, profile_shift: float,
+                        helix_angle_deg: float) -> int:
+    # Same rule as for a spur gear: the anvils touch near d + 2*x_n*m_n (any m_n).
+    m_t, alpha_t, db, cos_bb = _helix(1.0, teeth, alpha_deg, helix_angle_deg)
+    alpha_n = np.deg2rad(alpha_deg)
+    dc = m_t * teeth + 2 * profile_shift
+    w = np.sqrt(max(dc ** 2 - db ** 2, 0.0)) * cos_bb  # W that touches on dc
+    k_th = ((w - 2 * profile_shift * np.sin(alpha_n)) / (np.cos(alpha_n) * np.pi)
+            - teeth * gear_math.inv(alpha_t) / np.pi + 0.5)
+    k = int(np.ceil(k_th - 0.5 - 1e-9))
+    return int(min(max(k, 1), teeth - 1))
+
+
 def span_measurement(module: float, teeth: int, alpha_deg: float, profile_shift: float,
-                     backlash_factor: float = 0.0, k: Optional[int] = None) -> float:
+                     backlash_factor: float = 0.0, k: Optional[int] = None,
+                     helix_angle_deg: float = 0.0) -> float:
     """Span measurement (base tangent length) ``W`` over ``k`` teeth (mm).
 
-    ``W = m*cos(a)*(pi*(k - 0.5) + z*inv(a)) + 2*x*m*sin(a) - b*m``.
+    ``W = m*cos(a)*(pi*(k - 0.5) + z*inv(a)) + 2*x*m*sin(a) - b*m``.  For a
+    helical gear (normal ``module``, ``alpha_deg``, ``profile_shift``) ``W`` is
+    measured normal to the teeth and ``inv(a)`` is ``inv(alpha_t)``.
 
     Raises:
         ValueError: For an internal gear, where span measurement does not apply.
@@ -113,9 +169,13 @@ def span_measurement(module: float, teeth: int, alpha_deg: float, profile_shift:
         raise ValueError("Span measurement does not apply to internal gears; "
                          "use the measurement between pins.")
     if k is None:
-        k = span_teeth(teeth, alpha_deg, profile_shift)
+        k = span_teeth(teeth, alpha_deg, profile_shift, helix_angle_deg)
     if not 1 <= k < teeth:
         raise ValueError(f"The number of teeth spanned must be between 1 and {teeth - 1}.")
+    if helix_angle_deg:
+        alpha_t = _helix(module, teeth, alpha_deg, helix_angle_deg)[1]
+        return float(module * np.cos(alpha) * (np.pi * (k - 0.5) + teeth * gear_math.inv(alpha_t))
+                     + 2 * profile_shift * module * np.sin(alpha) - backlash_factor * module)
     return float(module * np.cos(alpha) * (np.pi * (k - 0.5) + teeth * gear_math.inv(alpha))
                  + 2 * profile_shift * module * np.sin(alpha) - backlash_factor * module)
 
@@ -150,6 +210,40 @@ def ideal_pin_diameter(module: float, teeth: int, alpha_deg: float, profile_shif
     return float(diameter)
 
 
+def ideal_ball_diameter(module: float, teeth: int, alpha_deg: float, profile_shift: float,
+                        backlash_factor: float, helix_angle_deg: float,
+                        contact_diameter: Optional[float] = None) -> float:
+    """Ball diameter that touches the flanks of a helical gear on ``d + 2*x_n*m_n`` (mm).
+
+    The transverse circle ``m_t*z + 2*x_n*m_n`` (or ``contact_diameter``).
+    External gears only.  With ``helix_angle_deg = 0`` it is the ideal pin.
+    """
+
+    if teeth <= 0:
+        raise ValueError("Internal helical gears are not supported.")
+    m_t, alpha_t, db, cos_bb = _helix(module, teeth, alpha_deg, helix_angle_deg)
+    dc = m_t * teeth + 2 * profile_shift * module if contact_diameter is None else contact_diameter
+    if dc <= db:
+        raise ValueError("The circle d + 2xm lies inside the base circle; enter a ball diameter.")
+    roll_c = np.sqrt((dc / db) ** 2 - 1)
+    eta = _helical_space_half_angle(module, teeth, alpha_deg, profile_shift, backlash_factor,
+                                    helix_angle_deg)
+    shift = (1 - cos_bb ** 2) / cos_bb  # sin^2(beta_b)/cos(beta_b)
+
+    def miss(u):  # u = dp/db; tan(phi) must equal the contact roll + u*cos(beta_b)
+        phi = roll_c - gear_math.inv(alpha_t) + eta - u * shift
+        return np.tan(phi) - roll_c - u * cos_bb
+
+    hi = 0.5
+    if miss(0.0) <= 0 or not 0 < roll_c - gear_math.inv(alpha_t) + eta < np.pi / 2:
+        raise ValueError("No ideal ball fits this tooth space; enter a ball diameter.")
+    while miss(hi) > 0:
+        hi *= 2
+        if hi > 64:
+            raise ValueError("No ideal ball fits this tooth space; enter a ball diameter.")
+    return float(db * brentq(miss, 0.0, hi, xtol=1e-15))
+
+
 def _inverse_involute(value: float) -> float:
     # inv(phi) is monotonic; Newton from a safe start (cube-root estimate).
     phi = min((3 * value) ** (1 / 3), 1.5)
@@ -163,7 +257,8 @@ def _inverse_involute(value: float) -> float:
 
 
 def pin_centre_angle(module: float, teeth: int, alpha_deg: float, profile_shift: float,
-                     backlash_factor: float, pin_diameter: float) -> float:
+                     backlash_factor: float, pin_diameter: float,
+                     helix_angle_deg: float = 0.0) -> float:
     """Pressure angle ``phi`` at the pin centre (radians).
 
     External: ``inv(phi) = inv(a) + dp/db - e/d``.  Internal:
@@ -178,6 +273,14 @@ def pin_centre_angle(module: float, teeth: int, alpha_deg: float, profile_shift:
     eta = _space_half_angle(module, teeth, alpha_deg, profile_shift, backlash_factor)
     sign = 1 if teeth > 0 else -1
     value = gear_math.inv(alpha) + sign * (pin_diameter / db - eta)
+    if helix_angle_deg:
+        # A ball: z*m_n*cos(alpha_n) = d_b*cos(beta_b).
+        if teeth < 0:
+            raise ValueError("Internal helical gears are not supported.")
+        alpha_t = _helix(module, teeth, alpha_deg, helix_angle_deg)[1]
+        eta = _helical_space_half_angle(module, teeth, alpha_deg, profile_shift, backlash_factor,
+                                        helix_angle_deg)
+        value = gear_math.inv(alpha_t) + pin_diameter / db - eta
     if value <= 0:
         size = "small" if teeth > 0 else "large"
         raise ValueError(f"dp={pin_diameter:.4f} is too {size}: its centre would lie inside "
@@ -186,16 +289,22 @@ def pin_centre_angle(module: float, teeth: int, alpha_deg: float, profile_shift:
 
 
 def pin_measurement(module: float, teeth: int, alpha_deg: float, profile_shift: float,
-                    backlash_factor: float, pin_diameter: float) -> float:
+                    backlash_factor: float, pin_diameter: float,
+                    helix_angle_deg: float = 0.0) -> float:
     """Measurement over two pins (external) or between two pins (internal), mm.
 
     Even ``z``: ``M = db/cos(phi) +/- dp``; odd ``z``:
     ``M = db*cos(90deg/z)/cos(phi) +/- dp`` (``+`` external, ``-`` internal).
+    A helical gear is measured over two balls; ``db`` is the transverse base
+    diameter.
     """
 
-    phi = pin_centre_angle(module, teeth, alpha_deg, profile_shift, backlash_factor, pin_diameter)
+    phi = pin_centre_angle(module, teeth, alpha_deg, profile_shift, backlash_factor, pin_diameter,
+                           helix_angle_deg)
     z = abs(teeth)
     db = module * z * np.cos(np.deg2rad(alpha_deg))
+    if helix_angle_deg:
+        db = _helix(module, teeth, alpha_deg, helix_angle_deg)[2]
     centres = db / np.cos(phi) * (1.0 if z % 2 == 0 else np.cos(np.pi / (2 * z)))
     return float(centres + pin_diameter if teeth > 0 else centres - pin_diameter)
 
@@ -218,6 +327,7 @@ class PinResult:
     measurement: float  # M, mm
     contact_diameter: float  # where the pins touch the flanks, mm
     between_pins: bool  # True for an internal gear
+    balls: bool = False  # True for a helical gear (measured over two balls)
 
 
 @dataclass
@@ -241,7 +351,8 @@ class InspectionDimensions:
             "pin_diameter_mm": self.pins.pin_diameter if self.pins else None,
             "pin_diameter_ideal": self.pins.ideal if self.pins else None,
             "pin_measurement": (None if self.pins is None
-                                else "between pins" if self.pins.between_pins else "over pins"),
+                                else "between pins" if self.pins.between_pins
+                                else "over balls" if self.pins.balls else "over pins"),
             "pin_M_mm": self.pins.measurement if self.pins else None,
             "notes": list(self.notes),
         }
@@ -256,7 +367,8 @@ class InspectionDimensions:
         if self.span is not None:
             lines.append(f"{label} span W (k={self.span.teeth_spanned}) : {self.span.span:.4f} mm")
         if self.pins is not None:
-            kind = "between pins" if self.pins.between_pins else "over pins"
+            kind = ("between pins" if self.pins.between_pins
+                    else "over balls" if self.pins.balls else "over pins")
             which = " (ideal)" if self.pins.ideal else ""
             lines.append(f"{label} M {kind}, dp={self.pins.pin_diameter:.4f}{which} : "
                          f"{self.pins.measurement:.4f} mm")
@@ -292,7 +404,11 @@ def _involute_roll_range(profile_geometry: GearProfileGeometry, params: GearPair
     if not rolls:
         raise ValueError("No involute flank found in the tooth outline.")
     low = float(min(rolls))
-    if tooth.method == 'rack_trochoid':
+    if params.transverse:
+        # Helical: the flank starts where the drawn involute starts.
+        r0 = profile.involute_radii[0]
+        low = max(low, float(np.sqrt(max((r0 / rb) ** 2 - 1, 0.0))))
+    elif tooth.method == 'rack_trochoid':
         # Undercut by a rack: the flank starts where the path of the rack's tip
         # round crosses the involute.  Taken from the calculation the geometry
         # generator uses, not read from the outline.
@@ -338,9 +454,19 @@ def inspect_gear(
     rb = m * zabs * np.cos(alpha) / 2
     db = 2 * rb
     notes: List[str] = []
+    helix = params.helix_angle_deg
+    section = params
+    cos_bb = 1.0  # cos(beta_b): a ball touches the flank at the roll tan(phi) - dp*cos_bb/db
+    if helix:
+        if z < 0:
+            raise ValueError("Internal helical pairs are not supported yet (spur internal pairs are).")
+        section = helical.transverse_parameters(params)
+        _, _, db, cos_bb = _helix(m, z, alpha_deg, helix)
+        rb = db / 2
+        notes.append(HELICAL_NOTE)
 
     thickness = tooth_thickness(m, z, alpha_deg, x, b)
-    roll_lo, roll_hi = _involute_roll_range(geometry, params, gear_type)
+    roll_lo, roll_hi = _involute_roll_range(geometry, section, gear_type)
 
     def on_flank(roll: float) -> bool:
         return roll_lo - 1e-9 <= roll <= roll_hi + 1e-9
@@ -352,8 +478,9 @@ def inspect_gear(
     span: Optional[SpanResult] = None
     if z > 0:
         def span_for(k: int) -> Tuple[float, float]:
-            w = span_measurement(m, z, alpha_deg, x, b, k)
-            return w, w / db  # anvils touch where the roll length is W/2
+            w = span_measurement(m, z, alpha_deg, x, b, k, helix)
+            # The anvils touch where the transverse roll length is W/(2 cos(beta_b)).
+            return w, w / (db * cos_bb)
 
         if teeth_spanned is not None:
             k = int(teeth_spanned)
@@ -363,7 +490,7 @@ def inspect_gear(
                              f"(at d = {diameter_at(roll):.4f}); choose another k.")
             span = SpanResult(k, w, diameter_at(roll))
         else:
-            k = span_teeth(z, alpha_deg, x)
+            k = span_teeth(z, alpha_deg, x, helix)
             w, roll = span_for(k)
             if not on_flank(roll):
                 middle = (roll_lo + roll_hi) / 2
@@ -378,37 +505,49 @@ def inspect_gear(
                     k = 0
             if k:
                 span = SpanResult(k, w, diameter_at(roll))
+        if span is not None and helix and params.face_width:
+            # The anvils need room along the teeth: W*sin(beta_b) of face width.
+            need = span.span * np.sqrt(1 - cos_bb ** 2)
+            if need > params.face_width:
+                notes.append(f"Span over k={span.teeth_spanned}: it needs a face width of at least "
+                             f"{need:.2f} mm (W*sin(beta_b)); the face width is "
+                             f"{params.face_width:g} mm, so use the measurement over balls.")
 
     # Measurement over / between pins.
     pins: Optional[PinResult] = None
     ideal = pin_diameter is None
     try:
+        contact = abs(m * z / np.cos(np.deg2rad(helix)) + 2 * x * m)  # d + 2*x*m (transverse d)
         if not ideal:
             dp = float(pin_diameter)
-        elif abs(m * (z + 2 * x)) > db * (1 + 1e-9):
-            dp = ideal_pin_diameter(m, z, alpha_deg, x, b)
+        elif contact > db * (1 + 1e-9):
+            dp = (ideal_ball_diameter(m, z, alpha_deg, x, b, helix) if helix
+                  else ideal_pin_diameter(m, z, alpha_deg, x, b))
         else:
             # d + 2xm lies inside the base circle: touch the middle of the flank.
             middle = diameter_at((roll_lo + roll_hi) / 2)
-            dp = ideal_pin_diameter(m, z, alpha_deg, x, b, contact_diameter=middle)
+            dp = (ideal_ball_diameter(m, z, alpha_deg, x, b, helix, contact_diameter=middle)
+                  if helix else ideal_pin_diameter(m, z, alpha_deg, x, b, contact_diameter=middle))
             notes.append(f"The circle d + 2xm lies inside the base circle, so the pin is sized "
                          f"to touch the middle of the involute flank (d = {middle:.4f}).")
-        measurement = pin_measurement(m, z, alpha_deg, x, b, dp)
-        phi = pin_centre_angle(m, z, alpha_deg, x, b, dp)
+        measurement = pin_measurement(m, z, alpha_deg, x, b, dp, helix)
+        phi = pin_centre_angle(m, z, alpha_deg, x, b, dp, helix)
     except ValueError as exc:
         notes.append(f"Pin measurement: {exc}")
     else:
         centre_r = rb / np.cos(phi)
-        roll = np.tan(phi) - dp / db if z > 0 else np.tan(phi) + dp / db
-        pins = PinResult(dp, ideal, measurement, diameter_at(roll), z < 0)
+        roll = np.tan(phi) - dp * cos_bb / db if z > 0 else np.tan(phi) + dp / db
+        pins = PinResult(dp, ideal, measurement, diameter_at(roll), z < 0, bool(helix))
+        sec_spec = section.driver if gear_type == 'driver' else section.driven
         zc, xc, _, _, dc, *_ = gear_math.handle_internal_gear_parameters(
-            z, x, b, params.addendum_factor, params.dedendum_factor,
-            params.hob_edge_radius, params.tooth_edge_radius,
+            z, sec_spec.profile_shift, section.backlash_factor, section.addendum_factor,
+            section.dedendum_factor, section.hob_edge_radius, section.tooth_edge_radius,
         )
-        root_calc = m * (zc / 2 - dc + xc)  # external root / ring tip (inner)
+        m_s = section.module
+        root_calc = m_s * (zc / 2 - dc + xc)  # external root / ring tip (inner)
         tip_calc = geometry.profile.tip_radius  # external tip / ring root (outer)
         if tip_calc is None:
-            tip_calc = gear_math.tip_radius(m, zc, xc, params.addendum_factor)
+            tip_calc = gear_math.tip_radius(m_s, zc, xc, section.addendum_factor)
         if roll < 0 or not on_flank(roll):
             notes.append(f"Pin dp={dp:.4f}: it touches outside the involute flank "
                          f"(at d = {diameter_at(max(roll, 0.0)):.4f}); choose another pin size.")
@@ -437,16 +576,6 @@ def inspect_gear_pair(
 ) -> Tuple[InspectionDimensions, InspectionDimensions]:
     """Inspection dimensions of both gears of a generated pair."""
 
-    if params.helix_angle_deg:
-        # Span and pin measurement of helical gears: not implemented yet.
-        return tuple(
-            InspectionDimensions(
-                teeth=spec.teeth,
-                tooth_thickness=tooth_thickness(params.module, spec.teeth, params.pressure_angle_deg,
-                                                spec.profile_shift, params.backlash_factor),
-                span=None, pins=None,
-                notes=[HELICAL_NOTE])
-            for spec in (params.driver, params.driven))
     return (
         inspect_gear(params, 'driver', result.gear1, pin_diameters[0]),
         inspect_gear(params, 'driven', result.gear2, pin_diameters[1]),
