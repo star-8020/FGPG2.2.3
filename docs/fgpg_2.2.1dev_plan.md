@@ -11,13 +11,16 @@
 
 ## 1. Purpose
 
-FGPG can generate the root fillet of a spur gear in two ways, chosen with
+FGPG can generate the root fillet of a spur gear in three ways, chosen with
 `root_fillet_method` in `config.json` (and `root_fillet_method_2` for gear 2):
 
 | Method | Model |
 |---|---|
 | `rack_trochoid` (default) | The fillet is cut by a rack or hob whose tip round has radius `c·m`. |
 | `shaper_trochoid` | The fillet is cut by a pinion-type shaper cutter with `n0` teeth (gear–gear generation, after Lian 2006). |
+| `mating_optimized` | The largest circular-arc fillet that clears the mating tooth (`core/mating_fillet.py`, see section 1a and the README). |
+
+This note describes the shaper-cutter method.
 
 A shaper cutter is a gear that meshes with the work gear without backlash. Its tip round traces
 a trochoid in the work-gear frame, and the root fillet is the envelope of that tip round. As
@@ -111,6 +114,8 @@ Selecting the method in code:
 ```python
 if method == 'shaper_trochoid':
     fillet = shaper_fillet.generate_shaper_fillet(...)
+elif method == 'mating_optimized':
+    ...  # core/mating_fillet.py
 else:  # 'rack_trochoid'
     root = rack_trochoid_root_curve(...)
 ```
