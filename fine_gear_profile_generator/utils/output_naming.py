@@ -45,6 +45,8 @@ def describe_parameters(params: GearPairParameters) -> str:
         f"_z{params.driven.teeth}x{_num(params.driven.profile_shift)}"
         f"_{method}"
     )
+    if params.helix_angle_deg:
+        text += f"_beta{_num(params.helix_angle_deg)}{params.helix_hand[0].upper()}"
     return re.sub(r'[^A-Za-z0-9._+-]', '_', text)
 
 
@@ -100,6 +102,15 @@ def write_run_record(
         },
         "files": files,
     }
+    if result.analysis.helix_angle_deg:
+        section = result.section
+        record["results"]["helical"] = {
+            "helix_angle_deg": result.analysis.helix_angle_deg,
+            "transverse_module_mm": section.module if section is not None else None,
+            "transverse_pressure_angle_deg": section.pressure_angle_deg if section is not None else None,
+            "overlap_ratio": result.analysis.overlap_ratio,
+            "total_contact_ratio": result.analysis.total_contact_ratio,
+        }
     for key, gear in (("gear1_fillet", result.gear1), ("gear2_fillet", result.gear2)):
         info = gear.fillet_info
         if info is not None:
@@ -144,6 +155,9 @@ def inputs_from_parameters(params: GearPairParameters) -> Dict[str, object]:
         'root_fillet_method_2': params.driven_fillet_method or 'same as gear 1',
         'tip_shortening': 'on' if params.tip_shortening else 'off',
         'mating_allowance': params.mating_allowance,
+        'helix_angle_beta': params.helix_angle_deg,
+        'helix_hand': params.helix_hand,
+        'face_width': params.face_width,
         'teeth_number_z2': params.driven.teeth,
         'offset_factor_x2': params.driven.profile_shift,
         'x_0': params.center_x,

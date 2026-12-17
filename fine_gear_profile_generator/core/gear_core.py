@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Dict, Union
 
-from . import gear_math, geometry_generator
+from . import gear_math, geometry_generator, helical
 from .models import (
     GearPairAnalysis,
     GearPairParameters,
@@ -40,7 +40,10 @@ def generate_gear_pair(
 ) -> GearPairResult:
     """Compute all derived geometry and analysis data for the supplied gear pair."""
 
-    p = _resolve_parameters(params)
+    given = _resolve_parameters(params)
+    # Helical gears are drawn in the transverse section, which meshes like a
+    # spur pair with the transverse values; spur gears pass through unchanged.
+    p = helical.transverse_parameters(given)
 
     profiles = {
         gear_type: geometry_generator.generate_tooth_profile(params=p, gear_type=gear_type)
@@ -118,7 +121,9 @@ def generate_gear_pair(
         tip_shortening = gear_math.tip_shortening_factor(
             p.driver.teeth, p.driven.teeth, p.driver.profile_shift, p.driven.profile_shift,
             p.pressure_angle_deg,
-        )
+        ) * p.module / given.module  # factor of the module as given (normal for helical)
+
+    overlap = helical.overlap_ratio(given.face_width, given.helix_angle_deg, given.module)
 
     def geometry(gear_type: str) -> GearProfileGeometry:
         profile, teeth, pitch, align, status = profiles[gear_type]
@@ -137,7 +142,11 @@ def generate_gear_pair(
             tip_shortening=tip_shortening,
             contact_ratio_drawn=contact_ratio_drawn, contact_warnings=contact_warnings,
             assembly_warnings=assembly_warnings,
+            helix_angle_deg=given.helix_angle_deg,
+            overlap_ratio=overlap,
+            total_contact_ratio=None if overlap is None else contact_ratio + overlap,
         ),
         gear1=geometry('driver'),
         gear2=geometry('driven'),
+        section=p,
     )

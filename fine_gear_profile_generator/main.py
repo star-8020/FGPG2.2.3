@@ -18,7 +18,7 @@ from dataclasses import replace
 from typing import Optional
 
 from .core import gear_core, inspection
-from .core.models import FILLET_METHODS, ShaperCutterParameters
+from .core.models import FILLET_METHODS, HELIX_HANDS, ShaperCutterParameters
 from .io import dxf_exporter, image_exporter
 from .utils import config_manager, output_naming
 
@@ -40,9 +40,14 @@ def _apply_overrides(params, overrides: dict):
                          profile_shift=driven.profile_shift if overrides.get('x2') is None
                          else overrides['x2'])
     module = params.module if overrides.get('module') is None else overrides['module']
-    if driver is params.driver and driven is params.driven and module == params.module:
+    helix = {key: overrides[name] for key, name in (('helix_angle_deg', 'helix_angle'),
+                                                    ('helix_hand', 'helix_hand'),
+                                                    ('face_width', 'face_width'))
+             if overrides.get(name) is not None}
+    if (driver is params.driver and driven is params.driven and module == params.module
+            and not helix):
         return params
-    return replace(params, module=module, driver=driver, driven=driven)
+    return replace(params, module=module, driver=driver, driven=driven, **helix)
 
 
 def run_headless_mode(
@@ -72,7 +77,8 @@ def run_headless_mode(
             replace the ``config.json`` defaults; values it does not hold keep
             the defaults.  The other arguments still override it.
         overrides: Direct gear values: ``module``, ``z1``, ``z2``, ``x1``,
-            ``x2`` (``None`` entries are ignored).  They override the file.
+            ``x2``, ``helix_angle``, ``helix_hand``, ``face_width`` (``None`` entries
+            are ignored).  They override the file.
 
     Returns:
         Process exit code (0 on success).
@@ -156,8 +162,19 @@ def run_headless_mode(
         return 1
 
     print(f"Fillet method   : {params.root_fillet_method}")
-    print(f"Contact ratio   : {analysis.contact_ratio:.4f} (nominal, tip to tip)")
+    transverse = " transverse" if params.helix_angle_deg else ""
+    print(f"Contact ratio   : {analysis.contact_ratio:.4f} (nominal{transverse}, tip to tip)")
     print(f"Contact ratio   : {analysis.contact_ratio_drawn:.4f} (over the drawn involute flanks)")
+    if params.helix_angle_deg:
+        section = result.section
+        print(f"Helix           : beta = {params.helix_angle_deg:g} deg, gear 1 {params.helix_hand} hand; "
+              f"transverse section drawn (m_t = {section.module:.4f} mm, "
+              f"alpha_t = {section.pressure_angle_deg:.4f} deg)")
+        if analysis.overlap_ratio is None:
+            print("Overlap ratio   : not computed (give the face width)")
+        else:
+            print(f"Overlap ratio   : {analysis.overlap_ratio:.4f} "
+                  f"(total contact ratio {analysis.total_contact_ratio:.4f})")
     internal = " (internal pair)" if analysis.is_internal else ""
     print(f"Center distance : {abs(analysis.center_distance):.4f} mm{internal}")
     if params.tip_shortening:
@@ -195,7 +212,7 @@ def main(argv: Optional[list[str]] = None) -> None:
     """Parse command-line arguments and execute the requested mode."""
 
     parser = argparse.ArgumentParser(
-        description="A fine gear profile generator for spur and internal gears."
+        description="A fine gear profile generator for spur, helical and internal gears."
     )
     parser.add_argument('--headless', action='store_true',
                         help='Run without a GUI using the defaults from config.json (or --params FILE).')
@@ -211,6 +228,13 @@ def main(argv: Optional[list[str]] = None) -> None:
                         help='Headless: teeth of gear 2 (negative for an internal gear).')
     parser.add_argument('--x1', type=float, help='Headless: profile shift factor of gear 1.')
     parser.add_argument('--x2', type=float, help='Headless: profile shift factor of gear 2.')
+    parser.add_argument('--helix-angle', type=float,
+                        help='Headless: helix angle beta [deg] (0 = spur). With a helix angle the '
+                             'module, pressure angle and profile shifts are normal-plane values.')
+    parser.add_argument('--helix-hand', choices=HELIX_HANDS,
+                        help='Headless: helix hand of gear 1 (an external mate has the other hand).')
+    parser.add_argument('--face-width', type=float,
+                        help='Headless: face width [mm], for the overlap ratio.')
     parser.add_argument('--fillet-method', choices=FILLET_METHODS,
                         help='Headless: root fillet method (overrides config.json).')
     parser.add_argument('--cutter-teeth', type=int,
@@ -230,7 +254,8 @@ def main(argv: Optional[list[str]] = None) -> None:
 
     if args.headless:
         overrides = {'module': args.module, 'z1': args.z1, 'z2': args.z2,
-                     'x1': args.x1, 'x2': args.x2}
+                     'x1': args.x1, 'x2': args.x2, 'helix_angle': args.helix_angle,
+                     'helix_hand': args.helix_hand, 'face_width': args.face_width}
         sys.exit(run_headless_mode(args.output_dir, args.fillet_method, args.cutter_teeth, args.name,
                                    (args.pin_diameter, args.pin_diameter_2), args.tip_shortening,
                                    args.params, overrides))

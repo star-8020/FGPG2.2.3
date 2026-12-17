@@ -7,7 +7,7 @@ from typing import List, Optional, Tuple, Union
 
 import numpy as np
 
-from . import gear_math, transformations
+from . import gear_math, helical, transformations
 from . import internal_shaper_fillet as internal_shaper_generator
 from . import mating_fillet as mating_fillet_generator
 from . import internal_mating_fillet as internal_mating_generator
@@ -106,6 +106,10 @@ def resolve_tooth(params: GearPairParameters, gear_type: str) -> ResolvedTooth:
 
     notes: List[str] = []
     method = params.fillet_method_for(gear_type)
+    if params.transverse and method != 'rack_trochoid':
+        notes.append(f"Helical gear: the {FILLET_NAMES[method]} is not available for helical gears "
+                     f"yet. The rack fillet is used.")
+        method = 'rack_trochoid'
 
     if params.tip_shortening:
         # Same k for both gears of an external pair (0 for internal pairs).
@@ -128,10 +132,19 @@ def resolve_tooth(params: GearPairParameters, gear_type: str) -> ResolvedTooth:
         # model also draws when its root is shaper-cut or mating-optimised.
         # A rack tip round that does not fit makes the two root fillets cross
         # before the space centre line (issue #14): reduce it to a full round root.
-        hob_edge_calc, rack_notes = gear_math.fit_rack_tip(
-            params.pressure_angle_deg, backlash_calc, dedendum_calc, hob_edge_calc,
-            internal=gear_spec.teeth < 0,
-        )
+        if params.transverse:
+            # The tip round fits the rack tooth in the normal plane exactly when it
+            # fits in the transverse plane (one is the other stretched).
+            normal = _normal_rack(params, backlash_calc, dedendum_calc, hob_edge_calc)
+            m_n, alpha_n, beta = helical.normal_values(params)
+            c_n, rack_notes = gear_math.fit_rack_tip(
+                float(np.rad2deg(alpha_n)), normal[0], normal[1], normal[2])
+            hob_edge_calc = c_n * np.cos(beta)
+        else:
+            hob_edge_calc, rack_notes = gear_math.fit_rack_tip(
+                params.pressure_angle_deg, backlash_calc, dedendum_calc, hob_edge_calc,
+                internal=gear_spec.teeth < 0,
+            )
         notes.extend(rack_notes)
 
     (
@@ -151,6 +164,20 @@ def resolve_tooth(params: GearPairParameters, gear_type: str) -> ResolvedTooth:
         alignment_angle=alignment_angle,
     )
 
+
+
+FILLET_NAMES = {'shaper_trochoid': "shaper-cutter fillet",
+                'mating_optimized': "mating-optimised fillet"}
+
+
+def _normal_rack(params: GearPairParameters, backlash: float, dedendum: float,
+                 hob_edge: float) -> Tuple[float, float, float]:
+    """Normal-plane ``(b, d, c)`` of a helical rack from transverse factors."""
+    m_n, alpha_n, beta = helical.normal_values(params)
+    alpha_t = np.deg2rad(params.pressure_angle_deg)
+    cb = np.cos(beta)
+    return (float(backlash * np.cos(alpha_n) / np.cos(alpha_t)), float(dedendum / cb),
+            float(hob_edge / cb))
 
 
 def _tooth_tip(params: GearPairParameters, tooth: ResolvedTooth) -> mating_fillet_generator.ToothTip:
@@ -361,6 +388,8 @@ def root_strength_report(params: GearPairParameters, gear_type: str,
         return RootStrengthReport(
             method=method, note="not estimated for an internal gear (the estimate is for an "
                                 "external tooth)")
+    if params.transverse:
+        return RootStrengthReport(method=method, note="not estimated for a helical gear yet")
     m, alpha = params.module, tooth.base_angle
     rb1 = 0.5 * m * tooth.teeth * np.cos(alpha)
     rb2 = 0.5 * m * abs(mate.teeth) * np.cos(alpha)
@@ -498,6 +527,12 @@ def generate_tooth_profile(
             np.arctan2(mating.root_point[1], mating.root_point[0]))
         involute_theta_start = mating.form_roll
         undercut_status = "OK"
+    elif params.transverse:  # helical: the rack's tip round is an ellipse in this plane
+        b_n, d_n, c_n = _normal_rack(params, backlash_calc, dedendum_calc, hob_edge_calc)
+        involute_theta_start, root1_vertices, root_end_angle, undercut = helical.rack_fillet(
+            params, teeth_calc, shift_calc / np.cos(np.deg2rad(params.helix_angle_deg)), b_n, d_n,
+            c_n, involute_start_angle, params.segmentation.root_round)
+        undercut_status = "Corrected" if undercut else "OK"
     else:  # 'rack_trochoid' (and the tip of a shaper-cut or mating-optimised ring)
         involute_theta_start, alpha_transition, theta_end, undercut = gear_math.rack_fillet_start(
             params.module, teeth_calc, base_angle, shift_calc, backlash_calc, dedendum_calc,

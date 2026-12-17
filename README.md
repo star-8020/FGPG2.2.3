@@ -1,6 +1,7 @@
 # Fine Gear Profile Generator (FGPG) 2.2.3
 
-FGPG generates precise 2D tooth profiles of spur gear pairs (external and internal) and exports
+FGPG generates precise 2D tooth profiles of spur gear pairs (external and internal) and of
+external helical gear pairs (drawn in the transverse section, see "Helical gears"), and exports
 them as DXF (CAD) and PNG (preview). Each tooth is assembled from exact primitives: involute flanks and root fillets as fit-point SPLINEs, and the tip and root
 circles as ARCs.
 
@@ -137,7 +138,10 @@ stops the run with a message that names the field):
 - addendum `a` > 0 and dedendum `d` > 0;
 - backlash `b`, hob edge radius `c` and tip edge radius `e` ≥ 0 (0 means no backlash or a sharp corner);
 - teeth: a whole number with |z| ≥ 3 (negative for an internal gear);
-- segment counts ≥ 2 (15 or more is recommended).
+- segment counts ≥ 2 (15 or more is recommended);
+- helix angle 0° ≤ β < 45° (`helix_angle_beta`, 0 = spur gear), hand `right` or `left`
+  (`helix_hand`, the hand of gear 1; gear 2 has the opposite hand) and face width ≥ 0
+  (`face_width` in mm, used only for the overlap ratio; 0 = not given).
 
 ### Tip shortening
 
@@ -446,6 +450,46 @@ Not estimated for an internal gear (the run shows why); the pinion of an interna
 
 ---
 
+## Helical gears
+
+Set the helix angle `β` (GUI *Helix Angle β*, `--helix-angle`, `helix_angle_beta` in
+`config.json`). All gear inputs stay in the **normal plane**, as on the hob: module `m_n`,
+pressure angle `α_n`, profile shift, backlash, addendum, dedendum and the hob tip radius `c`
+are normal values. FGPG draws the **transverse section** (the plane perpendicular to the axis),
+which is what a 2D drawing and a wire-EDM or a CAD sweep use:
+
+- `m_t = m_n / cos β`, `tan α_t = tan α_n / cos β` (ISO 21771-1);
+- radial lengths stay the same (`x·m_n`, `a·m_n`, `d·m_n`), so the tip, root and reference
+  diameters, the centre distance and the working pressure angle follow ISO 21771-1;
+- the backlash `b` thins each flank by `b·m_n/2` in the normal plane, as for a spur gear;
+- the hob tip round of radius `c·m_n` becomes an **ellipse** in the transverse section (semi-axes
+  `c·m_n` radially and `c·m_n / cos β` along the pitch line). The rack fillet is the envelope of
+  this elliptical tip, so it is not a scaled spur fillet. Undercut is detected the same way as
+  for spur gears, so a pinion that would undercut as a spur gear may be free of undercut as a
+  helical gear (virtual number of teeth `z / cos³ β`).
+
+The output also gives the transverse module and pressure angle, and, when the face width is
+given, the overlap ratio `ε_β = b·sin β / (π·m_n)` and the total contact ratio `ε_γ = ε_α + ε_β`.
+The transverse contact ratio `ε_α` is computed as for a spur gear, in the transverse section. The
+hand of the helix (`helix_hand`, gear 1; gear 2 has the opposite hand) is recorded in the output
+and file name but does not change the section.
+
+What is not available for helical gears yet: the shaper-cutter and mating-optimised fillets
+(the rack fillet is used, with a note), `Y_F·Y_S`, the span and pin measurements (the normal
+tooth thickness on the reference circle is given), internal helical pairs and a 3D model.
+
+Checked by `fine_gear_profile_generator/tests/test_helical.py`:
+
+- with `β = 0` the elliptical-tip generator reproduces the spur rack fillet within 2 µm, with and
+  without undercut;
+- KHK *Gear Technical Reference*, table 4.8 (normal system, profile-shifted helical pair
+  `m_n = 3`, `β = 30°`, `z = 12/60`): centre distance 125.000 mm, `α_t` 22.79588°, reference,
+  root and tip diameters to 0.001 mm;
+- every drawn flank point (fillet and involute) touches an independently built helical rack
+  during the generating motion and never lies inside it (within 2 µm, including an undercut
+  pinion and a sharp hob tip);
+- the contact, overlap and total contact ratios against their formulas.
+
 ## Project structure
 
 ```
@@ -463,6 +507,7 @@ fine_gear_profile_generator/
     transformations.py    mirror / rotate / translate helpers
     gear_core.py          orchestrates a gear pair
     inspection.py         span measurement W, measurement over/between pins M
+    helical.py            helical gears: transverse section, rack fillet with an elliptical tip
   io/                     DXF (ezdxf) and PNG (matplotlib) export
   gui/fgpg_gui.py         Tkinter GUI
   utils/config_manager.py config.json and parameter files
@@ -605,7 +650,9 @@ nominal tips (45.600 and 80.160 mm) when it is off, which is the default.
 
 ## Known limitations
 
-- Spur gears only (no helix angle).
+- Helical gears: the transverse section is drawn with the rack fillet only; the shaper and
+  mating-optimised fillets, `Y_F·Y_S`, the span and pin measurements and internal helical pairs
+  are not available for them yet (see "Helical gears"). No 3D model is made.
 - `Y_F·Y_S` is an estimate for comparing fillets of one tooth, not a full ISO 6336 rating, and
   is not given for an internal gear.
 - Protuberance is modelled as a tip round shifted towards the flank. The finite length of a
