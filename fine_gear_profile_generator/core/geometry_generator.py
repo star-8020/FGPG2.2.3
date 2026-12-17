@@ -106,7 +106,7 @@ def resolve_tooth(params: GearPairParameters, gear_type: str) -> ResolvedTooth:
 
     notes: List[str] = []
     method = params.fillet_method_for(gear_type)
-    if params.transverse and method != 'rack_trochoid':
+    if params.transverse and method == 'shaper_trochoid':
         notes.append(f"Helical gear: the {FILLET_NAMES[method]} is not available for helical gears "
                      f"yet. The rack fillet is used.")
         method = 'rack_trochoid'
@@ -305,6 +305,21 @@ def _fillet_report(params: GearPairParameters, gear_type: str, tooth: ResolvedTo
         internal_pair=(params.driver.teeth < 0 or params.driven.teeth < 0),
     )
     strength = None
+    if params.transverse:
+        try:
+            flank = _flank_points(mating.points(400), base_radius, tooth.involute_start_angle,
+                                  mating.form_roll, tooth.involute_theta_end)
+            own, ref, virtual = _helical_mating_strength(params, tooth, mating, flank, gear_type)
+            report.strength = own.product if own else None
+            report.rack_strength = ref.product if ref else None
+            strength = _strength_report('mating_optimized', own, virtual.load, virtual.base_radius,
+                                        rack=ref)
+            if strength.product is not None:
+                strength.note = (virtual.note + "; the transverse fillet is taken to the normal "
+                                 "section approximately")
+        except (ValueError, FloatingPointError):  # pragma: no cover - report only
+            pass
+        return report, strength
     try:
         sap_roll = float(np.sqrt(max(mating.sap_radius ** 2 - base_radius ** 2, 0.0)))
         load = root_strength.load_roll_length(params.module, tooth.base_angle, sap_roll)
@@ -428,45 +443,123 @@ def _helical_root_strength(params: GearPairParameters, gear_type: str, tooth: Re
                            centre_distance: float) -> RootStrengthReport:
     """``Y_F``, ``Y_S`` of a helical gear on its virtual spur gear (ISO 6336-3 method B).
 
-    The virtual gear has ``z_n = z / (cos^2(beta_b) cos(beta))`` teeth of the
-    normal module and is cut by the hob in the normal plane.  The load is applied
-    at its outer point of single tooth contact, one virtual contact ratio
-    ``eps_alpha_n = eps_alpha / cos^2(beta_b)`` below the end of its involute;
-    ``eps_alpha`` is the transverse contact ratio over the drawn flanks.
+    See :func:`_helical_virtual_gear`; the start of active profile is where the
+    mate's drawn involute ends.
     """
-    m_t, alpha_t = params.module, tooth.base_angle
-    m_n, alpha_n, beta = helical.normal_values(params)
-    cos_b = np.cos(beta)
-    beta_b = np.arctan(np.tan(beta) * np.cos(alpha_t))
     mate = params.driven if gear_type == 'driver' else params.driver
     radii, own_radii = getattr(mate_profile, 'involute_radii', None), getattr(profile, 'involute_radii', None)
     a = abs(float(centre_distance))
     if radii is None or own_radii is None or a <= 0:
         return RootStrengthReport(method=method, note="the mating flank is not known")
     try:
+        m_t, alpha_t = params.module, tooth.base_angle
         rb1 = 0.5 * m_t * tooth.teeth * np.cos(alpha_t)
         rb2 = 0.5 * m_t * abs(mate.teeth) * np.cos(alpha_t)
         alpha_w = np.arccos(np.clip((rb1 + rb2) / a, -1.0, 1.0))
         sap_t = a * np.sin(alpha_w) - np.sqrt(max(radii[1] ** 2 - rb2 ** 2, 0.0))
-        tip_t = np.sqrt(max(own_radii[1] ** 2 - rb1 ** 2, 0.0))
-        eps_alpha = (tip_t - max(sap_t, 0.0)) / (np.pi * m_t * np.cos(alpha_t))
-        z_n = helical.virtual_teeth(tooth.teeth, params.helix_angle_deg, alpha_t)
-        b_n, d_n, c_n = _normal_rack(params, tooth.backlash, tooth.dedendum, tooth.hob_edge)
-        end = m_n * z_n / 2 + (own_radii[1] - m_t * tooth.teeth / 2)  # same height above d
-        flank, start, _, rb_n = helical.virtual_rack_flank(
-            params, z_n, tooth.shift / cos_b, b_n, d_n, c_n, end)
-        tip_n = np.sqrt(max(end ** 2 - rb_n ** 2, 0.0))
-        p_bn = np.pi * m_n * np.cos(alpha_n)
-        sap_n = tip_n - eps_alpha / np.cos(beta_b) ** 2 * p_bn
-        load = root_strength.load_roll_length(m_n, alpha_n, float(max(sap_n, 0.0)))
-        own = root_strength.root_form_factors(flank, m_n, z_n, alpha_n, start, load)
+        virtual = _helical_virtual_gear(params, tooth, sap_t, own_radii[1])
+        own = root_strength.root_form_factors(virtual.rack_flank, virtual.module, virtual.teeth,
+                                              virtual.pressure_angle, virtual.flank_base_angle,
+                                              virtual.load)
     except (ValueError, FloatingPointError) as exc:  # pragma: no cover - report only
         return RootStrengthReport(method=method, note=f"could not be estimated: {exc}")
-    report = _strength_report(method, own, load, rb_n)
+    report = _strength_report(method, own, virtual.load, virtual.base_radius)
     if report.product is not None:
-        report.note = (f"helical gear: on the virtual spur gear z_n = {z_n:.2f} in the normal "
-                       f"plane (ISO 6336-3); the load diameter is the virtual gear's")
+        report.note = virtual.note
     return report
+
+
+@dataclass
+class _VirtualGear:
+    """The virtual spur gear of a helical gear (ISO 6336-3), in the normal plane."""
+
+    teeth: float
+    module: float
+    pressure_angle: float
+    base_radius: float
+    flank_base_angle: float
+    load: float
+    rack_flank: np.ndarray
+
+    @property
+    def note(self) -> str:
+        return (f"helical gear: on the virtual spur gear z_n = {self.teeth:.2f} in the normal "
+                f"plane (ISO 6336-3); the load diameter is the virtual gear's")
+
+
+def _helical_virtual_gear(params: GearPairParameters, tooth: ResolvedTooth, sap_roll: float,
+                          tip_form_radius: float) -> _VirtualGear:
+    """Virtual spur gear of a helical gear, with its hob-cut flank and load point.
+
+    The virtual gear has ``z_n = z / (cos^2(beta_b) cos(beta))`` teeth of the
+    normal module and is cut by the hob in the normal plane, its involute ending
+    at the same height above the reference circle as the drawn one
+    (``tip_form_radius``).  The load is applied at its outer point of single
+    tooth contact, one virtual contact ratio ``eps_alpha_n = eps_alpha /
+    cos^2(beta_b)`` below the end of its involute; ``eps_alpha`` is the
+    transverse contact ratio from ``sap_roll`` (transverse roll length of the
+    start of active profile) to ``tip_form_radius``.
+    """
+    m_t, alpha_t = params.module, tooth.base_angle
+    m_n, alpha_n, beta = helical.normal_values(params)
+    beta_b = np.arctan(np.tan(beta) * np.cos(alpha_t))
+    rb1 = 0.5 * m_t * tooth.teeth * np.cos(alpha_t)
+    tip_t = np.sqrt(max(tip_form_radius ** 2 - rb1 ** 2, 0.0))
+    eps_alpha = (tip_t - max(sap_roll, 0.0)) / (np.pi * m_t * np.cos(alpha_t))
+    z_n = helical.virtual_teeth(tooth.teeth, params.helix_angle_deg, alpha_t)
+    b_n, d_n, c_n = _normal_rack(params, tooth.backlash, tooth.dedendum, tooth.hob_edge)
+    end = m_n * z_n / 2 + (tip_form_radius - m_t * tooth.teeth / 2)  # same height above d
+    flank, start, _, rb_n = helical.virtual_rack_flank(
+        params, z_n, tooth.shift / np.cos(beta), b_n, d_n, c_n, end)
+    tip_n = np.sqrt(max(end ** 2 - rb_n ** 2, 0.0))
+    p_bn = np.pi * m_n * np.cos(alpha_n)
+    # The virtual start of contact stays on the base circle (as for spur gears).
+    sap_n = tip_n - eps_alpha / np.cos(beta_b) ** 2 * p_bn
+    load = root_strength.load_roll_length(m_n, alpha_n, float(max(sap_n, 0.0)))
+    return _VirtualGear(teeth=z_n, module=m_n, pressure_angle=alpha_n, base_radius=float(rb_n),
+                        flank_base_angle=start, load=load, rack_flank=flank)
+
+
+def _helical_mating_strength(params: GearPairParameters, tooth: ResolvedTooth,
+                             mating: mating_fillet_generator.MatingFilletResult,
+                             transverse_flank: np.ndarray, gear_type: str):
+    """``(own, rack, virtual gear)`` root form factors of a mating-optimised helical fillet.
+
+    The transverse outline is taken to the virtual gear with
+    :func:`helical.transverse_to_virtual`.  That mapping is approximate, so both
+    the mating-optimised flank and the rack-cut flank of the same tooth are
+    mapped, and each factor of the mating-optimised fillet is scaled by the
+    ratio of the hob-cut virtual flank's factor to the mapped rack flank's.
+    """
+    rb = 0.5 * params.module * tooth.teeth * np.cos(tooth.base_angle)
+    sap_roll = float(np.sqrt(max(mating.sap_radius ** 2 - rb ** 2, 0.0)))
+    tip_form_radius = float(rb * np.sqrt(1 + tooth.involute_theta_end ** 2))
+    virtual = _helical_virtual_gear(params, tooth, sap_roll, tip_form_radius)
+    _, _, beta = helical.normal_values(params)
+
+    def factors(points):
+        mapped = helical.transverse_to_virtual(points, tooth.teeth, params.module, beta,
+                                               virtual.teeth, virtual.module)
+        return root_strength.root_form_factors(mapped, virtual.module, virtual.teeth,
+                                               virtual.pressure_angle, virtual.flank_base_angle,
+                                               virtual.load)
+
+    exact = root_strength.root_form_factors(virtual.rack_flank, virtual.module, virtual.teeth,
+                                            virtual.pressure_angle, virtual.flank_base_angle,
+                                            virtual.load)
+    rack_points = _rack_flank(params, gear_type)
+    mapped_rack = None if rack_points is None else factors(rack_points)
+    own = factors(transverse_flank)
+    if own is not None and exact is not None and mapped_rack is not None:
+        own = root_strength.RootStrength(
+            form_factor=own.form_factor * exact.form_factor / mapped_rack.form_factor,
+            stress_correction=own.stress_correction * exact.stress_correction
+            / mapped_rack.stress_correction,
+            critical_thickness=own.critical_thickness, critical_radius=own.critical_radius,
+            bending_arm=own.bending_arm)
+    elif exact is None or mapped_rack is None:
+        own = None
+    return own, exact, virtual
 
 
 def _internal_shaper_fillet(params: GearPairParameters, tooth: ResolvedTooth, ring_tip_radius: float):

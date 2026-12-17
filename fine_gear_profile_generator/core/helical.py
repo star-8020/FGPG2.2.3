@@ -244,3 +244,29 @@ def virtual_rack_flank(params: GearPairParameters, teeth: float, shift: float, b
     angle = start + theta - np.arctan(theta)
     involute = np.column_stack([radius * np.cos(angle), radius * np.sin(angle)])
     return np.vstack([np.asarray(fillet), involute]), start, float(theta0), float(rb)
+
+
+def transverse_to_virtual(points, teeth: float, transverse_module: float, helix_angle_rad: float,
+                          virtual_teeth_n: float, normal_module: float) -> np.ndarray:
+    """Points of a transverse flank taken to the virtual spur gear (approximate).
+
+    A point at radius ``r`` and half tooth thickness (arc) ``s_t/2`` keeps its
+    height ``r - d/2`` above the reference circle; its half thickness becomes
+    the normal one, ``s_t/2 * cos(beta_r)`` with ``tan(beta_r) = tan(beta)
+    r / (d/2)``, on the virtual gear (``d_n = m_n z_n``).  Both frames have the
+    tooth space centred on +x and the flank on its +y side.  This is the usual
+    normal-section reading of a transverse outline; it is not exact at the
+    root, where the fillet curves (see :func:`virtual_rack_flank` for the exact
+    hob-cut virtual flank).
+    """
+
+    p = np.asarray(points, dtype=float)
+    a = -np.pi / teeth
+    x = np.cos(a) * p[:, 0] - np.sin(a) * p[:, 1]
+    y = np.sin(a) * p[:, 0] + np.cos(a) * p[:, 1]
+    r = np.hypot(x, y)
+    r_ref = transverse_module * teeth / 2
+    half = r * np.arctan2(y, x) * np.cos(np.arctan(np.tan(helix_angle_rad) * r / r_ref))
+    r_v = normal_module * virtual_teeth_n / 2 + (r - r_ref)
+    phi = half / r_v + np.pi / virtual_teeth_n
+    return np.column_stack([r_v * np.cos(phi), r_v * np.sin(phi)])
