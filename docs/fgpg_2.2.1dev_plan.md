@@ -42,7 +42,8 @@ end in themselves. The aim is a stronger tooth root:
   allows.
 
 What exists today: `shaper_trochoid` generates the fillet with a circular cutter tip and an
-optional protuberance (sections 2 to 5). The fillet is still defined by a cutting tool, not
+optional protuberance (sections 2 to 5), for external gears and, with the cutter meshing inside
+the ring, for internal gears (`core/internal_shaper_fillet.py`, README "Internal gears"). The fillet is still defined by a cutting tool, not
 optimised against the mating gear.
 
 Elliptical cutter tip (PR #1, closed 2026-12-15): this changed the cutter tip from a circle to
@@ -105,8 +106,10 @@ circle or a tip round that does not fit on the cutter tooth.
 fine_gear_profile_generator/
   core/models.py              ShaperCutterParameters, GearPairParameters.root_fillet_method
   core/shaper_fillet.py       generate_shaper_fillet (the algorithm above)
+  core/internal_shaper_fillet.py  generate_internal_shaper_fillet (ring gear, cutter inside)
   core/geometry_generator.py  calls the rack or shaper fillet and assembles the tooth
   tests/test_shaper_fillet.py tests of the shaper fillet
+  tests/test_internal_shaper_fillet.py  tests of the internal-gear shaper fillet
 ```
 
 Selecting the method in code:
@@ -141,6 +144,11 @@ comparison with Lian (2006), table 1: same cutter diameters, SOI shift within 7â
 `tests/test_external_references.py` compares the basic gear geometry (operating pressure angle,
 centre distance, tip and root diameters, contact ratio, tooth thickness) with KHK and
 AGMA 918-A93 worked examples; it does not cover the fillet shape.
+
+`tests/test_internal_shaper_fillet.py` checks the internal case: the start of the ring involute
+against its closed form, a brute-force envelope and conjugacy check, convergence to the
+rack-model root arc as `n0 â†’ N`, and the cutter interference checks against KHK's trochoid
+condition and SDP/SI table 5-3a. The README ("Validation of the internal case") lists them.
 
 ## 6. Not implemented
 

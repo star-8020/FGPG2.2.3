@@ -183,13 +183,14 @@ tooth spaces become wider. An AGMA tooth thinning `Δsn` (on the reference circl
 
 | Key | Meaning |
 |---|---|
-| `n0` | Number of cutter teeth (>= 5). |
+| `n0` | Number of cutter teeth (>= 5; for a ring gear fewer than the ring's teeth). |
 | `tip_radius_factor` | Cutter tip radius `rho0 / m`. `null` uses the hob edge radius factor `c`, so both methods use the same tool tip radius. |
 | `protuberance_factor` | Protuberance `delta0 / m` (0 = plain cutter). |
 | `profile_shift_x0` | Profile shift of the cutter. |
 
 The cutter has the module and pressure angle of the gear. Its outside diameter is derived
-so that it cuts the gear's root circle `m·(z/2 + x − d)`. The pre-2.2.3 inch-based keys
+so that it cuts the gear's root circle `m·(z/2 + x − d)`; for a ring gear the cutter meshes
+inside the ring and cuts the ring root circle `m·(|z|/2 − x + d)` (see "Internal gears"). The pre-2.2.3 inch-based keys
 (`Pnd0`, `da0`, `sn0`, …) are no longer used.
 
 ---
