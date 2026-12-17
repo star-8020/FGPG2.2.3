@@ -205,3 +205,42 @@ def rack_fillet(params: GearPairParameters, teeth: int, shift: float, backlash: 
     radius = np.hypot(x[-1], y[-1])
     theta_start = float(np.sqrt(max((radius / rb) ** 2 - 1.0, 0.0)))
     return theta_start, list(zip(map(float, x), map(float, y))), root_angle, True
+
+
+def virtual_teeth(teeth: float, helix_angle_deg: float, alpha_t: float) -> float:
+    """Virtual number of teeth ``z_n = z / (cos^2(beta_b) cos(beta))`` (ISO 6336-3)."""
+
+    beta = np.deg2rad(helix_angle_deg)
+    beta_b = np.arctan(np.tan(beta) * np.cos(alpha_t))
+    return float(teeth / (np.cos(beta_b) ** 2 * np.cos(beta)))
+
+
+def virtual_rack_flank(params: GearPairParameters, teeth: float, shift: float, backlash: float,
+                       dedendum: float, tip_radius: float, end_radius: float,
+                       samples: int = 400) -> Tuple[np.ndarray, float, float, float]:
+    """Flank 1 of the virtual spur gear of a helical gear, cut by the hob.
+
+    ``params`` give the normal module and pressure angle (any helix angle);
+    ``teeth`` is the virtual number of teeth ``z_n`` (not a whole number);
+    ``shift``, ``backlash``, ``dedendum`` and ``tip_radius`` are normal factors.
+    The involute is drawn up to ``end_radius``.  Returns ``(points, flank base
+    angle, involute start roll, base radius)``; the points run from the root
+    to ``end_radius`` on the +y side of the space centred on +x.
+    """
+
+    m_n, alpha_n, _ = normal_values(params)
+    spur = replace(params, module=m_n, pressure_angle_deg=float(np.rad2deg(alpha_n)),
+                   helix_angle_deg=0.0, transverse=True)
+    r = m_n * teeth / 2
+    rb = r * np.cos(alpha_n)
+    thickness = m_n * (np.pi / 2 + 2 * shift * np.tan(alpha_n)) - backlash * m_n / np.cos(alpha_n)
+    eta = (np.pi * m_n - thickness) / (2 * r)
+    start = float(eta - (np.tan(alpha_n) - alpha_n))
+    theta0, fillet, _, _ = rack_fillet(spur, teeth, shift, backlash, dedendum, tip_radius, start,
+                                       samples)
+    theta1 = np.sqrt(max((end_radius / rb) ** 2 - 1.0, 0.0))
+    theta = np.linspace(theta0, max(theta1, theta0), samples)[1:]
+    radius = rb * np.hypot(1.0, theta)
+    angle = start + theta - np.arctan(theta)
+    involute = np.column_stack([radius * np.cos(angle), radius * np.sin(angle)])
+    return np.vstack([np.asarray(fillet), involute]), start, float(theta0), float(rb)

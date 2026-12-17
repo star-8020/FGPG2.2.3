@@ -448,6 +448,9 @@ value tends to the rack value as the cutter gets larger.
 
 Not estimated for an internal gear (the run shows why); the pinion of an internal pair is.
 
+For a helical gear `Y_F·Y_S` is estimated on the virtual spur gear of ISO 6336-3, in the normal
+plane (see "Helical gears").
+
 ---
 
 ## Helical gears
@@ -477,8 +480,15 @@ and file name but does not change the section.
 The inspection dimensions of a helical gear are the normal tooth thickness, the span `W`
 measured normal to the teeth and the measurement over two balls (see "Inspection dimensions").
 
+`Y_F·Y_S` of a helical gear is estimated on its **virtual spur gear** (ISO 6336-3 method B):
+`z_n = z / (cos² β_b · cos β)` teeth of the normal module, cut by the hob in the normal plane,
+with the tip at the same height above the reference circle as the drawn tooth. The load acts at
+the virtual gear's outer point of single tooth contact, one virtual contact ratio
+`ε_αn = ε_α / cos² β_b` below its tip, where `ε_α` is the transverse contact ratio over the drawn
+flanks. The output notes `z_n`; the load diameter given is the virtual gear's.
+
 What is not available for helical gears yet: the shaper-cutter and mating-optimised fillets
-(the rack fillet is used, with a note), `Y_F·Y_S`, internal helical pairs and a 3D model.
+(the rack fillet is used, with a note), internal helical pairs and a 3D model.
 
 Checked by `fine_gear_profile_generator/tests/test_helical.py`:
 
@@ -491,6 +501,10 @@ Checked by `fine_gear_profile_generator/tests/test_helical.py`:
   during the generating motion and never lies inside it (within 2 µm, including an undercut
   pinion and a sharp hob tip);
 - the contact, overlap and total contact ratios against their formulas.
+
+`tests/test_helical_root_strength.py` checks `Y_F·Y_S`: the critical section (`s_Fn`, `ρ_F`)
+against the closed ISO 6336-3 formulas for the virtual gear, the load diameter against the
+ISO virtual-gear `d_en`, and that a larger helix angle lowers `Y_F` for the same normal tooth.
 
 ## Project structure
 
@@ -672,7 +686,7 @@ nominal tips (45.600 and 80.160 mm) when it is off, which is the default.
 ## Known limitations
 
 - Helical gears: the transverse section is drawn with the rack fillet only; the shaper and
-  mating-optimised fillets, `Y_F·Y_S` and internal helical pairs are not available for them yet
+  mating-optimised fillets and internal helical pairs are not available for them yet
   (see "Helical gears"). No 3D model is made.
 - `Y_F·Y_S` is an estimate for comparing fillets of one tooth, not a full ISO 6336 rating, and
   is not given for an internal gear.

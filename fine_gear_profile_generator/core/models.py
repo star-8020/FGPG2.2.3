@@ -167,6 +167,8 @@ class RootStrengthReport:
         out.append(f"s_Fn = {self.critical_thickness:.4f} mm, rho_F = {self.critical_radius:.4f} mm "
                    f"({self.critical_radius / module:.3f} m), h_Fe = {self.bending_arm:.4f} mm, "
                    f"load at d = {self.load_diameter:.4f} mm")
+        if self.note:
+            out.append(f"Note: {self.note}")
         return out
 
     def to_dict(self) -> Dict[str, object]:
