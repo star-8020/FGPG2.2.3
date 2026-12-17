@@ -72,7 +72,8 @@ CASES: Dict[str, GearPairParameters] = {
     # Internal pairs (signed teeth).
     "internal_m3_z16_z-24": _pair(16, 0.0, -24, -0.516, module=3.0, backlash=0.0),
     "internal_z28_z-85": _pair(28, 0.4098, -85, -0.6678, backlash=0.065),
-    # Mating-optimised fillet requested on an internal pair: rack fillet with a note.
+    # Mating-optimised fillet on an internal pair: the ring gets an arc fillet, the
+    # unshifted 20-tooth pinion has no room for one and keeps the rack fillet with a note.
     "internal_mating_optimized": _pair(20, 0.0, -60, 0.0, method="mating_optimized"),
     # Shaper-cut ring (default 50-tooth cutter): flagged for trimming interference.
     "internal_shaper": _pair(20, 0.0, -60, 0.0, method="shaper_trochoid"),

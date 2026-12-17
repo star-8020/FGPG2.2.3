@@ -10,7 +10,7 @@ The root fillet can be generated in three ways, chosen per gear:
 |---|---|---|
 | `rack_trochoid` (default) | Fillet cut by a rack / hob with tip radius `c·m` | Hobbed gears |
 | `shaper_trochoid` | Fillet cut by a pinion-type shaper cutter with `n0` teeth (gear–gear generation, Lian 2006) | Shaped external and internal gears (a ring needs a cutter with fewer teeth than the ring; see "Internal gears" below) |
-| `mating_optimized` | Largest circular-arc fillet that clears the mating tooth over the whole mesh (see "Mating-optimised fillet") | Moulded, sintered, EDM-cut or ground-to-profile external pairs; highest root strength |
+| `mating_optimized` | Largest circular-arc fillet that clears the mating tooth over the whole mesh (see "Mating-optimised fillet") | Moulded, sintered, EDM-cut or ground-to-profile gears, external and internal pairs; highest root strength |
 
 For every method FGPG also reports the root strength factor `Y_F·Y_S` (see "Root strength"),
 the contact ratio, the mesh and assembly checks and the inspection dimensions.
@@ -355,7 +355,8 @@ as large as that path allows, which lowers the root stress (see section 1a of
 `docs/fgpg_2.2.1dev_plan.md`). The fillet is pure geometry, not tied to a cutting tool, so it
 suits moulded, sintered, EDM-cut or ground-to-profile gears (ISO 21771-1, Annex A.1).
 
-Implemented in `core/mating_fillet.py`; terms follow ISO 21771-1:2024.
+Implemented in `core/mating_fillet.py` (external pairs) and `core/internal_mating_fillet.py`
+(internal pairs); terms follow ISO 21771-1:2024.
 
 1. **Shape.** A circular arc tangent to the involute at the root form diameter `d_Ff` and to
    the root circle (Annex A.2.3). When the arc centre reaches the axis of the tooth space the
@@ -364,7 +365,9 @@ Implemented in `core/mating_fillet.py`; terms follow ISO 21771-1:2024.
    root circle, and `d_Ff` never below the base circle.
 2. **Clearance.** The fillet must clear the mating tooth (tip round, top land and flanks) over
    the whole mesh at the centre distance `a_w − Δa`, with the mating tooth pressed against the
-   flank (Annex A.1 recommends checking the whole meshing cycle). `Δa = mating_allowance · m`,
+   flank (Annex A.1 recommends checking the whole meshing cycle). For an internal pair the deeper
+   mesh is at `a_w + Δa`, and every `a_w − Δa` in this section reads `a_w + Δa` there.
+   `Δa = mating_allowance · m`,
    default `0.05` (GUI: *Mating Fillet Δa*, shown when the method is selected). This also keeps
    the form over dimension `c_F = (d_Nf − d_Ff)/2 ≥ 0` (5.5.5) at `a_w − Δa`, where `d_Nf` is the
    start of active profile set by the mate's tip form diameter (5.5.2).
@@ -390,14 +393,28 @@ Default pair (m = 1, z = 18/36, x = 0.2/0, α = 20°, d = 1.25, c = 0.2, e = 0.1
 The involute above the start of active profile, the contact ratio and the inspection dimensions
 do not change. Limits:
 
-- External pairs only. An internal pair uses the rack fillet and shows a note.
+- Internal pairs: the pinion and the ring both get the fillet. The ring's full root radius can
+  only make the tooth space shallower (the ring root diameter gets larger), never deeper.
+  `Y_F·Y_S` is given for the pinion, not for the ring (see the next section).
 - When no arc tangent to the involute at or above the base circle clears the mate (for example
   z = 18 without profile shift against z = 36), the rack fillet is used for that gear and a
   note says so.
-- An allowance so large that the teeth jam at `a_w − Δa` (no backlash left) stops the run with
-  a message.
+- An allowance so large that the teeth jam at `a_w − Δa` (internal: `a_w + Δa`; no backlash
+  left) stops the run with a message.
 - The fillet clears this one mating gear. A gear that must run with other mates needs the
   check against each of them.
+
+Internal pair (m = 1, z = 28/−85, x = 0.4098/−0.6678, b = 0.065, Δa = 0.05, other values as above):
+
+| | Rack fillet | Mating-optimised |
+|---|---|---|
+| Pinion `Y_F·Y_S` | 3.33 | 2.55 (−23%) |
+| Pinion fillet | trochoid | ρ_f = 0.495 mm, arc tangent to the root circle, d_Ff = 27.062 mm |
+| Ring fillet | trochoid | full root radius ρ_f = 0.497 mm, d_Ff = 88.065 mm |
+| Ring root diameter | 88.836 mm | 88.645 mm (shallower space) |
+
+For an unshifted 20-tooth pinion against a 60-tooth ring no arc above the base circle clears
+the ring tip, so that pinion keeps the rack fillet with a note; the ring still gets its fillet.
 
 ---
 
@@ -441,6 +458,7 @@ fine_gear_profile_generator/
     shaper_fillet.py      shaper-cutter fillet (see above)
     internal_shaper_fillet.py  shaper-cutter fillet of a ring gear (cutter inside the ring)
     mating_fillet.py      fillet optimised against the mating gear (issue #21)
+    internal_mating_fillet.py  fillet of an internal pair optimised against the mating gear
     root_strength.py      Y_F, Y_S estimate (ISO 6336-3 method B) from a drawn outline
     transformations.py    mirror / rotate / translate helpers
     gear_core.py          orchestrates a gear pair
@@ -588,7 +606,6 @@ nominal tips (45.600 and 80.160 mm) when it is off, which is the default.
 ## Known limitations
 
 - Spur gears only (no helix angle).
-- The mating-optimised fillet is for external pairs only; an internal pair uses the rack fillet.
 - `Y_F·Y_S` is an estimate for comparing fillets of one tooth, not a full ISO 6336 rating, and
   is not given for an internal gear.
 - Protuberance is modelled as a tip round shifted towards the flank. The finite length of a

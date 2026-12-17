@@ -157,7 +157,6 @@ condition and SDP/SI table 5-3a. The README ("Validation of the internal case") 
 - The finite length of a real protuberance flank.
 - A published spur-gear shaper example with fillet coordinates to compare against (the Lian 2006
   example is helical, so only its trend is compared).
-- A fillet optimised against the mating gear for internal pairs (external pairs: `mating_optimized`).
 
 ## 7. References
 
