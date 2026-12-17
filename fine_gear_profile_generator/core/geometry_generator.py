@@ -389,7 +389,8 @@ def root_strength_report(params: GearPairParameters, gear_type: str,
             method=method, note="not estimated for an internal gear (the estimate is for an "
                                 "external tooth)")
     if params.transverse:
-        return RootStrengthReport(method=method, note="not estimated for a helical gear yet")
+        return _helical_root_strength(params, gear_type, tooth, method, profile, mate_profile,
+                                      centre_distance)
     m, alpha = params.module, tooth.base_angle
     rb1 = 0.5 * m * tooth.teeth * np.cos(alpha)
     rb2 = 0.5 * m * abs(mate.teeth) * np.cos(alpha)
@@ -419,6 +420,53 @@ def root_strength_report(params: GearPairParameters, gear_type: str,
     except (ValueError, FloatingPointError) as exc:  # pragma: no cover - report only
         return RootStrengthReport(method=method, note=f"could not be estimated: {exc}")
     return _strength_report(method, own, load, rb1, rack=ref)
+
+
+def _helical_root_strength(params: GearPairParameters, gear_type: str, tooth: ResolvedTooth,
+                           method: str,
+                           profile: StructuredToothProfile, mate_profile: StructuredToothProfile,
+                           centre_distance: float) -> RootStrengthReport:
+    """``Y_F``, ``Y_S`` of a helical gear on its virtual spur gear (ISO 6336-3 method B).
+
+    The virtual gear has ``z_n = z / (cos^2(beta_b) cos(beta))`` teeth of the
+    normal module and is cut by the hob in the normal plane.  The load is applied
+    at its outer point of single tooth contact, one virtual contact ratio
+    ``eps_alpha_n = eps_alpha / cos^2(beta_b)`` below the end of its involute;
+    ``eps_alpha`` is the transverse contact ratio over the drawn flanks.
+    """
+    m_t, alpha_t = params.module, tooth.base_angle
+    m_n, alpha_n, beta = helical.normal_values(params)
+    cos_b = np.cos(beta)
+    beta_b = np.arctan(np.tan(beta) * np.cos(alpha_t))
+    mate = params.driven if gear_type == 'driver' else params.driver
+    radii, own_radii = getattr(mate_profile, 'involute_radii', None), getattr(profile, 'involute_radii', None)
+    a = abs(float(centre_distance))
+    if radii is None or own_radii is None or a <= 0:
+        return RootStrengthReport(method=method, note="the mating flank is not known")
+    try:
+        rb1 = 0.5 * m_t * tooth.teeth * np.cos(alpha_t)
+        rb2 = 0.5 * m_t * abs(mate.teeth) * np.cos(alpha_t)
+        alpha_w = np.arccos(np.clip((rb1 + rb2) / a, -1.0, 1.0))
+        sap_t = a * np.sin(alpha_w) - np.sqrt(max(radii[1] ** 2 - rb2 ** 2, 0.0))
+        tip_t = np.sqrt(max(own_radii[1] ** 2 - rb1 ** 2, 0.0))
+        eps_alpha = (tip_t - max(sap_t, 0.0)) / (np.pi * m_t * np.cos(alpha_t))
+        z_n = helical.virtual_teeth(tooth.teeth, params.helix_angle_deg, alpha_t)
+        b_n, d_n, c_n = _normal_rack(params, tooth.backlash, tooth.dedendum, tooth.hob_edge)
+        end = m_n * z_n / 2 + (own_radii[1] - m_t * tooth.teeth / 2)  # same height above d
+        flank, start, _, rb_n = helical.virtual_rack_flank(
+            params, z_n, tooth.shift / cos_b, b_n, d_n, c_n, end)
+        tip_n = np.sqrt(max(end ** 2 - rb_n ** 2, 0.0))
+        p_bn = np.pi * m_n * np.cos(alpha_n)
+        sap_n = tip_n - eps_alpha / np.cos(beta_b) ** 2 * p_bn
+        load = root_strength.load_roll_length(m_n, alpha_n, float(max(sap_n, 0.0)))
+        own = root_strength.root_form_factors(flank, m_n, z_n, alpha_n, start, load)
+    except (ValueError, FloatingPointError) as exc:  # pragma: no cover - report only
+        return RootStrengthReport(method=method, note=f"could not be estimated: {exc}")
+    report = _strength_report(method, own, load, rb_n)
+    if report.product is not None:
+        report.note = (f"helical gear: on the virtual spur gear z_n = {z_n:.2f} in the normal "
+                       f"plane (ISO 6336-3); the load diameter is the virtual gear's")
+    return report
 
 
 def _internal_shaper_fillet(params: GearPairParameters, tooth: ResolvedTooth, ring_tip_radius: float):
