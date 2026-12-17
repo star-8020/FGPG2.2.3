@@ -1,8 +1,9 @@
 > **Status (FGPG 2.2.3):** this was an early sketch and is **not** the implemented algorithm.
 > Known problems: residual `F4` is identically zero, and the "involute" in section 3
 > (`r = rb·sqrt(1+tan²φ)` at polar angle `φ`) is the straight line `x = rb`.
-> The implemented shaper-cutter fillet is documented in `README.md` and
-> `fine_gear_profile_generator/core/shaper_fillet.py`.
+> The implemented shaper-cutter fillet is documented in `README.md`,
+> `fine_gear_profile_generator/core/shaper_fillet.py` and, for internal gears,
+> `fine_gear_profile_generator/core/internal_shaper_fillet.py`.
 > Why an elliptical tip was explored (root strength against the mating gear) and why PR #1
 > was closed: see section 1a of [fgpg_2.2.1dev_plan.md](fgpg_2.2.1dev_plan.md).
 
