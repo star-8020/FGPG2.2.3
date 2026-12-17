@@ -16,8 +16,8 @@ except ImportError:
     PIL_AVAILABLE = False
 
 from ..core import gear_core, inspection
-from ..core.models import (DEFAULT_MATING_ALLOWANCE, FILLET_METHODS, GearPairParameters, GearSpec,
-                           SegmentationSettings, parse_flag)
+from ..core.models import (DEFAULT_MATING_ALLOWANCE, FILLET_METHODS, HELIX_HANDS, GearPairParameters,
+                           GearSpec, SegmentationSettings, parse_flag)
 from ..io import dxf_exporter, image_exporter
 from ..utils import config_manager, output_naming
 
@@ -30,8 +30,13 @@ SPEC_FIELDS = [
     ("addendum_factor_a", "Addendum Factor, a", "(e.g. 1.0)"),
     ("dedendum_factor_d", "Dedendum Factor, d", "(e.g. 1.25)"),
     ("hob_edge_radius_c", "Hob Edge Radius, c", ""),
-    ("tooth_edge_radius_e", "Tooth Edge Radius, e", "")
+    ("tooth_edge_radius_e", "Tooth Edge Radius, e", ""),
+    ("helix_angle_beta", "Helix Angle, beta", "[deg] (0 = spur)"),
+    ("face_width", "Face Width", "[mm] (0 = not given)"),
 ]
+
+HELIX_HAND_LABEL = "Helix Hand (gear 1) ="
+
 
 MATING_FIELDS = [
     ("teeth_number_z2", "Teeth Number, z2", "[ea]"),
@@ -61,6 +66,15 @@ INSPECTION_FIELDS = [
 INSPECTION_RESULTS = ('inspection_1', 'inspection_2')
 
 PREVIEW_SIZE = 600  # pixels
+
+
+def _overlap_text(analysis) -> str:
+    """Overlap ratio line of the analysis panel."""
+    if not analysis.helix_angle_deg:
+        return "-- (spur gears)"
+    if analysis.overlap_ratio is None:
+        return "-- (give the face width)"
+    return (f"{analysis.overlap_ratio:.4f} (total {analysis.total_contact_ratio:.4f})")
 
 
 class GearApp(tk.Tk):
@@ -131,8 +145,16 @@ class GearApp(tk.Tk):
             default_val = self.defaults.get(key)
             self.create_entry(frame, i, key, label, default_val, unit)
 
-        # Add root fillet method dropdown
+        # Helix hand of gear 1 (an external mate has the other hand).
         row_index = len(SPEC_FIELDS)
+        ttk.Label(frame, text=HELIX_HAND_LABEL).grid(row=row_index, column=0, sticky="w", pady=2)
+        self.vars['helix_hand'] = tk.StringVar(value=self.defaults.get('helix_hand') or 'right')
+        ttk.Combobox(frame, textvariable=self.vars['helix_hand'], values=list(HELIX_HANDS),
+                     state="readonly", width=15).grid(row=row_index, column=1, columnspan=2,
+                                                      padx=5, sticky="w")
+
+        # Add root fillet method dropdown
+        row_index += 1
         ttk.Label(frame, text="Fillet Method =").grid(row=row_index, column=0, sticky="w", pady=5)
         var = tk.StringVar(value=self.defaults.get('root_fillet_method', 'rack_trochoid'))
         self.vars['root_fillet_method'] = var
@@ -226,6 +248,9 @@ class GearApp(tk.Tk):
         ttk.Label(frame, text="Tip Shortening:").grid(row=3, column=0, sticky="w")
         self.vars['tip_shortening_k'] = tk.StringVar(value="--")
         ttk.Label(frame, textvariable=self.vars['tip_shortening_k']).grid(row=3, column=1, sticky="w")
+        ttk.Label(frame, text="Overlap Ratio:").grid(row=4, column=0, sticky="w")
+        self.vars['overlap_ratio'] = tk.StringVar(value="--")
+        ttk.Label(frame, textvariable=self.vars['overlap_ratio']).grid(row=4, column=1, sticky="w")
 
     def create_graphics_widgets(self, parent: ttk.Frame) -> None:
         """Create widgets for graphics and miscellaneous settings."""
@@ -366,6 +391,9 @@ class GearApp(tk.Tk):
                 driven_fillet_method=driven_method,
                 tip_shortening=parse_flag(self.vars['tip_shortening'].get()),
                 mating_allowance=float(self.vars['mating_allowance'].get()),
+                helix_angle_deg=float(self.vars['helix_angle_beta'].get() or 0),
+                helix_hand=self.vars['helix_hand'].get() or 'right',
+                face_width=float(self.vars['face_width'].get() or 0),
             )
             return params
         except (ValueError, KeyError) as error:
@@ -430,6 +458,7 @@ class GearApp(tk.Tk):
             self.vars['center_distance'].set(f"{abs(analysis.center_distance):.4f} mm{internal}")
             self.vars['tip_shortening_k'].set(
                 f"k = {analysis.tip_shortening:.4f} (x m)" if params.tip_shortening else "off")
+            self.vars['overlap_ratio'].set(_overlap_text(analysis))
             run_state = "OK" if analysis.mesh_status == "OK" else "Interference, see the warnings"
             self.status_var.set(
                 f"Run: {run_state}. Saved {base} (.png .dxf .json)\n"
@@ -466,7 +495,7 @@ class GearApp(tk.Tk):
         """Current input values (without results and the working directory)."""
         # results, not inputs
         skip = {'working_directory', 'contact_ratio', 'contact_ratio_drawn', 'center_distance',
-                'tip_shortening_k',
+                'tip_shortening_k', 'overlap_ratio',
                 *INSPECTION_RESULTS}
         return {key: var.get() for key, var in self.vars.items() if key not in skip}
 

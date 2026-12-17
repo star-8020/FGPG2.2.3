@@ -152,7 +152,8 @@ condition and SDP/SI table 5-3a. The README ("Validation of the internal case") 
 
 ## 6. Not implemented
 
-- Helical gears (the method is transverse-plane only).
+- Shaper-cutter fillets of helical gears (the method is transverse-plane only; helical gears
+  are drawn with the rack fillet, see "Helical gears" in the README).
 - Elliptical cutter tips (the tip is a circular arc; see section 1a).
 - The finite length of a real protuberance flank.
 - A published spur-gear shaper example with fillet coordinates to compare against (the Lian 2006

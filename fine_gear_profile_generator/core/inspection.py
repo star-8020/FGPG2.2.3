@@ -40,6 +40,10 @@ INTERNAL_SPAN_NOTE = ("not applicable to an internal gear (the anvils cannot rea
                       "the teeth); use the measurement between pins")
 
 
+HELICAL_NOTE = ("Helical gear: the tooth thickness is the normal circular thickness on the "
+                "reference circle; the span and pin measurements are not given for helical gears yet.")
+
+
 def _check_inputs(module: float, teeth: int, alpha_deg: float) -> float:
     if module <= 0:
         raise ValueError("Module must be positive.")
@@ -433,6 +437,16 @@ def inspect_gear_pair(
 ) -> Tuple[InspectionDimensions, InspectionDimensions]:
     """Inspection dimensions of both gears of a generated pair."""
 
+    if params.helix_angle_deg:
+        # Span and pin measurement of helical gears: not implemented yet.
+        return tuple(
+            InspectionDimensions(
+                teeth=spec.teeth,
+                tooth_thickness=tooth_thickness(params.module, spec.teeth, params.pressure_angle_deg,
+                                                spec.profile_shift, params.backlash_factor),
+                span=None, pins=None,
+                notes=[HELICAL_NOTE])
+            for spec in (params.driver, params.driven))
     return (
         inspect_gear(params, 'driver', result.gear1, pin_diameters[0]),
         inspect_gear(params, 'driven', result.gear2, pin_diameters[1]),

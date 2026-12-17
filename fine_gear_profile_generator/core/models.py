@@ -241,6 +241,7 @@ FILLET_METHODS = ("rack_trochoid", "shaper_trochoid", "mating_optimized")
 
 # Default centre distance allowance (x m) of the mating-optimised fillet.
 DEFAULT_MATING_ALLOWANCE = 0.05
+HELIX_HANDS = ("right", "left")
 
 
 def parse_flag(value: object) -> bool:
@@ -320,6 +321,16 @@ class GearPairParameters:
     # Centre distance allowance (x m) of the "mating_optimized" fillet: the
     # fillet must clear the mating tooth with the pair this much closer.
     mating_allowance: float = DEFAULT_MATING_ALLOWANCE
+    # Helical gears: helix angle at the reference circle (0 = spur gears) and
+    # the hand of gear 1 (an external mate has the other hand).  With a helix
+    # angle the module, pressure angle, profile shifts and rack factors are
+    # normal-plane values, and FGPG draws the transverse section.
+    helix_angle_deg: float = 0.0
+    helix_hand: str = "right"
+    face_width: float = 0.0  # mm, for the overlap ratio; 0 = not given
+    # Set by helical.transverse_parameters(): the values above are the
+    # transverse section's (spur-equivalent) values.  Not an input.
+    transverse: bool = False
 
     def __post_init__(self) -> None:
         """Validate scalar configuration values."""
@@ -341,6 +352,15 @@ class GearPairParameters:
             raise ValueError(
                 f"Mating fillet allowance must not be negative (got {self.mating_allowance:g})."
             )
+        if not 0 <= self.helix_angle_deg < 45:
+            raise ValueError(
+                f"Helix angle must be at least 0 and less than 45 degrees (got {self.helix_angle_deg:g}); "
+                "choose the hand with the helix hand."
+            )
+        if self.helix_hand not in HELIX_HANDS:
+            raise ValueError(f"Helix hand must be one of {', '.join(HELIX_HANDS)} (got '{self.helix_hand}').")
+        if not self.face_width >= 0:
+            raise ValueError(f"Face width must not be negative (got {self.face_width:g}).")
         if self.driven_fillet_method is not None and self.driven_fillet_method not in FILLET_METHODS:
             raise ValueError(
                 f"Unknown root fillet method '{self.driven_fillet_method}' for gear 2. "
@@ -383,6 +403,9 @@ class GearPairParameters:
             "FILLET_METHOD_2": self.driven_fillet_method,
             "TIP_SHORTENING": self.tip_shortening,
             "MATING_ALLOWANCE": self.mating_allowance,
+            "HELIX_ANGLE": self.helix_angle_deg,
+            "HELIX_HAND": self.helix_hand,
+            "FACE_WIDTH": self.face_width,
         }
 
     @classmethod
@@ -414,6 +437,9 @@ class GearPairParameters:
             center_x=float(params.get("X_0", 0.0)),
             center_y=float(params.get("Y_0", 0.0)),
             mating_allowance=float(params.get("MATING_ALLOWANCE", DEFAULT_MATING_ALLOWANCE)),
+            helix_angle_deg=float(params.get("HELIX_ANGLE", 0.0)),
+            helix_hand=str(params.get("HELIX_HAND", "right")),
+            face_width=float(params.get("FACE_WIDTH", 0.0)),
         )
 
 
@@ -432,6 +458,12 @@ class GearPairAnalysis:
     # Internal pairs: trimming interference, i.e. the pinion cannot be put into
     # the ring radially.  A caution about assembly; it does not change mesh_status.
     assembly_warnings: List[str] = field(default_factory=list)
+    # Helical pairs (None for spur gears): the contact ratio above is the
+    # transverse contact ratio eps_alpha; the overlap ratio eps_beta needs the
+    # face width.
+    helix_angle_deg: float = 0.0
+    overlap_ratio: Optional[float] = None
+    total_contact_ratio: Optional[float] = None
 
     @property
     def mesh_status(self) -> str:
@@ -473,6 +505,9 @@ class GearPairResult:
     analysis: GearPairAnalysis
     gear1: GearProfileGeometry
     gear2: GearProfileGeometry
+    # The spur-equivalent values of the transverse section that was drawn (the
+    # input parameters themselves for spur gears).
+    section: Optional["GearPairParameters"] = None
 
     def to_dict(self) -> Dict[str, Dict[str, object]]:
         """Expose the result as a dictionary for backward compatibility."""
@@ -487,6 +522,9 @@ class GearPairResult:
                 "contact_ratio_drawn": self.analysis.contact_ratio_drawn,
                 "contact_warnings": list(self.analysis.contact_warnings),
                 "assembly_warnings": list(self.analysis.assembly_warnings),
+                "helix_angle_deg": self.analysis.helix_angle_deg,
+                "overlap_ratio": self.analysis.overlap_ratio,
+                "total_contact_ratio": self.analysis.total_contact_ratio,
             },
             "gear1": {"undercut_status": self.gear1.undercut_status},
             "gear2": {"undercut_status": self.gear2.undercut_status},

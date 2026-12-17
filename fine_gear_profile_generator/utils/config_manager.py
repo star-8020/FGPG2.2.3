@@ -37,6 +37,9 @@ FALLBACK_DEFAULTS = {
     'root_fillet_method_2': None,
     'tip_shortening': False,
     'mating_allowance': 0.05,
+    'helix_angle_beta': 0.0,
+    'helix_hand': 'right',
+    'face_width': 0.0,
     'working_directory': './result/',
 }
 
@@ -162,6 +165,9 @@ def get_default_gear_pair_parameters(config_data: Dict[str, object] | None = Non
         driven_fillet_method=driven_method,
         tip_shortening=parse_flag(defaults.get('tip_shortening', False)),
         mating_allowance=float(defaults.get('mating_allowance', FALLBACK_DEFAULTS['mating_allowance'])),
+        helix_angle_deg=float(defaults.get('helix_angle_beta') or 0.0),
+        helix_hand=str(defaults.get('helix_hand') or 'right'),
+        face_width=float(defaults.get('face_width') or 0.0),
         center_x=float(defaults.get('x_0', FALLBACK_DEFAULTS['x_0'])),
         center_y=float(defaults.get('y_0', FALLBACK_DEFAULTS['y_0'])),
     )
