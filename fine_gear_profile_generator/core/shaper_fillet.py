@@ -117,6 +117,7 @@ def generate_shaper_fillet(
     protuberance: float = 0.0,
     cutter_profile_shift: float = 0.0,
     samples: int = 30,
+    helix_angle_rad: float = 0.0,
 ) -> ShaperFilletResult:
     """Generate the root fillet of flank 1 cut by a shaper cutter.
 
@@ -135,6 +136,14 @@ def generate_shaper_fillet(
             the tip), ``0`` for a plain cutter.
         cutter_profile_shift: Profile shift coefficient of the cutter.
         samples: Number of points of the returned fillet polyline.
+        helix_angle_rad: Helix angle ``beta`` of a helical gear and cutter on
+            the reference circle; the other values are then transverse ones
+            (``tip_radius`` and ``protuberance`` as the transverse section shows
+            them radially and across the flank).  The tip round, a circle of
+            radius ``rho0`` in the cutter's normal section, is taken as an
+            ellipse in the transverse section: ``rho0`` radially and
+            ``rho0 / cos(beta_s)`` across, ``beta_s`` being the helix angle at
+            the round's centre (``tan(beta_s) = tan(beta) r_s0 / r0``).
 
     Returns:
         A :class:`ShaperFilletResult`.
@@ -186,40 +195,49 @@ def generate_shaper_fillet(
             "reduce the tip radius or the dedendum."
         )
 
+    tip_stretch = 1.0 / np.cos(np.arctan(np.tan(helix_angle_rad) * rs0 / r0))
+    elliptical = rho > 0 and helix_angle_rad != 0.0
+    if elliptical:
+        gamma = _elliptical_tip_angle(rs0, rho, float(tip_stretch), rb0, cutter_half_base,
+                                      protuberance)
+
     # Cutter tooth axis points to -x (angle pi); flank 1 side is +y.
     s = rs0 * np.array([np.cos(np.pi - gamma), np.sin(np.pi - gamma)])
-
-    # Direction (cutter frame) from the tip-round centre to the flank tangency
-    # point: the involute normal through S is tangent to the base circle.
-    flank_dir = _flank_tangency_direction(s, rb0, cutter_half_base, protuberance, rho)
-    od_dir = s / np.linalg.norm(s)
-
     kin = _Kinematics(C, -z / n0, s)
 
     # Gear rotation at which the tip-round centre is deepest (cutter rotated by +gamma).
     theta_deep = -(n0 / z) * gamma
 
-    def envelope(theta):
-        c = kin.center(theta)
-        t = kin.velocity(theta)
-        n = _J @ t
-        n /= np.linalg.norm(n)
-        return c, n
+    if elliptical:
+        contact, arc_position, arc_end = _elliptical_envelope(kin, s, rho, float(tip_stretch),
+                                                              rb0, cutter_half_base, protuberance)
+    else:
+        # Direction (cutter frame) from the tip-round centre to the flank tangency
+        # point: the involute normal through S is tangent to the base circle.
+        flank_dir = _flank_tangency_direction(s, rb0, cutter_half_base, protuberance, rho)
+        od_dir = s / np.linalg.norm(s)
 
-    c_d, n_d = envelope(theta_deep)
-    sigma = -np.sign(np.dot(n_d, c_d))  # pick the branch facing the gear centre
+        def envelope(theta):
+            c = kin.center(theta)
+            t = kin.velocity(theta)
+            n = _J @ t
+            n /= np.linalg.norm(n)
+            return c, n
 
-    def contact(theta):
-        c, n = envelope(theta)
-        return c + sigma * rho * n, sigma * n
+        c_d, n_d = envelope(theta_deep)
+        sigma = -np.sign(np.dot(n_d, c_d))  # pick the branch facing the gear centre
 
-    def arc_position(theta):
-        """Signed angle of the contact direction measured from od_dir towards flank_dir."""
-        _, w = contact(theta)
-        w0 = kin.to_cutter_frame(theta, w)
-        return np.arctan2(_cross(od_dir, w0), np.dot(od_dir, w0))
+        def contact(theta):
+            c, n = envelope(theta)
+            return c + sigma * rho * n, sigma * n
 
-    arc_end = np.arctan2(_cross(od_dir, flank_dir), np.dot(od_dir, flank_dir))
+        def arc_position(theta):
+            """Signed angle of the contact direction measured from od_dir towards flank_dir."""
+            _, w = contact(theta)
+            w0 = kin.to_cutter_frame(theta, w)
+            return np.arctan2(_cross(od_dir, w0), np.dot(od_dir, w0))
+
+        arc_end = np.arctan2(_cross(od_dir, flank_dir), np.dot(od_dir, flank_dir))
 
     # Direction of the sweep that moves the contact point towards the flank.
     step = 1e-4
@@ -356,3 +374,94 @@ def _flank_tangency_direction(s, rb0, cutter_half_base, protuberance, rho):
             if err < best_err:
                 best, best_err = sign * u, err
     return best
+
+
+# --- Elliptical tip round (helical cutter, transverse section) -----------------
+
+def _ellipse(s: np.ndarray, rho: float, stretch: float, t):
+    """Points and outward normals of the tip ellipse centred at ``s`` (cutter frame).
+
+    The radial semi-axis ``rho`` lies along ``s``; the other, ``rho*stretch``,
+    across it.  ``t = 0`` is the outermost point; ``t < 0`` turns towards the
+    flank on the +y side of the tooth axis (away from the axis).
+    """
+    t = np.asarray(t, dtype=float)
+    u_r = s / np.linalg.norm(s)
+    u_t = _J @ u_r
+    c, sn = np.cos(t)[..., None], np.sin(t)[..., None]
+    points = s + rho * c * u_r + rho * stretch * sn * u_t
+    normals = stretch * c * u_r + sn * u_t
+    normals = normals / np.linalg.norm(normals, axis=-1, keepdims=True)
+    return points, normals
+
+
+def _flank_excess(points: np.ndarray, rb0: float, cutter_half_base: float, protuberance: float):
+    """``(angle from the tooth axis - flank angle) * r``: > 0 outside the (offset) flank."""
+    r = np.hypot(points[..., 0], points[..., 1])
+    psi = cutter_half_base - _inv(np.arccos(np.clip(rb0 / r, -1.0, 1.0))) + protuberance / rb0
+    return ((np.pi - np.arctan2(points[..., 1], points[..., 0])) - psi) * r
+
+
+def _ellipse_flank_contact(rs0, rho, stretch, rb0, cutter_half_base, protuberance, gamma):
+    """``(max excess, t)`` of the tip ellipse over the flank for centre angle ``gamma``."""
+    from scipy.optimize import minimize_scalar
+
+    s = rs0 * np.array([np.cos(np.pi - gamma), np.sin(np.pi - gamma)])
+    grid = np.linspace(-np.pi, 0.0, 721)
+    values = _flank_excess(_ellipse(s, rho, stretch, grid)[0], rb0, cutter_half_base, protuberance)
+    k = int(np.argmax(values))
+    lo, hi = grid[max(k - 1, 0)], grid[min(k + 1, len(grid) - 1)]
+    res = minimize_scalar(
+        lambda t: -_flank_excess(_ellipse(s, rho, stretch, t)[0], rb0, cutter_half_base, protuberance),
+        bounds=(lo, hi), method='bounded', options={'xatol': 1e-13})
+    return -float(res.fun), float(res.x)
+
+
+def _elliptical_tip_angle(rs0, rho, stretch, rb0, cutter_half_base, protuberance) -> float:
+    """Angle of the tip-ellipse centre from the tooth axis, the ellipse touching the flank."""
+    def excess(gamma):
+        return _ellipse_flank_contact(rs0, rho, stretch, rb0, cutter_half_base, protuberance, gamma)[0]
+
+    hi = cutter_half_base
+    if excess(0.0) > 0:
+        raise ValueError(
+            "Cutter tip round does not fit on the cutter tooth (tooth too pointed); "
+            "reduce the tip radius or the dedendum."
+        )
+    return float(brentq(excess, 0.0, hi, xtol=1e-15))
+
+
+def _elliptical_envelope(kin: _Kinematics, s, rho, stretch, rb0, cutter_half_base, protuberance):
+    """``contact``, ``arc_position`` and ``arc_end`` for an elliptical tip round.
+
+    The envelope point at gear rotation ``theta`` is where the ellipse normal is
+    perpendicular to the velocity of that cutter point relative to the gear.
+    ``arc_position`` is its ellipse parameter ``t``.
+    """
+    C, ratio = kin.C, kin.ratio
+    gamma = np.pi - np.arctan2(s[1], s[0])
+    rs0 = float(np.linalg.norm(s))
+    _, arc_end = _ellipse_flank_contact(rs0, rho, stretch, rb0, cutter_half_base, protuberance,
+                                        gamma)
+
+    def condition(t, theta):
+        q, n = _ellipse(s, rho, stretch, t)
+        theta0 = ratio * theta
+        fixed = np.array([C, 0.0]) + _rot(theta0) @ q
+        velocity = -_J @ (_rot(-theta) @ fixed) + _rot(-theta) @ (ratio * (_J @ (_rot(theta0) @ q)))
+        normal = _rot(-theta) @ (_rot(theta0) @ n)
+        return float(np.dot(normal, velocity))
+
+    def parameter(theta):
+        eps = 1e-9
+        return float(brentq(lambda t: condition(t, theta), -np.pi / 2 + eps, np.pi / 2 - eps,
+                            xtol=1e-15))
+
+    def contact(theta):
+        t = parameter(theta)
+        q, n = _ellipse(s, rho, stretch, t)
+        theta0 = ratio * theta
+        point = _rot(-theta) @ (np.array([C, 0.0]) + _rot(theta0) @ q)
+        return point, _rot(-theta) @ (_rot(theta0) @ n)
+
+    return contact, parameter, arc_end

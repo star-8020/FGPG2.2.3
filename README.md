@@ -10,7 +10,7 @@ The root fillet can be generated in three ways, chosen per gear:
 | Method | Model | When to use |
 |---|---|---|
 | `rack_trochoid` (default) | Fillet cut by a rack / hob with tip radius `c·m` | Hobbed gears |
-| `shaper_trochoid` | Fillet cut by a pinion-type shaper cutter with `n0` teeth (gear–gear generation, Lian 2006) | Shaped external and internal gears (a ring needs a cutter with fewer teeth than the ring; see "Internal gears" below) |
+| `shaper_trochoid` | Fillet cut by a pinion-type shaper cutter with `n0` teeth (gear–gear generation, Lian 2006) | Shaped external and internal gears, spur and external helical (a ring needs a cutter with fewer teeth than the ring; see "Internal gears" below) |
 | `mating_optimized` | Largest circular-arc fillet that clears the mating tooth over the whole mesh (see "Mating-optimised fillet") | Moulded, sintered, EDM-cut or ground-to-profile gears, external and internal pairs (spur) and external helical pairs; highest root strength |
 
 For every method FGPG also reports the root strength factor `Y_F·Y_S` (see "Root strength"),
@@ -254,7 +254,9 @@ not use its code:
 Lian (2006, table 1) lists the SOI of a hobbed gear and of the same gear cut with 100-, 1 000-
 and 10 000-tooth shaper cutters (AGMA 918-A93 example 3.1.5, z = 35, 12 DP, helical
 β = 22.109°, tool tip radius 0.010 in, protuberance 0.0025 in). FGPG run in the transverse plane
-of that gear, with the circular tip and protuberance model described above:
+of that gear, with the circular tip and protuberance model described above (this comparison
+was made before helical shaper fillets existed in FGPG, in the transverse plane with a circular
+tip):
 
 | Cutter | Published SOI − hob SOI [in] | FGPG [in] | Published cutter outside diameter [in] | FGPG (derived from the hob root) [in] |
 |---|---|---|---|---|
@@ -264,8 +266,10 @@ of that gear, with the circular tip and protuberance model described above:
 
 The cutter diameters agree, so the generating mesh is the same. The SOI shift agrees within
 7–9 % and falls with `1/n0` in both. The gap is expected: on a helical tool the normal-plane tip
-round is an ellipse in the transverse plane and Lian models the protuberance flank in full; FGPG
-uses a circle and an offset flank (spur gears only). The absolute SOI is therefore not compared.
+round is an ellipse in the transverse plane and Lian models the protuberance flank in full; the
+comparison used a circle and an offset flank. FGPG now models the elliptical tip for helical
+gears (see "Helical gears"); the example has not been rerun because its full inputs are not in
+the repository. The absolute SOI is therefore not compared.
 
 Fixed by this comparison: when the cutter's form point passes the interference point only
 slightly, the fillet cuts the involute in a narrow band just above the base circle. Earlier
@@ -506,8 +510,27 @@ the virtual gear's outer point of single tooth contact, one virtual contact rati
 flanks. The output notes `z_n`; the load diameter given is the virtual gear's.
 
 The mating-optimised fillet is available for helical pairs (see "Mating-optimised fillet").
-What is not available for helical gears yet: the shaper-cutter fillet (the rack fillet is used,
-with a note), internal helical pairs and a 3D model.
+
+**Shaper-cutter fillet.** A helical gear is cut by a helical shaper cutter (normal module and
+pressure angle, `n0` teeth, the same helix angle). In the transverse section the cutter acts as
+a spur cutter with transverse values, and its tip round of normal radius `ρ` becomes an
+**ellipse**: `ρ` radially and `ρ / cos β_s` across, with `tan β_s = tan β · r_s0 / r_0` at the
+radius of the round's centre. The fillet is the envelope of this ellipse through the generating
+mesh. All cutter inputs stay normal: the tip radius factor (default: the hob tip `c`), the
+protuberance (normal; its transverse offset is `δ_n / cos β_b`) and the cutter profile shift.
+`Y_F·Y_S` is again estimated on the virtual spur gear: the transverse fillet is taken to the
+normal section approximately (heights above the reference circle kept, tooth thickness ×
+`cos β` at each radius), and the result is the hob value scaled by the ratio of the two fillets.
+The output notes this.
+
+Helical pair as the default pair (`β = 20°`, all values normal), cut with `n0 = 50`:
+
+| Gear | Rack `Y_F·Y_S` | Shaper `Y_F·Y_S` |
+|---|---|---|
+| Gear 1 | 3.40 | 3.13 (−8 %) |
+| Gear 2 | 3.40 | 3.08 (−9 %) |
+
+What is not available for helical gears yet: internal helical pairs and a 3D model.
 
 Checked by `fine_gear_profile_generator/tests/test_helical.py`:
 
@@ -527,6 +550,11 @@ ISO virtual-gear `d_en`, and that a larger helix angle lowers `Y_F` for the same
 `tests/test_helical_mating_fillet.py` rolls the drawn transverse outlines of a mating-optimised
 helical pair: at `a_w − Δa/2` they first touch on the involutes, at `a_w − 1.5 Δa` the mate
 reaches a fillet; it also checks the normal-section reading against the hob-cut virtual flank.
+`tests/test_helical_shaper_fillet.py` checks the elliptical cutter tip: a vanishing helix angle
+reproduces the spur shaper fillet (with and without undercut), every envelope point lies on the
+moving ellipse, the fillet of a 2 000-tooth cutter lies within 2 µm of the helical rack fillet
+and its `Y_F·Y_S` within 0.6 % for three gears (up to `β = 40°`), and the normal cutter inputs
+are converted to the transverse section consistently.
 
 ## Project structure
 
@@ -707,9 +735,9 @@ nominal tips (45.600 and 80.160 mm) when it is off, which is the default.
 
 ## Known limitations
 
-- Helical gears: the shaper-cutter fillet and internal helical pairs are not available for them
-  yet (the rack or the mating-optimised fillet can be used)
-  (see "Helical gears"). No 3D model is made.
+- Helical gears: internal helical pairs are not available yet (see "Helical gears"). No 3D
+  model is made. The shaper fillet of a helical gear uses a full elliptical tip but an offset
+  protuberance flank, like the spur model.
 - `Y_F·Y_S` is an estimate for comparing fillets of one tooth, not a full ISO 6336 rating, and
   is not given for an internal gear.
 - Protuberance is modelled as a tip round shifted towards the flank. The finite length of a
