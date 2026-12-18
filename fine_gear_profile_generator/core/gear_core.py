@@ -75,8 +75,13 @@ def generate_gear_pair(
 
     def actual_tip(gear_type: str, teeth: int):
         # External gears: use the tip radius actually drawn (it may have been
-        # topped because the tooth was pointed).  Internal gears: nominal.
-        return profiles[gear_type][0].tip_radius if teeth > 0 else None
+        # topped because the tooth was pointed).  Internal gears: nominal, with
+        # the gear's own addendum (each gear may have its own basic rack).
+        if teeth > 0:
+            return profiles[gear_type][0].tip_radius
+        spec = p.driver if gear_type == 'driver' else p.driven
+        return gear_math.tip_radius(p.module, teeth, spec.profile_shift,
+                                    p.rack_factors(gear_type)[0])
 
     contact_ratio, center_dist = gear_math.calculate_contact_ratio(
         p.module, p.driver.teeth, p.driven.teeth,
@@ -98,11 +103,12 @@ def generate_gear_pair(
         p.module, p.driver.teeth, p.driven.teeth,
         p.driver.profile_shift, p.driven.profile_shift,
         p.pressure_angle_deg, p.addendum_factor, p.dedendum_factor,
-        tip_radius1=profiles['driver'][0].tip_radius if p.driver.teeth > 0 else None,
-        tip_radius2=profiles['driven'][0].tip_radius if p.driven.teeth > 0 else None,
+        tip_radius1=actual_tip('driver', p.driver.teeth),
+        tip_radius2=actual_tip('driven', p.driven.teeth),
         root_radius1=getattr(profiles['driver'][0], 'root_radius', None),
         root_radius2=getattr(profiles['driven'][0], 'root_radius', None),
         backlash_factor=p.backlash_factor,
+        d2=p.rack_factors('driven')[1],
     )
     mesh_warnings = mesh_warnings + tip_warnings
     # Tip clearance over a mating-optimised root (ISO 21771-1, 5.3.8).
@@ -125,6 +131,7 @@ def generate_gear_pair(
         p.pressure_angle_deg, p.addendum_factor,
         tip_radius1=actual_tip('driver', p.driver.teeth),
         tip_radius2=actual_tip('driven', p.driven.teeth),
+        a2=p.rack_factors('driven')[0],
     )
 
     contact_ratio_drawn, contact_warnings = gear_math.drawn_flank_contact(

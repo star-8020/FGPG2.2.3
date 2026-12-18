@@ -47,6 +47,10 @@ def normal_values(params: GearPairParameters) -> Tuple[float, float, float]:
     return float(m_n), float(alpha_n), float(beta)
 
 
+def _scaled(value: Optional[float], factor: float) -> Optional[float]:
+    return None if value is None else value * factor
+
+
 def transverse_parameters(params: GearPairParameters) -> GearPairParameters:
     """Spur-gear parameters of the transverse section of a helical pair.
 
@@ -72,6 +76,10 @@ def transverse_parameters(params: GearPairParameters) -> GearPairParameters:
         # semi-axis.  rack_fillet() draws the ellipse itself.
         hob_edge_radius=params.hob_edge_radius * cb,
         tooth_edge_radius=params.tooth_edge_radius * cb,
+        driven_addendum_factor=_scaled(params.driven_addendum_factor, cb),
+        driven_dedendum_factor=_scaled(params.driven_dedendum_factor, cb),
+        driven_hob_edge_radius=_scaled(params.driven_hob_edge_radius, cb),
+        driven_tooth_edge_radius=_scaled(params.driven_tooth_edge_radius, cb),
         driver=GearSpec(teeth=params.driver.teeth, profile_shift=params.driver.profile_shift * cb),
         driven=GearSpec(teeth=params.driven.teeth, profile_shift=params.driven.profile_shift * cb),
         mating_allowance=params.mating_allowance * cb,

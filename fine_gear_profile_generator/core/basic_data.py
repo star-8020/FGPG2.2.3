@@ -237,11 +237,12 @@ def pair_basic_data(
     tips, roots, forms = [], [], []
     for i in range(2):
         tip = drawn(profiles[i], 'tip_radius') if z[i] > 0 else None
-        tips.append(tip if tip is not None else gear_math.tip_radius(m, z[i], x[i], p.addendum_factor))
+        rack_a, rack_d, *_ = p.rack_factors(('driver', 'driven')[i])
+        tips.append(tip if tip is not None else gear_math.tip_radius(m, z[i], x[i], rack_a))
         root = drawn(profiles[i], 'root_radius')
         roots.append(root if root is not None else gear_math.root_radius(
             m, z[i], gear_math.generating_shift(x[i], p.backlash_factor, p.pressure_angle_deg),
-            p.dedendum_factor))
+            rack_d))
         flank = drawn(profiles[i], 'involute_radii')
         if flank is None:
             flank = (rb[i], tips[i]) if z[i] > 0 else (tips[i], roots[i])

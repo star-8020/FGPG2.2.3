@@ -442,8 +442,12 @@ def radial_assembly_interference(
     a1: float = 1.0,
     tip_radius1: Optional[float] = None,
     tip_radius2: Optional[float] = None,
+    a2: Optional[float] = None,
 ) -> List[str]:
     """Check whether an internal pair can be assembled radially.
+
+    ``a1`` and ``a2`` are the addendum factors of gear 1 and gear 2
+    (``a2 = None``: the gear 1 value); they give the nominal tip radii.
 
     Returns a warning when :func:`trimming_margin` is negative.  Trimming
     interference does not affect the running mesh: the pair still works when it
@@ -456,21 +460,29 @@ def radial_assembly_interference(
         can be assembled radially.
     """
 
+    a2 = a1 if a2 is None else a2
+    if tip_radius1 is None:
+        tip_radius1 = tip_radius(module, z1, x1, a1)
+    if tip_radius2 is None:
+        tip_radius2 = tip_radius(module, z2, x2, a2)
     margin = trimming_margin(module, z1, z2, x1, x2, alpha_deg, a1, tip_radius1, tip_radius2)
     if margin is None or margin >= 0:
         return []
 
     labels = ("gear 1", "gear 2")
+    ring_addendum = a2
     if z1 < 0:  # put the pinion first
         z1, z2, x1, x2 = z2, z1, x2, x1
         tip_radius1, tip_radius2 = tip_radius2, tip_radius1
         labels = labels[::-1]
+        ring_addendum = a1
 
     remedy = "use more ring teeth"
     for teeth in range(abs(z2) + 1, abs(z2) + 201):
         try:
             # The ring tip radius follows its tooth number, so the given ring tip is not reused.
-            m = trimming_margin(module, z1, -teeth, x1, x2, alpha_deg, a1, tip_radius1, None)
+            m = trimming_margin(module, z1, -teeth, x1, x2, alpha_deg, a1, tip_radius1,
+                                tip_radius(module, -teeth, x2, ring_addendum))
         except ValueError:
             continue
         if m is not None and m >= 0:
@@ -512,6 +524,8 @@ def tip_root_clearance(
     root_radius1: Optional[float] = None,
     root_radius2: Optional[float] = None,
     backlash_factor: float = 0.0,
+    a2: Optional[float] = None,
+    d2: Optional[float] = None,
 ) -> Tuple[Tuple[float, float], List[str]]:
     """Radial clearance between each tip and the mating root circle.
 
@@ -524,8 +538,9 @@ def tip_root_clearance(
     A negative clearance means the tip cuts into the mating root.
 
     Uses the signed convention of :func:`calculate_contact_ratio`; ``a1`` and
-    ``d1`` are the addendum and dedendum factors of both gears and the tip radii
-    default to the nominal ones.  ``root_radius1`` / ``root_radius2`` are the
+    ``d1`` are the addendum and dedendum factors of gear 1, ``a2`` and ``d2``
+    those of gear 2 (``None``: the gear 1 values), and the tip radii default to
+    the nominal ones.  ``root_radius1`` / ``root_radius2`` are the
     radii of the bottom of the tooth space as drawn (external gears), when a
     fillet raised it above the nominal root circle.  The nominal root circles
     follow the generating profile shift (:func:`generating_shift`) of the
@@ -540,10 +555,12 @@ def tip_root_clearance(
     alpha_w = calculate_operating_pressure_angle(z1, z2, x1, x2, alpha_deg)
     centre = abs(module * (z1 + z2) / 2 * np.cos(alpha) / np.cos(alpha_w))
     ra1 = tip_radius1 if tip_radius1 is not None else tip_radius(module, z1, x1, a1)
-    ra2 = tip_radius2 if tip_radius2 is not None else tip_radius(module, z2, x2, a1)
+    a2 = a1 if a2 is None else a2
+    d2 = d1 if d2 is None else d2
+    ra2 = tip_radius2 if tip_radius2 is not None else tip_radius(module, z2, x2, a2)
     xe1, xe2 = (generating_shift(x, backlash_factor, alpha_deg) for x in (x1, x2))
     rf1 = root_radius1 if root_radius1 is not None else root_radius(module, z1, xe1, d1)
-    rf2 = root_radius2 if root_radius2 is not None else root_radius(module, z2, xe2, d1)
+    rf2 = root_radius2 if root_radius2 is not None else root_radius(module, z2, xe2, d2)
 
     def clearance(tip_teeth, ra, root_teeth, rf):
         if tip_teeth > 0 and root_teeth > 0:

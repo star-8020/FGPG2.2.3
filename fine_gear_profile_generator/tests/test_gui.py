@@ -89,6 +89,22 @@ class TestGearAppGui(unittest.TestCase):
         self.assertEqual(len(self.errors), 1)
         self.assertIn('too small', self.errors[0])
 
+    def test_gear2_basic_rack_fields(self):
+        for key in ('addendum_factor_a2', 'dedendum_factor_d2', 'hob_edge_radius_c2',
+                    'tooth_edge_radius_e2'):
+            self.assertEqual(self.app.vars[key].get(), '')
+        self.assertFalse(self.app._params_from_ui().has_driven_rack)
+        self.app.vars['addendum_factor_a2'].set('0.8')
+        self.app.vars['dedendum_factor_d2'].set('1.4')
+        params = self.app._params_from_ui()
+        self.assertEqual(params.rack_factors('driven'), (0.8, 1.4, 0.2, 0.1))
+        self.app.run_calculation()
+        self.assertEqual(self.errors, [])
+        self.app.vars['addendum_factor_a2'].set('0')
+        self.app.run_calculation()
+        self.assertEqual(len(self.errors), 1)
+        self.assertIn('Gear 2 addendum', self.errors[0])
+
     def test_invalid_input_shows_error(self):
         self.app.vars['root_fillet_method'].set('shaper_trochoid')
         self.app.vars['shaper_n0'].set('3')

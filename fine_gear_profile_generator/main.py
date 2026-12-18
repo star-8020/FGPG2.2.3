@@ -43,7 +43,11 @@ def _apply_overrides(params, overrides: dict):
     helix = {key: overrides[name] for key, name in (('helix_angle_deg', 'helix_angle'),
                                                     ('helix_hand', 'helix_hand'),
                                                     ('face_width', 'face_width'),
-                                                    ('center_distance', 'center_distance'))
+                                                    ('center_distance', 'center_distance'),
+                                                    ('driven_addendum_factor', 'a2'),
+                                                    ('driven_dedendum_factor', 'd2'),
+                                                    ('driven_hob_edge_radius', 'c2'),
+                                                    ('driven_tooth_edge_radius', 'e2'))
              if overrides.get(name) is not None}
     if (driver is params.driver and driven is params.driven and module == params.module
             and not helix):
@@ -79,7 +83,8 @@ def run_headless_mode(
             the defaults.  The other arguments still override it.
         overrides: Direct gear values: ``module``, ``z1``, ``z2``, ``x1``,
             ``x2``, ``helix_angle``, ``helix_hand``, ``face_width``,
-            ``center_distance`` (``None`` entries are ignored).  A centre
+            ``center_distance``, and ``a2``, ``d2``, ``c2``, ``e2`` (the basic
+            rack of gear 2) (``None`` entries are ignored).  A centre
             distance sets ``x2`` (the given ``x2`` is not used).  They override the file.
 
     Returns:
@@ -253,6 +258,13 @@ def main(argv: Optional[list[str]] = None) -> None:
     parser.add_argument('--center-distance', type=float,
                         help='Headless: given centre distance a_w [mm]; sets the profile shift of '
                              'gear 2 (x2 is then not used). ISO 21771-1, 5.3.4.')
+    for flag, key, what in (('--addendum-2', 'a2', 'addendum factor a'),
+                            ('--dedendum-2', 'd2', 'dedendum factor d'),
+                            ('--hob-edge-2', 'c2', 'hob edge radius factor c'),
+                            ('--tooth-edge-2', 'e2', 'tooth edge radius factor e')):
+        parser.add_argument(flag, dest=key, type=float,
+                            help=f'Headless: {what} of the basic rack of gear 2 (default: the '
+                                 f'gear 1 value). ISO 21771-1, 9.2.')
     parser.add_argument('--fillet-method', choices=FILLET_METHODS,
                         help='Headless: root fillet method (overrides config.json).')
     parser.add_argument('--cutter-teeth', type=int,
@@ -274,7 +286,8 @@ def main(argv: Optional[list[str]] = None) -> None:
         overrides = {'module': args.module, 'z1': args.z1, 'z2': args.z2,
                      'x1': args.x1, 'x2': args.x2, 'helix_angle': args.helix_angle,
                      'helix_hand': args.helix_hand, 'face_width': args.face_width,
-                     'center_distance': args.center_distance}
+                     'center_distance': args.center_distance,
+                     'a2': args.a2, 'd2': args.d2, 'c2': args.c2, 'e2': args.e2}
         sys.exit(run_headless_mode(args.output_dir, args.fillet_method, args.cutter_teeth, args.name,
                                    (args.pin_diameter, args.pin_diameter_2), args.tip_shortening,
                                    args.params, overrides))

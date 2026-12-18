@@ -42,6 +42,11 @@ FALLBACK_DEFAULTS = {
     'helix_hand': 'right',
     'face_width': 0.0,
     'center_distance_aw': None,
+    # Basic rack of gear 2; None = the gear 1 value.
+    'addendum_factor_a2': None,
+    'dedendum_factor_d2': None,
+    'hob_edge_radius_c2': None,
+    'tooth_edge_radius_e2': None,
     'working_directory': './result/',
 }
 
@@ -171,6 +176,10 @@ def get_default_gear_pair_parameters(config_data: Dict[str, object] | None = Non
         helix_hand=str(defaults.get('helix_hand') or 'right'),
         face_width=float(defaults.get('face_width') or 0.0),
         center_distance=optional_float(defaults.get('center_distance_aw')),
+        driven_addendum_factor=optional_float(defaults.get('addendum_factor_a2')),
+        driven_dedendum_factor=optional_float(defaults.get('dedendum_factor_d2')),
+        driven_hob_edge_radius=optional_float(defaults.get('hob_edge_radius_c2')),
+        driven_tooth_edge_radius=optional_float(defaults.get('tooth_edge_radius_e2')),
         center_x=float(defaults.get('x_0', FALLBACK_DEFAULTS['x_0'])),
         center_y=float(defaults.get('y_0', FALLBACK_DEFAULTS['y_0'])),
     )
