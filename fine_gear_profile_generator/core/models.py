@@ -343,6 +343,13 @@ class GearPairParameters:
     # follows from a_w), and the gear 2 shift given above is not used.  ``None``
     # (the default) keeps both shifts as given.
     center_distance: Optional[float] = None
+    # Basic rack of gear 2 (ISO 21771-1, 9.2): its own addendum, dedendum, hob
+    # edge radius and tooth edge radius factors.  ``None`` (the default) uses
+    # the gear 1 values above; the pressure angle and module are shared.
+    driven_addendum_factor: Optional[float] = None
+    driven_dedendum_factor: Optional[float] = None
+    driven_hob_edge_radius: Optional[float] = None
+    driven_tooth_edge_radius: Optional[float] = None
     # Set by helical.transverse_parameters(): the values above are the
     # transverse section's (spur-equivalent) values.  Not an input.
     transverse: bool = False
@@ -363,6 +370,16 @@ class GearPairParameters:
                              ("Tooth edge radius factor e", self.tooth_edge_radius)):
             if not value >= 0:
                 raise ValueError(f"{label} must not be negative (got {value:g}).")
+        for label, value in (("Gear 2 addendum factor a", self.driven_addendum_factor),
+                             ("Gear 2 dedendum factor d", self.driven_dedendum_factor)):
+            if value is not None and not value > 0:
+                raise ValueError(f"{label} must be positive (got {value:g}); "
+                                 "leave it blank to use the gear 1 value.")
+        for label, value in (("Gear 2 hob edge radius factor c", self.driven_hob_edge_radius),
+                             ("Gear 2 tooth edge radius factor e", self.driven_tooth_edge_radius)):
+            if value is not None and not value >= 0:
+                raise ValueError(f"{label} must not be negative (got {value:g}); "
+                                 "leave it blank to use the gear 1 value.")
         if not self.mating_allowance >= 0:
             raise ValueError(
                 f"Mating fillet allowance must not be negative (got {self.mating_allowance:g})."
@@ -391,6 +408,27 @@ class GearPairParameters:
                 f"Unknown root fillet method '{self.root_fillet_method}'. "
                 f"Expected one of {', '.join(FILLET_METHODS)}."
             )
+
+    def rack_factors(self, gear_type: str) -> Tuple[float, float, float, float]:
+        """Basic rack ``(a, d, c, e)`` of ``'driver'`` (gear 1) or ``'driven'`` (gear 2).
+
+        Gear 2 uses its own values where given and the gear 1 values otherwise.
+        """
+
+        own = (self.addendum_factor, self.dedendum_factor, self.hob_edge_radius,
+               self.tooth_edge_radius)
+        if gear_type != 'driven':
+            return own
+        given = (self.driven_addendum_factor, self.driven_dedendum_factor,
+                 self.driven_hob_edge_radius, self.driven_tooth_edge_radius)
+        return tuple(float(o) if g is None else float(g) for o, g in zip(own, given))
+
+    @property
+    def has_driven_rack(self) -> bool:
+        """True when any basic rack value of gear 2 is given."""
+        return any(v is not None for v in (
+            self.driven_addendum_factor, self.driven_dedendum_factor,
+            self.driven_hob_edge_radius, self.driven_tooth_edge_radius))
 
     def fillet_method_for(self, gear_type: str) -> str:
         """Fillet method requested for ``'driver'`` (gear 1) or ``'driven'`` (gear 2)."""
@@ -427,6 +465,10 @@ class GearPairParameters:
             "HELIX_HAND": self.helix_hand,
             "FACE_WIDTH": self.face_width,
             "CENTER_DISTANCE": self.center_distance,
+            "A2": self.driven_addendum_factor,
+            "D2": self.driven_dedendum_factor,
+            "C2": self.driven_hob_edge_radius,
+            "E2": self.driven_tooth_edge_radius,
         }
 
     @classmethod
@@ -462,6 +504,10 @@ class GearPairParameters:
             helix_hand=str(params.get("HELIX_HAND", "right")),
             face_width=float(params.get("FACE_WIDTH", 0.0)),
             center_distance=optional_float(params.get("CENTER_DISTANCE")),
+            driven_addendum_factor=optional_float(params.get("A2")),
+            driven_dedendum_factor=optional_float(params.get("D2")),
+            driven_hob_edge_radius=optional_float(params.get("C2")),
+            driven_tooth_edge_radius=optional_float(params.get("E2")),
         )
 
 

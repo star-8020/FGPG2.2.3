@@ -97,11 +97,12 @@ def resolve_tooth(params: GearPairParameters, gear_type: str) -> ResolvedTooth:
     """Resolve the values that :func:`generate_tooth_profile` draws one tooth from."""
 
     gear_spec = params.driver if gear_type == 'driver' else params.driven
+    rack_a, rack_d, rack_c, rack_e = params.rack_factors(gear_type)
 
     (teeth_calc, shift_calc, backlash_calc, addendum_calc, dedendum_calc,
      hob_edge_calc, tooth_edge_calc) = gear_math.handle_internal_gear_parameters(
-        gear_spec.teeth, gear_spec.profile_shift, params.backlash_factor, params.addendum_factor,
-        params.dedendum_factor, params.hob_edge_radius, params.tooth_edge_radius
+        gear_spec.teeth, gear_spec.profile_shift, params.backlash_factor, rack_a,
+        rack_d, rack_c, rack_e
     )
     # The backlash comes from the tool moving in (ISO 21771-1, 9.6): the same
     # thinned flanks, a deeper root, the tip circle unchanged.
@@ -581,12 +582,14 @@ def _helical_mating_strength(params: GearPairParameters, tooth: ResolvedTooth,
     return own, exact, virtual
 
 
-def _internal_shaper_fillet(params: GearPairParameters, tooth: ResolvedTooth, ring_tip_radius: float):
+def _internal_shaper_fillet(params: GearPairParameters, gear_type: str, tooth: ResolvedTooth,
+                            ring_tip_radius: float):
     """Root fillet of an internal gear cut by the pinion-type cutter (complement frame)."""
     cutter = params.shaper_cutter or ShaperCutterParameters()
     # The cutter's tip round cuts the ring root, so the default is the ring's
     # own hob edge radius c (the complement values have it swapped with e).
-    tip_factor = params.hob_edge_radius if cutter.tip_radius_factor is None else cutter.tip_radius_factor
+    tip_factor = (params.rack_factors(gear_type)[2] if cutter.tip_radius_factor is None
+                  else cutter.tip_radius_factor)
     m, z = params.module, tooth.teeth
     tip, protuberance, cutter_shift, helix = (tip_factor * m, cutter.protuberance_factor * m,
                                               cutter.profile_shift, 0.0)
@@ -669,7 +672,7 @@ def generate_tooth_profile(
     ring_fillet = None
     if method == 'shaper_trochoid' and gear_spec.teeth < 0:
         try:
-            ring_fillet = _internal_shaper_fillet(params, tooth, root_radius)
+            ring_fillet = _internal_shaper_fillet(params, gear_type, tooth, root_radius)
         except ValueError as exc:
             return _rack_instead(params, gear_type, use_structured_output,
                                  f"Internal gear: the shaper-cutter fillet is not possible "

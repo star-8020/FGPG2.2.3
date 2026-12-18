@@ -42,6 +42,10 @@ MATING_FIELDS = [
     ("teeth_number_z2", "Teeth Number, z2", "[ea]"),
     ("offset_factor_x2", "Offset Factor, x2", ""),
     ("center_distance_aw", "Centre Distance, a_w", "[mm] (blank = from x2)"),
+    ("addendum_factor_a2", "Addendum Factor, a2", "(blank = gear 1)"),
+    ("dedendum_factor_d2", "Dedendum Factor, d2", "(blank = gear 1)"),
+    ("hob_edge_radius_c2", "Hob Edge Radius, c2", "(blank = gear 1)"),
+    ("tooth_edge_radius_e2", "Tooth Edge Radius, e2", "(blank = gear 1)"),
 ]
 
 SHAPER_FIELDS = [
@@ -400,6 +404,10 @@ class GearApp(tk.Tk):
                 helix_hand=self.vars['helix_hand'].get() or 'right',
                 face_width=float(self.vars['face_width'].get() or 0),
                 center_distance=optional_float(self.vars['center_distance_aw'].get()),
+                driven_addendum_factor=optional_float(self.vars['addendum_factor_a2'].get()),
+                driven_dedendum_factor=optional_float(self.vars['dedendum_factor_d2'].get()),
+                driven_hob_edge_radius=optional_float(self.vars['hob_edge_radius_c2'].get()),
+                driven_tooth_edge_radius=optional_float(self.vars['tooth_edge_radius_e2'].get()),
             )
             return params
         except (ValueError, KeyError) as error:

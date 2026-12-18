@@ -59,13 +59,15 @@ python -m fine_gear_profile_generator.main --headless --params result/FGPG_..._p
 python -m fine_gear_profile_generator.main --headless --params result/FGPG_...json --z1 21 --x1 0.3
 python -m fine_gear_profile_generator.main --headless --module 1.5 --z1 13 --z2 -41
 python -m fine_gear_profile_generator.main --headless --center-distance 27.5   # see "Given centre distance"
+python -m fine_gear_profile_generator.main --headless --addendum-2 0.8 --dedendum-2 1.4   # see "Basic rack of gear 2"
 ```
 
 Without `--params` a headless run uses the defaults in `config.json`. `--params FILE` reads the
 same files as the GUI's **Load**: a saved parameter file, an old `Inputs.dat` or a result
 `.json`, so a result can be run again headless (the run record of the new run holds the same
 inputs and results). Values the file does not hold come from `config.json`. The other options
-override the file: `--module`, `--z1`, `--z2`, `--x1`, `--x2`, `--center-distance`, `--fillet-method`,
+override the file: `--module`, `--z1`, `--z2`, `--x1`, `--x2`, `--center-distance`,
+`--addendum-2`, `--dedendum-2`, `--hob-edge-2`, `--tooth-edge-2`, `--fillet-method`,
 `--cutter-teeth`, `--tip-shortening`, `--pin-diameter`, `--pin-diameter-2`. A pin diameter
 saved in the file is used unless `--pin-diameter`/`--pin-diameter-2` is given, and headless
 run records now store the pin diameters too.
@@ -133,7 +135,8 @@ centre distance allowance in x m). Gear 2 can use its own method with
 field of the mating gear.
 
 Lengths in `defaults` are factors of the module `m`, except the module itself and the centre
-position `x_0`, `y_0` (mm). Backlash, addendum, dedendum, `c` and `e` are shared by both gears.
+position `x_0`, `y_0` (mm). Backlash is shared by both gears; addendum, dedendum, `c` and `e`
+are too, unless gear 2 has its own basic rack (see "Basic rack of gear 2").
 
 Allowed ranges (checked in the GUI, the headless run and parameter files; a value outside them
 stops the run with a message that names the field):
@@ -162,6 +165,23 @@ Leave the field blank (`null` in `config.json`, the default) to use `x2` as give
 `x2` is shown next to the centre distance in the GUI, in the headless output and as
 `x2_from_center_distance` in the run record. Example: the default pair z = 18 / 36, x1 = 0.2
 at a_w = 27.5 mm gives x2 = 0.3329. A centre distance at or below `a_d·cos α` is refused.
+
+### Basic rack of gear 2
+
+Each gear can be cut with its own basic rack (ISO 21771-1, 9.2). `addendum_factor_a2`,
+`dedendum_factor_d2`, `hob_edge_radius_c2` and `tooth_edge_radius_e2` (GUI: *Addendum Factor, a2*
+and the three fields below it under the mating gear; headless: `--addendum-2`, `--dedendum-2`,
+`--hob-edge-2`, `--tooth-edge-2`) are the factors of gear 2. A blank field (`null` in
+`config.json`, the default) uses the gear 1 value, so results do not change until a value is
+given. The module, pressure angle and backlash stay shared, since the two gears must mesh.
+The same ranges apply as for gear 1. For a helical pair they are normal values, like the
+others.
+
+Every result follows the gear's own rack: tip and root circles, tip clearances
+(gear 1 tip over gear 2 root `(d2 − a1) m` and the other way `(d1 − a2) m` for a pair
+without profile shift), contact ratio, interference and assembly checks, the fillets and
+`Y_F·Y_S`, and the inspection dimensions. Example: a shorter gear 2 tooth `a2 = 0.8` with a
+deeper root `d2 = 1.4` on the default pair leaves gear 1 drawn the same.
 
 ### Tip shortening
 

@@ -552,8 +552,7 @@ def inspect_gear(
         pins = PinResult(dp, ideal, measurement, diameter_at(roll), z < 0, bool(helix))
         sec_spec = section.driver if gear_type == 'driver' else section.driven
         zc, xc, bc, ac, dc, *_ = gear_math.handle_internal_gear_parameters(
-            z, sec_spec.profile_shift, section.backlash_factor, section.addendum_factor,
-            section.dedendum_factor, section.hob_edge_radius, section.tooth_edge_radius,
+            z, sec_spec.profile_shift, section.backlash_factor, *section.rack_factors(gear_type),
         )
         xc, _, ac, dc = gear_math.apply_tool_infeed(z > 0, xc, bc, ac, dc,
                                                     section.pressure_angle_deg)

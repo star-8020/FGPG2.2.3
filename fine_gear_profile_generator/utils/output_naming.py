@@ -143,6 +143,10 @@ def write_run_record(
         json.dump(record, handle, indent=2, ensure_ascii=False)
 
 
+def _blank(value):
+    return '' if value is None else value
+
+
 def inputs_from_parameters(params: GearPairParameters) -> Dict[str, object]:
     """GUI-style input values for a parameter object (used by the headless mode)."""
 
@@ -164,6 +168,10 @@ def inputs_from_parameters(params: GearPairParameters) -> Dict[str, object]:
         'helix_hand': params.helix_hand,
         'face_width': params.face_width,
         'center_distance_aw': '' if params.center_distance is None else params.center_distance,
+        'addendum_factor_a2': _blank(params.driven_addendum_factor),
+        'dedendum_factor_d2': _blank(params.driven_dedendum_factor),
+        'hob_edge_radius_c2': _blank(params.driven_hob_edge_radius),
+        'tooth_edge_radius_e2': _blank(params.driven_tooth_edge_radius),
         'teeth_number_z2': params.driven.teeth,
         'offset_factor_x2': params.driven.profile_shift,
         'x_0': params.center_x,
