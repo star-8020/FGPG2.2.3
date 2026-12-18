@@ -51,6 +51,7 @@ import numpy as np
 from scipy.optimize import brentq
 
 from . import gear_math, geometry_generator, helical
+from .gear_core import resolve_center_distance
 from .models import GearPairParameters, GearPairResult, GearProfileGeometry, Spline
 
 
@@ -458,6 +459,7 @@ def inspect_gear(
     can be measured.  Problems are reported in ``notes``.
     """
 
+    params = resolve_center_distance(params)
     spec = params.driver if gear_type == 'driver' else params.driven
     m, z, x, b = params.module, spec.teeth, spec.profile_shift, params.backlash_factor
     alpha_deg = params.pressure_angle_deg

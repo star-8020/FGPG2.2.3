@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import Dict, Union
+
+import numpy as np
 
 from . import basic_data, gear_math, geometry_generator, helical
 from .models import (
@@ -24,6 +27,26 @@ def _resolve_parameters(
     return GearPairParameters.from_dict(params)
 
 
+def resolve_center_distance(params: GearPairParameters) -> GearPairParameters:
+    """Parameters with the gear 2 profile shift derived from a given centre distance.
+
+    Returns ``params`` itself when no centre distance is given.  For a helical
+    pair the centre distance fixes the transverse working pressure angle; the
+    shifts stay normal-plane values (``x_n = x_t / cos(beta)``).  The result
+    keeps ``center_distance``, so applying this twice gives the same values.
+    """
+
+    if params.center_distance is None:
+        return params
+    cb = float(np.cos(np.deg2rad(params.helix_angle_deg)))
+    alpha_t = np.rad2deg(np.arctan(np.tan(np.deg2rad(params.pressure_angle_deg)) / cb))
+    shift_sum = gear_math.shift_sum_for_center_distance(
+        params.module / cb, params.driver.teeth, params.driven.teeth, alpha_t,
+        params.center_distance) / cb
+    driven = replace(params.driven, profile_shift=shift_sum - params.driver.profile_shift)
+    return replace(params, driven=driven)
+
+
 def _describe_undercut(geometry_status: str) -> str:
     """Translate the geometry generator status into a user-facing message.
 
@@ -40,7 +63,7 @@ def generate_gear_pair(
 ) -> GearPairResult:
     """Compute all derived geometry and analysis data for the supplied gear pair."""
 
-    given = _resolve_parameters(params)
+    given = resolve_center_distance(_resolve_parameters(params))
     # Helical gears are drawn in the transverse section, which meshes like a
     # spur pair with the transverse values; spur gears pass through unchanged.
     p = helical.transverse_parameters(given)
@@ -146,6 +169,8 @@ def generate_gear_pair(
             helix_angle_deg=given.helix_angle_deg,
             overlap_ratio=overlap,
             total_contact_ratio=None if overlap is None else contact_ratio + overlap,
+            driven_shift_from_center_distance=(
+                None if given.center_distance is None else given.driven.profile_shift),
         ),
         gear1=geometry('driver'),
         gear2=geometry('driven'),

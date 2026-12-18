@@ -58,13 +58,14 @@ python -m fine_gear_profile_generator.main --headless --tip-shortening    # see 
 python -m fine_gear_profile_generator.main --headless --params result/FGPG_..._params.json
 python -m fine_gear_profile_generator.main --headless --params result/FGPG_...json --z1 21 --x1 0.3
 python -m fine_gear_profile_generator.main --headless --module 1.5 --z1 13 --z2 -41
+python -m fine_gear_profile_generator.main --headless --center-distance 27.5   # see "Given centre distance"
 ```
 
 Without `--params` a headless run uses the defaults in `config.json`. `--params FILE` reads the
 same files as the GUI's **Load**: a saved parameter file, an old `Inputs.dat` or a result
 `.json`, so a result can be run again headless (the run record of the new run holds the same
 inputs and results). Values the file does not hold come from `config.json`. The other options
-override the file: `--module`, `--z1`, `--z2`, `--x1`, `--x2`, `--fillet-method`,
+override the file: `--module`, `--z1`, `--z2`, `--x1`, `--x2`, `--center-distance`, `--fillet-method`,
 `--cutter-teeth`, `--tip-shortening`, `--pin-diameter`, `--pin-diameter-2`. A pin diameter
 saved in the file is used unless `--pin-diameter`/`--pin-diameter-2` is given, and headless
 run records now store the pin diameters too.
@@ -145,6 +146,22 @@ stops the run with a message that names the field):
 - helix angle 0° ≤ β < 45° (`helix_angle_beta`, 0 = spur gear), hand `right` or `left`
   (`helix_hand`, the hand of gear 1; gear 2 has the opposite hand) and face width ≥ 0
   (`face_width` in mm, used only for the overlap ratio; 0 = not given).
+
+### Given centre distance
+
+`center_distance_aw` (mm; GUI: *Centre Distance, a_w* under the mating gear; headless:
+`--center-distance`) sets the centre distance instead of the profile shift of gear 2
+(ISO 21771-1, 5.3.4). The sum of the shifts follows from
+`cos αw = a_d·cos α / a_w` and `x1 + x2 = (z1 + z2)(inv αw − inv α) / (2 tan α)`, with
+`a_d = m (z1 + z2) / 2`; gear 2 gets `x2 = (x1 + x2) − x1`, and the `x2` field is not used.
+For a ring gear the signed convention applies (`z2 < 0`, `a_w` entered as a positive value).
+For helical gears the transverse values are used (`m_t`, `α_t`, `αwt`) and the shifts stay
+normal values: `x1 + x2 = (z1 + z2)(inv αwt − inv αt) / (2 tan αn)`.
+
+Leave the field blank (`null` in `config.json`, the default) to use `x2` as given. The derived
+`x2` is shown next to the centre distance in the GUI, in the headless output and as
+`x2_from_center_distance` in the run record. Example: the default pair z = 18 / 36, x1 = 0.2
+at a_w = 27.5 mm gives x2 = 0.3329. A centre distance at or below `a_d·cos α` is refused.
 
 ### Tip shortening
 

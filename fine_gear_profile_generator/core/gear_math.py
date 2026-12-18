@@ -50,6 +50,39 @@ def calculate_operating_pressure_angle(
     return float(alpha_w)
 
 
+def shift_sum_for_center_distance(
+    module: float,
+    z1: int,
+    z2: int,
+    alpha_deg: float,
+    center_distance: float,
+) -> float:
+    """Sum of the profile shifts ``x1 + x2`` that gives a centre distance (ISO 21771-1, 5.3.4).
+
+    ``cos(alpha_w) = a_d cos(alpha) / a_w`` with ``a_d = m (z1 + z2) / 2``, then
+    ``x1 + x2 = (z1 + z2) (inv alpha_w - inv alpha) / (2 tan alpha)``.  Signed
+    convention: for an internal pair ``z1 + z2 < 0``; ``center_distance`` is the
+    magnitude either way.
+    """
+
+    if z1 < 0 and z2 < 0:
+        raise ValueError("Two internal gears cannot mesh.")
+    teeth_sum = z1 + z2
+    if teeth_sum == 0:
+        raise ValueError("The internal gear must have more teeth than the pinion.")
+    alpha = np.deg2rad(alpha_deg)
+    reference = module * abs(teeth_sum) / 2
+    cos_aw = reference * np.cos(alpha) / center_distance
+    if not 0 < cos_aw < 1:
+        limit = reference * np.cos(alpha)
+        raise ValueError(
+            f"Centre distance a_w = {center_distance:g} mm is too small: it must be more than "
+            f"{limit:.4f} mm (the reference centre distance {reference:.4f} mm times cos alpha)."
+        )
+    alpha_w = np.arccos(cos_aw)
+    return float(teeth_sum * (inv(alpha_w) - inv(alpha)) / (2 * np.tan(alpha)))
+
+
 def tip_radius(module: float, teeth: int, profile_shift: float, addendum: float) -> float:
     """Tip radius (always positive) using the signed convention for internal gears.
 

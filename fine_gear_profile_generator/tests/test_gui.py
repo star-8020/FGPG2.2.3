@@ -78,6 +78,17 @@ class TestGearAppGui(unittest.TestCase):
         self.app.run_calculation()
         self.assertEqual(len(self.errors), 1)
 
+    def test_given_centre_distance_sets_x2(self):
+        self.assertEqual(self.app.vars['center_distance_aw'].get(), '')
+        self.app.vars['center_distance_aw'].set('27.5')
+        self.app.run_calculation()
+        self.assertEqual(self.errors, [])
+        self.assertEqual(self.app.vars['center_distance'].get(), "27.5000 mm, given: x2 = 0.3329")
+        self.app.vars['center_distance_aw'].set('25')  # less than a_d cos(alpha)
+        self.app.run_calculation()
+        self.assertEqual(len(self.errors), 1)
+        self.assertIn('too small', self.errors[0])
+
     def test_invalid_input_shows_error(self):
         self.app.vars['root_fillet_method'].set('shaper_trochoid')
         self.app.vars['shaper_n0'].set('3')
