@@ -78,6 +78,12 @@ FIELD_OVERRIDES = (
     ('driver_thickness_lower', 'esni'),
     ('driven_thickness_upper', 'esns2'),
     ('driven_thickness_lower', 'esni2'),
+    ('hob_protuberance', 'protuberance'),
+    ('hob_protuberance_angle_deg', 'protuberance_angle'),
+    ('hob_allowance', 'allowance'),
+    ('driven_hob_protuberance', 'protuberance2'),
+    ('driven_hob_protuberance_angle_deg', 'protuberance_angle2'),
+    ('driven_hob_allowance', 'allowance2'),
     ('driven_fillet_method', 'fillet_method_2'),
     ('mating_allowance', 'mating_allowance'),
 )
@@ -309,6 +315,18 @@ def main(argv: Optional[list[str]] = None) -> None:
         parser.add_argument(flag, dest=key, type=float,
                             help=f'Headless: {what} of the normal tooth thickness of {gear} [mm]; '
                                  f'gives the W and M ranges (give both limits). ISO 21771-1, 9.4.')
+    for flag, key, what in (('--protuberance', 'protuberance', 'protuberance pr [mm]'),
+                            ('--protuberance-angle', 'protuberance_angle',
+                             'protuberance angle alpha_pr [deg]'),
+                            ('--allowance', 'allowance', 'grinding allowance q [mm]'),
+                            ('--protuberance-2', 'protuberance2', 'protuberance pr [mm]'),
+                            ('--protuberance-angle-2', 'protuberance_angle2',
+                             'protuberance angle alpha_pr [deg]'),
+                            ('--allowance-2', 'allowance2', 'grinding allowance q [mm]')):
+        gear = 'gear 2 (default: the gear 1 value)' if key.endswith('2') else 'gear 1'
+        parser.add_argument(flag, dest=key, type=float,
+                            help=f'Headless: protuberance hob {what} of {gear}. '
+                                 f'ISO 21771-1, 8.2.1 and 9.2.1.')
     parser.add_argument('--pressure-angle', type=float,
                         help='Headless: pressure angle alpha [deg] (normal for helical gears).')
     parser.add_argument('--backlash', type=float, help='Headless: backlash factor b.')
@@ -353,7 +371,11 @@ def main(argv: Optional[list[str]] = None) -> None:
                      'center_distance': args.center_distance,
                      'a2': args.a2, 'd2': args.d2, 'c2': args.c2, 'e2': args.e2,
                      'esns': args.esns, 'esni': args.esni, 'esns2': args.esns2,
-                     'esni2': args.esni2, 'pressure_angle': args.pressure_angle,
+                     'esni2': args.esni2, 'protuberance': args.protuberance,
+                     'protuberance_angle': args.protuberance_angle, 'allowance': args.allowance,
+                     'protuberance2': args.protuberance2,
+                     'protuberance_angle2': args.protuberance_angle2,
+                     'allowance2': args.allowance2, 'pressure_angle': args.pressure_angle,
                      'backlash': args.backlash, 'a': args.a, 'd': args.d, 'c': args.c,
                      'e': args.e, 'mating_allowance': args.mating_allowance,
                      'fillet_method_2': args.fillet_method_2,

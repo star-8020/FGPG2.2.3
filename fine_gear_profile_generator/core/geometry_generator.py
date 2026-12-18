@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import List, Optional, Tuple, Union
 
 import numpy as np
@@ -91,6 +91,10 @@ class ResolvedTooth:
     edge_angle: float
     pitch_angle: float
     alignment_angle: float
+    # Protuberance hob: pr - q as a normal factor of m_n and the protuberance
+    # angle (normal, radians); 0 for a plain hob or when it does not apply.
+    protuberance: float = 0.0
+    protuberance_angle: float = 0.0
 
 
 def resolve_tooth(params: GearPairParameters, gear_type: str) -> ResolvedTooth:
@@ -149,6 +153,9 @@ def resolve_tooth(params: GearPairParameters, gear_type: str) -> ResolvedTooth:
             )
         notes.extend(rack_notes)
 
+    protuberance, protuberance_angle = _protuberance(params, gear_type, gear_spec.teeth, method,
+                                                     notes)
+
     (
         base_angle, mid_angle, involute_start_angle, involute_theta_start, involute_theta_end,
         edge_angle, tooth_edge_calc, pitch_angle, alignment_angle,
@@ -163,8 +170,41 @@ def resolve_tooth(params: GearPairParameters, gear_type: str) -> ResolvedTooth:
         tooth_edge=tooth_edge_calc, base_angle=base_angle, mid_angle=mid_angle,
         involute_start_angle=involute_start_angle, involute_theta_start=involute_theta_start,
         involute_theta_end=involute_theta_end, edge_angle=edge_angle, pitch_angle=pitch_angle,
-        alignment_angle=alignment_angle,
+        alignment_angle=alignment_angle, protuberance=protuberance,
+        protuberance_angle=protuberance_angle,
     )
+
+
+def _protuberance(params: GearPairParameters, gear_type: str, teeth: int, method: str,
+                  notes: List[str]) -> Tuple[float, float]:
+    """Protuberance hob ``((pr - q) / m_n, alpha_pr)`` that cuts this gear (radians).
+
+    ``(0, 0)`` for a plain hob, and, with a note, where the hob does not cut the
+    root: an internal gear, a shaper-cut or mating-optimised fillet, or
+    ``q = pr`` (finishing takes the protuberance's undercut away).
+    """
+
+    pr, angle, q = params.protuberance(gear_type)
+    if pr <= 0:
+        return 0.0, 0.0
+    label = "Gear 1" if gear_type == 'driver' else "Gear 2"
+    if teeth < 0:
+        notes.append(f"{label}: the protuberance hob is not used for an internal gear.")
+        return 0.0, 0.0
+    if method != 'rack_trochoid':
+        notes.append(f"{label}: the protuberance hob is not used with the "
+                     f"{FILLET_NAMES.get(method, method)}.")
+        return 0.0, 0.0
+    if pr - q <= 0:
+        notes.append(f"{label}: protuberance pr = machining allowance q, so no undercut is left "
+                     "after finishing; the plain hob fillet is drawn.")
+        return 0.0, 0.0
+    # pr and q are in mm; the rack tool takes normal factors of m_n (the module of
+    # transverse parameters is m_n / cos(beta)).
+    normal_module = params.module
+    if params.transverse:
+        normal_module *= np.cos(np.deg2rad(params.helix_angle_deg))
+    return float((pr - q) / normal_module), float(np.deg2rad(angle))
 
 
 
@@ -525,7 +565,8 @@ def _helical_virtual_gear(params: GearPairParameters, tooth: ResolvedTooth, sap_
     b_n, d_n, c_n = _normal_rack(params, tooth.backlash, tooth.dedendum, tooth.hob_edge)
     end = m_n * z_n / 2 + (tip_form_radius - m_t * tooth.teeth / 2)  # same height above d
     flank, start, _, rb_n = helical.virtual_rack_flank(
-        params, z_n, tooth.shift / np.cos(beta), b_n, d_n, c_n, end)
+        params, z_n, tooth.shift / np.cos(beta), b_n, d_n, c_n, end,
+        protuberance=tooth.protuberance, protuberance_angle=tooth.protuberance_angle)
     tip_n = np.sqrt(max(end ** 2 - rb_n ** 2, 0.0))
     p_bn = np.pi * m_n * np.cos(alpha_n)
     # The virtual start of contact stays on the base circle (as for spur gears).
@@ -720,7 +761,14 @@ def generate_tooth_profile(
         b_n, d_n, c_n = _normal_rack(params, backlash_calc, dedendum_calc, hob_edge_calc)
         involute_theta_start, root1_vertices, root_end_angle, undercut = helical.rack_fillet(
             params, teeth_calc, shift_calc / np.cos(np.deg2rad(params.helix_angle_deg)), b_n, d_n,
-            c_n, involute_start_angle, params.segmentation.root_round)
+            c_n, involute_start_angle, params.segmentation.root_round,
+            tooth.protuberance, tooth.protuberance_angle)
+        undercut_status = "Corrected" if undercut else "OK"
+    elif tooth.protuberance > 0:  # spur gear cut by a protuberance hob
+        involute_theta_start, root1_vertices, root_end_angle, undercut = helical.rack_fillet(
+            replace(params, transverse=True), teeth_calc, shift_calc, backlash_calc,
+            dedendum_calc, hob_edge_calc, involute_start_angle, params.segmentation.root_round,
+            tooth.protuberance, tooth.protuberance_angle)
         undercut_status = "Corrected" if undercut else "OK"
     else:  # 'rack_trochoid' (and the tip of a shaper-cut or mating-optimised ring)
         involute_theta_start, alpha_transition, theta_end, undercut = gear_math.rack_fillet_start(
@@ -752,6 +800,13 @@ def generate_tooth_profile(
         if not ring_fillet.tangent_to_involute:
             undercut_status = "Corrected"
 
+    if tooth.protuberance > 0:
+        rb_fillet = 0.5 * params.module * teeth_calc * np.cos(base_angle)
+        depth = helical.fillet_undercut(root1_vertices, rb_fillet, involute_start_angle)
+        label = "Gear 1" if gear_type == 'driver' else "Gear 2"
+        notes.append(f"{label}: protuberance hob undercut q_Fs = {depth:.4f} mm, root form "
+                     f"diameter d_Ff = {2 * rb_fillet * np.hypot(1.0, involute_theta_start):.4f} mm "
+                     "(ISO 21771-1, 8.2.1).")
     if involute_theta_start >= involute_theta_end:
         raise ValueError(
             "The root fillet reaches the tooth tip: no involute flank is left. "

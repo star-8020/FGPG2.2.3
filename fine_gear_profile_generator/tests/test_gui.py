@@ -118,6 +118,21 @@ class TestGearAppGui(unittest.TestCase):
         self.assertEqual(len(self.errors), 1)
         self.assertIn('both tooth thickness', self.errors[0])
 
+    def test_protuberance_hob_inputs(self):
+        self.assertEqual(self.app._params_from_ui().protuberance('driver'), (0.0, 10.0, 0.0))
+        self.app.vars['hob_protuberance_pr'].set('0.05')
+        self.app.vars['hob_allowance_q'].set('0.01')
+        self.app.vars['hob_protuberance_angle2'].set('8')
+        params = self.app._params_from_ui()
+        self.assertEqual(params.protuberance('driver'), (0.05, 10.0, 0.01))
+        self.assertEqual(params.protuberance('driven'), (0.05, 8.0, 0.01))
+        self.app.run_calculation()
+        self.assertEqual(self.errors, [])
+        self.app.vars['hob_allowance_q'].set('0.1')
+        self.app.run_calculation()
+        self.assertEqual(len(self.errors), 1)
+        self.assertIn('allowance q', self.errors[0])
+
     def test_invalid_input_shows_error(self):
         self.app.vars['root_fillet_method'].set('shaper_trochoid')
         self.app.vars['shaper_n0'].set('3')

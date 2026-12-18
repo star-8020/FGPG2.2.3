@@ -52,6 +52,14 @@ FALLBACK_DEFAULTS = {
     'thickness_lower_esni': None,
     'thickness_upper_esns2': None,
     'thickness_lower_esni2': None,
+    # Protuberance hob (ISO 21771-1, 8.2.1 and 9.2.1): protuberance pr and grinding
+    # allowance q in mm, protuberance angle alpha_pr in degrees; gear 2 None = gear 1.
+    'hob_protuberance_pr': 0.0,
+    'hob_protuberance_angle': 10.0,
+    'hob_allowance_q': 0.0,
+    'hob_protuberance_pr2': None,
+    'hob_protuberance_angle2': None,
+    'hob_allowance_q2': None,
     'working_directory': './result/',
 }
 
@@ -189,6 +197,12 @@ def get_default_gear_pair_parameters(config_data: Dict[str, object] | None = Non
         driver_thickness_lower=optional_float(defaults.get('thickness_lower_esni')),
         driven_thickness_upper=optional_float(defaults.get('thickness_upper_esns2')),
         driven_thickness_lower=optional_float(defaults.get('thickness_lower_esni2')),
+        hob_protuberance=float(defaults.get('hob_protuberance_pr') or 0.0),
+        hob_protuberance_angle_deg=float(defaults.get('hob_protuberance_angle') or 10.0),
+        hob_allowance=float(defaults.get('hob_allowance_q') or 0.0),
+        driven_hob_protuberance=optional_float(defaults.get('hob_protuberance_pr2')),
+        driven_hob_protuberance_angle_deg=optional_float(defaults.get('hob_protuberance_angle2')),
+        driven_hob_allowance=optional_float(defaults.get('hob_allowance_q2')),
         center_x=float(defaults.get('x_0', FALLBACK_DEFAULTS['x_0'])),
         center_y=float(defaults.get('y_0', FALLBACK_DEFAULTS['y_0'])),
     )

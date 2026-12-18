@@ -35,6 +35,9 @@ SPEC_FIELDS = [
     ("face_width", "Face Width", "[mm] (0 = not given)"),
     ("thickness_upper_esns", "Thickness Dev., E_sns", "[mm] (blank = none)"),
     ("thickness_lower_esni", "Thickness Dev., E_sni", "[mm] (blank = none)"),
+    ("hob_protuberance_pr", "Hob Protuberance, pr", "[mm] (0 = none)"),
+    ("hob_protuberance_angle", "Protuberance Angle", "[deg] (< alpha)"),
+    ("hob_allowance_q", "Grinding Allowance, q", "[mm] (<= pr)"),
 ]
 
 HELIX_HAND_LABEL = "Helix Hand (gear 1) ="
@@ -50,6 +53,9 @@ MATING_FIELDS = [
     ("tooth_edge_radius_e2", "Tooth Edge Radius, e2", "(blank = gear 1)"),
     ("thickness_upper_esns2", "Thickness Dev., E_sns2", "[mm] (blank = none)"),
     ("thickness_lower_esni2", "Thickness Dev., E_sni2", "[mm] (blank = none)"),
+    ("hob_protuberance_pr2", "Hob Protuberance, pr2", "(blank = gear 1)"),
+    ("hob_protuberance_angle2", "Protuberance Angle 2", "(blank = gear 1)"),
+    ("hob_allowance_q2", "Grinding Allowance, q2", "(blank = gear 1)"),
 ]
 
 SHAPER_FIELDS = [
@@ -416,6 +422,13 @@ class GearApp(tk.Tk):
                 driver_thickness_lower=optional_float(self.vars['thickness_lower_esni'].get()),
                 driven_thickness_upper=optional_float(self.vars['thickness_upper_esns2'].get()),
                 driven_thickness_lower=optional_float(self.vars['thickness_lower_esni2'].get()),
+                hob_protuberance=float(self.vars['hob_protuberance_pr'].get() or 0),
+                hob_protuberance_angle_deg=float(self.vars['hob_protuberance_angle'].get() or 10),
+                hob_allowance=float(self.vars['hob_allowance_q'].get() or 0),
+                driven_hob_protuberance=optional_float(self.vars['hob_protuberance_pr2'].get()),
+                driven_hob_protuberance_angle_deg=optional_float(
+                    self.vars['hob_protuberance_angle2'].get()),
+                driven_hob_allowance=optional_float(self.vars['hob_allowance_q2'].get()),
             )
             return params
         except (ValueError, KeyError) as error:
