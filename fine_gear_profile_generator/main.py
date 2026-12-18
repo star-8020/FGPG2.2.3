@@ -88,6 +88,14 @@ FIELD_OVERRIDES = (
     ('tip_chamfer_angle_deg', 'chamfer_angle'),
     ('driven_tip_chamfer_height', 'chamfer2'),
     ('driven_tip_chamfer_angle_deg', 'chamfer_angle2'),
+    ('tip_relief', 'tip_relief'),
+    ('tip_relief_diameter', 'tip_relief_d'),
+    ('root_relief', 'root_relief'),
+    ('root_relief_diameter', 'root_relief_d'),
+    ('driven_tip_relief', 'tip_relief2'),
+    ('driven_tip_relief_diameter', 'tip_relief_d2'),
+    ('driven_root_relief', 'root_relief2'),
+    ('driven_root_relief_diameter', 'root_relief_d2'),
     ('driven_fillet_method', 'fillet_method_2'),
     ('mating_allowance', 'mating_allowance'),
 )
@@ -340,6 +348,15 @@ def main(argv: Optional[list[str]] = None) -> None:
         gear = 'gear 2 (default: the gear 1 value)' if key.endswith('2') else 'gear 1'
         parser.add_argument(flag, dest=key, type=float,
                             help=f'Headless: {what} of {gear}. ISO 21771-1, 8.2.2.')
+    for flag, key, what in (('--tip-relief', 'tip_relief', 'tip relief C_alpha_a [mm]'),
+                            ('--tip-relief-diameter', 'tip_relief_d',
+                             'tip relief start diameter d_Ca [mm]'),
+                            ('--root-relief', 'root_relief', 'root relief C_alpha_f [mm]'),
+                            ('--root-relief-diameter', 'root_relief_d',
+                             'root relief start diameter d_Cf [mm]')):
+        for suffix, gear in (('', 'gear 1'), ('-2', 'gear 2')):
+            parser.add_argument(flag + suffix, dest=key + suffix[1:], type=float,
+                                help=f'Headless: {what} of {gear}. ISO 21771-1, 8.3.2.')
     parser.add_argument('--pressure-angle', type=float,
                         help='Headless: pressure angle alpha [deg] (normal for helical gears).')
     parser.add_argument('--backlash', type=float, help='Headless: backlash factor b.')
@@ -390,7 +407,16 @@ def main(argv: Optional[list[str]] = None) -> None:
                      'protuberance_angle2': args.protuberance_angle2,
                      'allowance2': args.allowance2, 'chamfer': args.chamfer,
                      'chamfer_angle': args.chamfer_angle, 'chamfer2': args.chamfer2,
-                     'chamfer_angle2': args.chamfer_angle2, 'pressure_angle': args.pressure_angle,
+                     'chamfer_angle2': args.chamfer_angle2,
+                     'tip_relief': args.tip_relief,
+                     'tip_relief_d': args.tip_relief_d,
+                     'root_relief': args.root_relief,
+                     'root_relief_d': args.root_relief_d,
+                     'tip_relief2': args.tip_relief2,
+                     'tip_relief_d2': args.tip_relief_d2,
+                     'root_relief2': args.root_relief2,
+                     'root_relief_d2': args.root_relief_d2,
+                     'pressure_angle': args.pressure_angle,
                      'backlash': args.backlash, 'a': args.a, 'd': args.d, 'c': args.c,
                      'e': args.e, 'mating_allowance': args.mating_allowance,
                      'fillet_method_2': args.fillet_method_2,

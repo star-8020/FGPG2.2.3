@@ -14,6 +14,7 @@ from . import internal_mating_fillet as internal_mating_generator
 from . import root_strength
 from . import shaper_fillet as shaper_fillet_generator
 from . import tip_chamfer as tip_chamfer_generator
+from . import profile_relief as profile_relief_generator
 from .models import (Arc, FilletReport, GearPairParameters, RootStrengthReport,
                      ShaperCutterParameters, Spline, StructuredToothProfile)
 
@@ -100,6 +101,10 @@ class ResolvedTooth:
     # involute_theta_end is the tip form circle and edge_angle where the tip
     # circle starts after the chamfer (and its tip round).
     chamfer: Optional[tip_chamfer_generator.TipChamfer] = None
+    # Tip and root relief (ISO 21771-1, 8.3.2) as given, (C_alpha_a, d_Ca,
+    # C_alpha_f, d_Cf) in mm; None without one.  Resolved on the flank by
+    # generate_tooth_profile(), where the root form diameter is known.
+    relief: Optional[Tuple[float, float, float, float]] = None
 
 
 def resolve_tooth(params: GearPairParameters, gear_type: str) -> ResolvedTooth:
@@ -176,6 +181,7 @@ def resolve_tooth(params: GearPairParameters, gear_type: str) -> ResolvedTooth:
         rb = 0.5 * params.module * teeth_calc * np.cos(base_angle)
         involute_theta_end = float(np.sqrt((chamfer.form_radius / rb) ** 2 - 1.0))
         edge_angle = chamfer.edge_angle
+    relief = _relief_inputs(params, gear_type, gear_spec.teeth, chamfer, notes)
 
     return ResolvedTooth(
         method=method, notes=notes, teeth=teeth_calc, shift=shift_calc, backlash=backlash_calc,
@@ -184,7 +190,7 @@ def resolve_tooth(params: GearPairParameters, gear_type: str) -> ResolvedTooth:
         involute_start_angle=involute_start_angle, involute_theta_start=involute_theta_start,
         involute_theta_end=involute_theta_end, edge_angle=edge_angle, pitch_angle=pitch_angle,
         alignment_angle=alignment_angle, protuberance=protuberance,
-        protuberance_angle=protuberance_angle, chamfer=chamfer,
+        protuberance_angle=protuberance_angle, chamfer=chamfer, relief=relief,
     )
 
 
@@ -218,6 +224,65 @@ def _tip_chamfer(params: GearPairParameters, gear_type: str, given_teeth: int, t
         f"(transverse), chamfering base diameter d_bK = {2 * chamfer.base_radius:.4f} mm, tool "
         f"form height h_FfP0 = {chamfer.tool_form_height:.4f} mm (ISO 21771-1, 8.2.2).")
     return chamfer
+
+
+def _relief_inputs(params: GearPairParameters, gear_type: str, given_teeth: int,
+                   chamfer: Optional[tip_chamfer_generator.TipChamfer],
+                   notes: List[str]) -> Optional[Tuple[float, float, float, float]]:
+    """Tip and root relief of this gear as given (ISO 21771-1, 8.3.2), or ``None``."""
+
+    relief = params.profile_relief(gear_type)
+    if relief[0] <= 0 and relief[2] <= 0:
+        return None
+    label = "Gear 1" if gear_type == 'driver' else "Gear 2"
+    if given_teeth < 0:
+        notes.append(f"{label}: the tip and root relief are not used for an internal gear.")
+        return None
+    if 'mating_optimized' in (params.fillet_method_for('driver'),
+                              params.fillet_method_for('driven')):
+        raise ValueError("A tip or root relief cannot be combined with the mating-optimised "
+                         "fillet yet: use the rack or shaper-cutter fillet.")
+    if relief[0] > 0 and chamfer is not None:
+        raise ValueError(f"{label}: a tip relief cannot be combined with a tip chamfer yet: "
+                         "use one of them.")
+    return relief
+
+
+def _profile_relief(tooth: ResolvedTooth, base_radius: float, roll_start: float,
+                    roll_end: float, label: str,
+                    notes: List[str]) -> profile_relief_generator.ProfileRelief:
+    """Resolve the relief of a flank from ``roll_start`` to ``roll_end`` (rolls ``tan alpha``)."""
+
+    tip, d_ca, root, d_cf = tooth.relief
+    rb = base_radius
+    rho_ff, rho_fa = rb * roll_start, rb * roll_end
+    d_ff, d_fa = 2 * rb * np.hypot(1.0, roll_start), 2 * rb * np.hypot(1.0, roll_end)
+
+    def roll(diameter, symbol):
+        if not d_ff < diameter < d_fa:
+            raise ValueError(
+                f"{label}: the relief start diameter {symbol} = {diameter:g} mm must lie on the "
+                f"involute flank, between d_Ff = {d_ff:.4f} mm and d_Fa = {d_fa:.4f} mm.")
+        return float(np.sqrt((0.5 * diameter) ** 2 - rb * rb))
+
+    rho_ca = roll(d_ca, "d_Ca") if tip > 0 else rho_fa
+    rho_cf = roll(d_cf, "d_Cf") if root > 0 else rho_ff
+    if tip > 0 and root > 0 and rho_cf > rho_ca:
+        raise ValueError(f"{label}: the root relief (from d_Cf = {d_cf:g} mm) and the tip relief "
+                         f"(from d_Ca = {d_ca:g} mm) overlap: d_Cf must not be above d_Ca.")
+    parts = []
+    if tip > 0:
+        parts.append(f"tip relief C_alpha_a = {tip:.4f} mm from d_Ca = {d_ca:.4f} mm "
+                     f"(L_Ca = {rho_fa - rho_ca:.4f} mm to d_Fa = {d_fa:.4f} mm)")
+    if root > 0:
+        parts.append(f"root relief C_alpha_f = {root:.4f} mm from d_Cf = {d_cf:.4f} mm "
+                     f"(L_Cf = {rho_cf - rho_ff:.4f} mm to d_Ff = {d_ff:.4f} mm)")
+    notes.append(f"{label}: " + ", ".join(parts) + ", linear along the line of action, "
+                 "transverse (ISO 21771-1, 8.3.2).")
+    return profile_relief_generator.ProfileRelief(
+        base_radius=float(rb), start_angle=float(tooth.involute_start_angle),
+        tip_amount=float(tip), tip_start=rho_ca, tip_end=rho_fa,
+        root_amount=float(root), root_start=rho_cf, root_end=rho_ff)
 
 
 def _protuberance(params: GearPairParameters, gear_type: str, teeth: int, method: str,
@@ -860,17 +925,47 @@ def generate_tooth_profile(
             "Check the profile shift, dedendum and tip radius values."
         )
 
-    flank1_vertices = involute_curve(
-        params.module, teeth_calc, params.segmentation.involute,
-        involute_theta_start, involute_theta_end, base_angle, involute_start_angle,
-    )
+    tip_radius = params.module * (teeth_calc / 2 + shift_calc + addendum_calc)
+    edge_radius = params.module * tooth_edge_calc
+    relief = None
+    flank_end = involute_theta_end
+    if tooth.relief is not None:
+        label = "Gear 1" if gear_type == 'driver' else "Gear 2"
+        relief = _profile_relief(tooth, base_radius, involute_theta_start, involute_theta_end,
+                                 label, notes)
+        if relief.root_amount > 0:
+            # The tool that relieves the root generates the fillet turned with it, so
+            # the fillet still meets the relieved flank.
+            turn = relief.root_amount / base_radius
+            cos_t, sin_t = np.cos(turn), np.sin(turn)
+            root1_vertices = [(float(cos_t * x - sin_t * y), float(sin_t * x + cos_t * y))
+                              for x, y in root1_vertices]
+            root_end_angle = float(root_end_angle + turn)
+        if relief.tip_amount > 0:
+            if edge_radius > 0:
+                # The tip round is tangent to the relieved flank and the tip circle.
+                rho, centre = relief.tip_round(relief.tip_start * (1 + 1e-9), tip_radius,
+                                               edge_radius)
+                flank_end = rho / base_radius
+                edge_angle = float(np.arctan2(centre[1], centre[0]))
+            else:
+                edge_angle = float(edge_angle + relief.tip_amount / base_radius)
+            if edge_angle > mid_angle:
+                raise ValueError(
+                    f"{label}: the tip relief C_alpha_a = {relief.tip_amount:g} mm makes the "
+                    "tooth tip pointed: make it smaller or the tip round smaller.")
+        flank1_vertices = relief.flank(base_radius * involute_theta_start,
+                                       base_radius * flank_end, params.segmentation.involute)
+    else:
+        flank1_vertices = involute_curve(
+            params.module, teeth_calc, params.segmentation.involute,
+            involute_theta_start, involute_theta_end, base_angle, involute_start_angle,
+        )
     pinion_mating = method == 'mating_optimized' and ring_mating is None
     if method == 'shaper_trochoid' or pinion_mating:
         # Make the junction exact (the fillet end lies on the involute to ~1e-12).
         flank1_vertices[0] = root1_vertices[-1]
 
-    tip_radius = params.module * (teeth_calc / 2 + shift_calc + addendum_calc)
-    edge_radius = params.module * tooth_edge_calc
     chamfer1_vertices = None
     if tooth.chamfer is not None:
         chamfer1_vertices = tooth.chamfer.points(params.segmentation.edge)

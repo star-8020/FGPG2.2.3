@@ -147,6 +147,22 @@ class TestGearAppGui(unittest.TestCase):
         self.assertEqual(len(self.errors), 1)
         self.assertIn('Chamfering pressure angle', self.errors[0])
 
+    def test_profile_relief_inputs(self):
+        self.assertEqual(self.app._params_from_ui().profile_relief('driver'), (0.0, 0.0, 0.0, 0.0))
+        self.app.vars['tip_relief_caa'].set('0.01')
+        self.app.vars['tip_relief_dca'].set('19.8')
+        self.app.vars['root_relief_caf2'].set('0.005')
+        self.app.vars['root_relief_dcf2'].set('34.5')
+        params = self.app._params_from_ui()
+        self.assertEqual(params.profile_relief('driver'), (0.01, 19.8, 0.0, 0.0))
+        self.assertEqual(params.profile_relief('driven'), (0.0, 0.0, 0.005, 34.5))
+        self.app.run_calculation()
+        self.assertEqual(self.errors, [])
+        self.app.vars['tip_relief_dca'].set('')
+        self.app.run_calculation()
+        self.assertEqual(len(self.errors), 1)
+        self.assertIn('d_Ca', self.errors[0])
+
     def test_invalid_input_shows_error(self):
         self.app.vars['root_fillet_method'].set('shaper_trochoid')
         self.app.vars['shaper_n0'].set('3')

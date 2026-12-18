@@ -292,6 +292,44 @@ The chamfer applies to external gears, spur or helical, with the rack or shaper 
 not used for an internal gear (a note says so). With the mating-optimised fillet on either gear
 it is refused for now, since that fillet is generated against the mate's tip round.
 
+### Tip and root relief
+
+Tip and root relief (ISO 21771-1, 8.3.2) take material off the involute flank, more and more
+towards the tip from the start diameter `d_Ca`, and towards the root from `d_Cf`. Here the relief
+grows linearly along the line of action and reaches its amount where the involute flank ends:
+`C_αa` at the tip form diameter `d_Fa` (where the tip round, or the tip circle, starts) and
+`C_αf` at the root form diameter `d_Ff` (where the root fillet starts). The amounts are normal to
+the involute in the transverse plane, the plane in which a profile tester measures them.
+
+| Key (GUI field, headless flag) | Meaning |
+|---|---|
+| `tip_relief_caa` (*Tip Relief, C_alpha_a*, `--tip-relief`) | Tip relief `C_αa` in mm (0 = none, the default). |
+| `tip_relief_dca` (*Tip Relief Start, d_Ca*, `--tip-relief-diameter`) | Diameter `d_Ca` in mm where the tip relief starts, between `d_Ff` and `d_Fa`. |
+| `root_relief_caf` (*Root Relief, C_alpha_f*, `--root-relief`) | Root relief `C_αf` in mm (0 = none, the default). |
+| `root_relief_dcf` (*Root Relief Start, d_Cf*, `--root-relief-diameter`) | Diameter `d_Cf` in mm where the root relief starts, between `d_Ff` and `d_Ca`. |
+
+Gear 2 has its own four values (`tip_relief_caa2`, …, flags ending in `-2`), since the
+diameters belong to one gear; they are not copied from gear 1.
+
+The tip round `e` is drawn tangent to the relieved flank and the tip circle. The root fillet is
+turned with the root relief (as the tool that relieves the root generates it), so it still meets
+the flank and the root is `C_αf` thinner on each side; `Y_F·Y_S` is estimated on this drawn root.
+A note gives the amounts, the start diameters and the relief lengths `L_Ca`, `L_Cf` on the line of
+action. The drawn contact ratio still counts the relieved parts as flank, since the relief is meant
+to come into contact under load. The span and pin measurements must touch the unrelieved part
+(between `d_Cf` and `d_Ca`), and a note says so when no anvil position or pin does. A start diameter off the flank, overlapping reliefs
+and a relief that makes the tooth pointed are refused.
+
+Example: the default pair with `C_αa = 0.01` mm from `d_Ca = 19.8` mm and `C_αf = 0.005` mm from
+`d_Cf = 18.0` mm on gear 1 gives `L_Ca = 0.475` mm and `L_Cf = 2.899` mm; the drawn contact ratio
+stays 1.478 and `Y_F·Y_S` of gear 1 goes from 3.589 to 3.611.
+
+The relief applies to external gears, spur or helical, with the rack, protuberance or shaper
+fillet. It is not used for an internal gear (a note says so). For now it is refused with the
+mating-optimised fillet on either gear, and a tip relief is refused together with a tip chamfer
+(a root relief can be combined with one). Profile crowning and slope modification (8.3.3, 8.3.4)
+are not drawn yet.
+
 `shaper_cutter_defaults` is used when `root_fillet_method` is `shaper_trochoid`:
 
 ```json

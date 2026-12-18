@@ -382,6 +382,19 @@ class GearPairParameters:
     tip_chamfer_angle_deg: float = DEFAULT_CHAMFER_ANGLE
     driven_tip_chamfer_height: Optional[float] = None
     driven_tip_chamfer_angle_deg: Optional[float] = None
+    # Tip and root relief (ISO 21771-1, 8.3.2): amounts C_alpha_a, C_alpha_f in mm,
+    # normal to the involute in the transverse plane, growing linearly along the
+    # line of action from the start diameters d_Ca, d_Cf (mm) to the tip and root
+    # form diameters.  0 (the default): no relief.  Each gear has its own values,
+    # since the diameters belong to one gear.
+    tip_relief: float = 0.0
+    tip_relief_diameter: float = 0.0
+    root_relief: float = 0.0
+    root_relief_diameter: float = 0.0
+    driven_tip_relief: float = 0.0
+    driven_tip_relief_diameter: float = 0.0
+    driven_root_relief: float = 0.0
+    driven_root_relief_diameter: float = 0.0
     # Set by helical.transverse_parameters(): the values above are the
     # transverse section's (spur-equivalent) values.  Not an input.
     transverse: bool = False
@@ -433,6 +446,8 @@ class GearPairParameters:
         if (self.driven_tip_chamfer_height is not None
                 or self.driven_tip_chamfer_angle_deg is not None):
             self._check_chamfer("gear 2", *self.tip_chamfer('driven'))
+        self._check_relief("gear 1", *self.profile_relief('driver'))
+        self._check_relief("gear 2", *self.profile_relief('driven'))
         if not self.mating_allowance >= 0:
             raise ValueError(
                 f"Mating fillet allowance must not be negative (got {self.mating_allowance:g})."
@@ -500,6 +515,30 @@ class GearPairParameters:
             raise ValueError(
                 f"Chamfering pressure angle alpha_KP0 of {gear} must be above the pressure "
                 f"angle {self.pressure_angle_deg:g} deg and below 90 deg (got {angle:g} deg).")
+
+    @staticmethod
+    def _check_relief(gear: str, tip: float, tip_diameter: float, root: float,
+                      root_diameter: float) -> None:
+        for name, amount, diameter, symbols in (("Tip", tip, tip_diameter, ("C_alpha_a", "d_Ca")),
+                                                ("Root", root, root_diameter,
+                                                 ("C_alpha_f", "d_Cf"))):
+            if not amount >= 0:
+                raise ValueError(f"{name} relief {symbols[0]} of {gear} must not be negative "
+                                 f"(got {amount:g}).")
+            if amount > 0 and not diameter > 0:
+                raise ValueError(f"{name} relief of {gear}: give the start diameter {symbols[1]} "
+                                 f"in mm (got {diameter:g}).")
+
+    def profile_relief(self, gear_type: str) -> Tuple[float, float, float, float]:
+        """Relief ``(C_alpha_a, d_Ca, C_alpha_f, d_Cf)`` in mm of ``'driver'`` or ``'driven'``."""
+
+        if gear_type == 'driven':
+            values = (self.driven_tip_relief, self.driven_tip_relief_diameter,
+                      self.driven_root_relief, self.driven_root_relief_diameter)
+        else:
+            values = (self.tip_relief, self.tip_relief_diameter, self.root_relief,
+                      self.root_relief_diameter)
+        return tuple(float(v) for v in values)
 
     def tip_chamfer(self, gear_type: str) -> Tuple[float, float]:
         """Tip chamfer ``(h_K [mm], alpha_KP0 [deg])`` of ``'driver'`` or ``'driven'``.
@@ -597,6 +636,14 @@ class GearPairParameters:
             "ALPHA_K": self.tip_chamfer_angle_deg,
             "HK2": self.driven_tip_chamfer_height,
             "ALPHA_K2": self.driven_tip_chamfer_angle_deg,
+            "CAA": self.tip_relief,
+            "DCA": self.tip_relief_diameter,
+            "CAF": self.root_relief,
+            "DCF": self.root_relief_diameter,
+            "CAA2": self.driven_tip_relief,
+            "DCA2": self.driven_tip_relief_diameter,
+            "CAF2": self.driven_root_relief,
+            "DCF2": self.driven_root_relief_diameter,
         }
 
     @classmethod
@@ -651,6 +698,14 @@ class GearPairParameters:
             tip_chamfer_angle_deg=float(params.get("ALPHA_K") or DEFAULT_CHAMFER_ANGLE),
             driven_tip_chamfer_height=optional_float(params.get("HK2")),
             driven_tip_chamfer_angle_deg=optional_float(params.get("ALPHA_K2")),
+            tip_relief=float(params.get("CAA") or 0.0),
+            tip_relief_diameter=float(params.get("DCA") or 0.0),
+            root_relief=float(params.get("CAF") or 0.0),
+            root_relief_diameter=float(params.get("DCF") or 0.0),
+            driven_tip_relief=float(params.get("CAA2") or 0.0),
+            driven_tip_relief_diameter=float(params.get("DCA2") or 0.0),
+            driven_root_relief=float(params.get("CAF2") or 0.0),
+            driven_root_relief_diameter=float(params.get("DCF2") or 0.0),
         )
 
 
