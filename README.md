@@ -41,6 +41,18 @@ python -m venv .venv
 .venv/bin/pip install -r fine_gear_profile_generator/requirements.txt   # Windows: .venv\Scripts\pip
 ```
 
+Or install the package itself from the repository root (`pyproject.toml`), which also gives the
+`fgpg` command (the same as `python -m fine_gear_profile_generator.main`). Install it editable
+(`-e`), so that it keeps reading `config.json` from the repository. `[dev]` adds pytest,
+pytest-xdist and ruff:
+
+```bash
+.venv/bin/pip install -e ".[dev]"
+.venv/bin/fgpg --headless
+.venv/bin/python -m pytest -q -n auto    # tests in parallel (pytest-xdist)
+.venv/bin/ruff check .
+```
+
 Run everything from the repository root (the folder that holds `config.json`).
 
 **GUI**
