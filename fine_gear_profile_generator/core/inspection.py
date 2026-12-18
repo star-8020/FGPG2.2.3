@@ -35,6 +35,10 @@ section like a pin of diameter ``dp / cos(beta_b)``, so
 ``inv(phi) = inv(alpha_t) + dp/(z*m_n*cos(alpha_n)) - e_t/d`` and
 ``M = d_b/cos(phi) + dp`` (times ``cos(90 deg / z)`` for odd ``z``), while it
 touches the flank at the transverse roll ``tan(phi) - dp*cos(beta_b)/d_b``.
+An internal helical gear is measured between two balls:
+``inv(phi) = inv(alpha_t) + e_t/d - dp/(|z|*m_n*cos(alpha_n))``,
+``M = d_b/cos(phi) - dp`` (times ``cos(90 deg / |z|)`` for odd ``z``), contact at
+the transverse roll ``tan(phi) + dp*cos(beta_b)/d_b``.
 """
 
 from __future__ import annotations
@@ -57,6 +61,10 @@ INTERNAL_SPAN_NOTE = ("not applicable to an internal gear (the anvils cannot rea
 HELICAL_NOTE = ("Helical gear: the tooth thickness is the normal circular thickness on the "
                 "reference circle, the span W is measured normal to the teeth, and M is the "
                 "measurement over two balls.")
+
+INTERNAL_HELICAL_NOTE = ("Helical internal gear: the tooth thickness is the normal circular "
+                         "thickness of a ring tooth on the reference circle, and M is the "
+                         "measurement between two balls.")
 
 
 def _helix(module: float, teeth: int, alpha_deg: float, helix_angle_deg: float):
@@ -215,27 +223,31 @@ def ideal_ball_diameter(module: float, teeth: int, alpha_deg: float, profile_shi
                         contact_diameter: Optional[float] = None) -> float:
     """Ball diameter that touches the flanks of a helical gear on ``d + 2*x_n*m_n`` (mm).
 
-    The transverse circle ``m_t*z + 2*x_n*m_n`` (or ``contact_diameter``).
-    External gears only.  With ``helix_angle_deg = 0`` it is the ideal pin.
+    The transverse circle ``|m_t*z + 2*x_n*m_n|`` (or ``contact_diameter``);
+    signed convention for internal gears (``z < 0``).  With
+    ``helix_angle_deg = 0`` it is the ideal pin.
     """
 
-    if teeth <= 0:
-        raise ValueError("Internal helical gears are not supported.")
     m_t, alpha_t, db, cos_bb = _helix(module, teeth, alpha_deg, helix_angle_deg)
-    dc = m_t * teeth + 2 * profile_shift * module if contact_diameter is None else contact_diameter
+    dc = (abs(m_t * teeth + 2 * profile_shift * module) if contact_diameter is None
+          else contact_diameter)
     if dc <= db:
         raise ValueError("The circle d + 2xm lies inside the base circle; enter a ball diameter.")
     roll_c = np.sqrt((dc / db) ** 2 - 1)
     eta = _helical_space_half_angle(module, teeth, alpha_deg, profile_shift, backlash_factor,
                                     helix_angle_deg)
     shift = (1 - cos_bb ** 2) / cos_bb  # sin^2(beta_b)/cos(beta_b)
+    # External: the ball centre lies outside the contact (tan(phi) = roll + u*cos(beta_b)),
+    # internal: inside it (tan(phi) = roll - u*cos(beta_b)); u = dp/db.
+    sign = 1.0 if teeth > 0 else -1.0
+    phi0 = roll_c - gear_math.inv(alpha_t) + sign * eta
 
-    def miss(u):  # u = dp/db; tan(phi) must equal the contact roll + u*cos(beta_b)
-        phi = roll_c - gear_math.inv(alpha_t) + eta - u * shift
-        return np.tan(phi) - roll_c - u * cos_bb
+    def miss(u):
+        phi = phi0 - sign * u * shift
+        return sign * (np.tan(phi) - roll_c - sign * u * cos_bb)
 
     hi = 0.5
-    if miss(0.0) <= 0 or not 0 < roll_c - gear_math.inv(alpha_t) + eta < np.pi / 2:
+    if miss(0.0) <= 0 or not 0 < phi0 < np.pi / 2:
         raise ValueError("No ideal ball fits this tooth space; enter a ball diameter.")
     while miss(hi) > 0:
         hi *= 2
@@ -274,13 +286,11 @@ def pin_centre_angle(module: float, teeth: int, alpha_deg: float, profile_shift:
     sign = 1 if teeth > 0 else -1
     value = gear_math.inv(alpha) + sign * (pin_diameter / db - eta)
     if helix_angle_deg:
-        # A ball: z*m_n*cos(alpha_n) = d_b*cos(beta_b).
-        if teeth < 0:
-            raise ValueError("Internal helical gears are not supported.")
+        # A ball: |z|*m_n*cos(alpha_n) = d_b*cos(beta_b).
         alpha_t = _helix(module, teeth, alpha_deg, helix_angle_deg)[1]
         eta = _helical_space_half_angle(module, teeth, alpha_deg, profile_shift, backlash_factor,
                                         helix_angle_deg)
-        value = gear_math.inv(alpha_t) + pin_diameter / db - eta
+        value = gear_math.inv(alpha_t) + sign * (pin_diameter / db - eta)
     if value <= 0:
         size = "small" if teeth > 0 else "large"
         raise ValueError(f"dp={pin_diameter:.4f} is too {size}: its centre would lie inside "
@@ -327,7 +337,12 @@ class PinResult:
     measurement: float  # M, mm
     contact_diameter: float  # where the pins touch the flanks, mm
     between_pins: bool  # True for an internal gear
-    balls: bool = False  # True for a helical gear (measured over two balls)
+    balls: bool = False  # True for a helical gear (measured over / between two balls)
+
+    @property
+    def kind(self) -> str:
+        """``over pins``, ``over balls``, ``between pins`` or ``between balls``."""
+        return f"{'between' if self.between_pins else 'over'} {'balls' if self.balls else 'pins'}"
 
 
 @dataclass
@@ -350,9 +365,7 @@ class InspectionDimensions:
             "span_note": INTERNAL_SPAN_NOTE if self.teeth < 0 else None,
             "pin_diameter_mm": self.pins.pin_diameter if self.pins else None,
             "pin_diameter_ideal": self.pins.ideal if self.pins else None,
-            "pin_measurement": (None if self.pins is None
-                                else "between pins" if self.pins.between_pins
-                                else "over balls" if self.pins.balls else "over pins"),
+            "pin_measurement": None if self.pins is None else self.pins.kind,
             "pin_M_mm": self.pins.measurement if self.pins else None,
             "notes": list(self.notes),
         }
@@ -367,8 +380,7 @@ class InspectionDimensions:
         if self.span is not None:
             lines.append(f"{label} span W (k={self.span.teeth_spanned}) : {self.span.span:.4f} mm")
         if self.pins is not None:
-            kind = ("between pins" if self.pins.between_pins
-                    else "over balls" if self.pins.balls else "over pins")
+            kind = self.pins.kind
             which = " (ideal)" if self.pins.ideal else ""
             lines.append(f"{label} M {kind}, dp={self.pins.pin_diameter:.4f}{which} : "
                          f"{self.pins.measurement:.4f} mm")
@@ -458,12 +470,10 @@ def inspect_gear(
     section = params
     cos_bb = 1.0  # cos(beta_b): a ball touches the flank at the roll tan(phi) - dp*cos_bb/db
     if helix:
-        if z < 0:
-            raise ValueError("Internal helical pairs are not supported yet (spur internal pairs are).")
         section = helical.transverse_parameters(params)
         _, _, db, cos_bb = _helix(m, z, alpha_deg, helix)
         rb = db / 2
-        notes.append(HELICAL_NOTE)
+        notes.append(HELICAL_NOTE if z > 0 else INTERNAL_HELICAL_NOTE)
 
     thickness = tooth_thickness(m, z, alpha_deg, x, b)
     roll_lo, roll_hi = _involute_roll_range(geometry, section, gear_type)
@@ -536,7 +546,7 @@ def inspect_gear(
         notes.append(f"Pin measurement: {exc}")
     else:
         centre_r = rb / np.cos(phi)
-        roll = np.tan(phi) - dp * cos_bb / db if z > 0 else np.tan(phi) + dp / db
+        roll = np.tan(phi) - dp * cos_bb / db if z > 0 else np.tan(phi) + dp * cos_bb / db
         pins = PinResult(dp, ideal, measurement, diameter_at(roll), z < 0, bool(helix))
         sec_spec = section.driver if gear_type == 'driver' else section.driven
         zc, xc, _, _, dc, *_ = gear_math.handle_internal_gear_parameters(

@@ -43,7 +43,7 @@ end in themselves. The aim is a stronger tooth root:
 
 What exists today: `shaper_trochoid` generates the fillet with a circular cutter tip and an
 optional protuberance (sections 2 to 5), for external gears and, with the cutter meshing inside
-the ring, for internal gears (`core/internal_shaper_fillet.py`, README "Internal gears"), and for external helical gears with the tip round drawn as an ellipse in the transverse section
+the ring, for internal gears (`core/internal_shaper_fillet.py`, README "Internal gears"), and for helical gears, external and internal, with the tip round drawn as an ellipse in the transverse section
 (README "Helical gears"). The fillet is still defined by a cutting tool, not
 optimised against the mating gear.
 

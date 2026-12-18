@@ -431,21 +431,33 @@ def _elliptical_tip_angle(rs0, rho, stretch, rb0, cutter_half_base, protuberance
     return float(brentq(excess, 0.0, hi, xtol=1e-15))
 
 
-def _elliptical_envelope(kin: _Kinematics, s, rho, stretch, rb0, cutter_half_base, protuberance):
+def _elliptical_envelope(kin, s, rho, stretch, rb0, cutter_half_base, protuberance,
+                         mirror: bool = False):
     """``contact``, ``arc_position`` and ``arc_end`` for an elliptical tip round.
 
     The envelope point at gear rotation ``theta`` is where the ellipse normal is
     perpendicular to the velocity of that cutter point relative to the gear.
-    ``arc_position`` is its ellipse parameter ``t``.
+    ``arc_position`` is its ellipse parameter ``t``.  ``kin`` needs ``C`` and
+    ``ratio`` (cutter frame turned by ``ratio * theta``, centre at ``(C, 0)``,
+    seen in a gear frame turned by ``-theta``).  With ``mirror`` the cutter
+    tooth axis is ``+x`` instead of ``-x`` (the internal-gear frame of
+    :mod:`internal_shaper_fillet`); the tip is built in the ``-x`` frame and
+    reflected.
     """
     C, ratio = kin.C, kin.ratio
-    gamma = np.pi - np.arctan2(s[1], s[0])
+    flip = np.diag([-1.0, 1.0]) if mirror else np.eye(2)
+    s_tip = flip @ s
+    gamma = np.pi - np.arctan2(s_tip[1], s_tip[0])
     rs0 = float(np.linalg.norm(s))
     _, arc_end = _ellipse_flank_contact(rs0, rho, stretch, rb0, cutter_half_base, protuberance,
                                         gamma)
 
+    def tip(t):
+        q, n = _ellipse(s_tip, rho, stretch, t)
+        return flip @ q, flip @ n
+
     def condition(t, theta):
-        q, n = _ellipse(s, rho, stretch, t)
+        q, n = tip(t)
         theta0 = ratio * theta
         fixed = np.array([C, 0.0]) + _rot(theta0) @ q
         velocity = -_J @ (_rot(-theta) @ fixed) + _rot(-theta) @ (ratio * (_J @ (_rot(theta0) @ q)))
@@ -459,7 +471,7 @@ def _elliptical_envelope(kin: _Kinematics, s, rho, stretch, rb0, cutter_half_bas
 
     def contact(theta):
         t = parameter(theta)
-        q, n = _ellipse(s, rho, stretch, t)
+        q, n = tip(t)
         theta0 = ratio * theta
         point = _rot(-theta) @ (np.array([C, 0.0]) + _rot(theta0) @ q)
         return point, _rot(-theta) @ (_rot(theta0) @ n)

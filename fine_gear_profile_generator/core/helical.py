@@ -57,8 +57,6 @@ def transverse_parameters(params: GearPairParameters) -> GearPairParameters:
 
     if params.helix_angle_deg == 0 or params.transverse:
         return params
-    if params.driver.teeth < 0 or params.driven.teeth < 0:
-        raise ValueError("Internal helical pairs are not supported yet (spur internal pairs are).")
     beta = np.deg2rad(params.helix_angle_deg)
     cb = float(np.cos(beta))
     alpha_n = np.deg2rad(params.pressure_angle_deg)

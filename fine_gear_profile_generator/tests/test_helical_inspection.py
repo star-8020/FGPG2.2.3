@@ -41,6 +41,75 @@ def ball_gap(m_n, z, alpha_n, x, b, beta, dp):
     return np.sqrt(res.fun) - dp / 2, res.x[0] - roll
 
 
+INTERNAL_CASES = ((-60, -0.2, 20.0), (-45, 0.0, 30.0), (-71, 0.3, 15.0), (-50, -0.5, 25.0))
+
+
+def ring_ball_gap(m_n, z, alpha_n, x, b, beta, dp):
+    """As :func:`ball_gap`, for the flank of a ring space (internal gear, ``z < 0``)."""
+    m_t, alpha_t, db, cos_bb = inspection._helix(m_n, z, alpha_n, beta)
+    rb, r = db / 2, m_t * abs(z) / 2
+    # The ring space narrows towards the ring centre like the tooth of an external gear.
+    start = inspection._helical_space_half_angle(m_n, z, alpha_n, x, b, beta) + gear_math.inv(alpha_t)
+    m = inspection.pin_measurement(m_n, z, alpha_n, x, b, dp, beta)
+    centre_r = (m + dp) / 2 / (1.0 if z % 2 == 0 else np.cos(np.pi / (2 * abs(z))))
+    twist = np.tan(np.deg2rad(beta)) / r
+
+    def surface(v):
+        u, w = v
+        angle = start - (u - np.arctan(u)) + w * twist
+        radius = rb * np.hypot(1.0, u)
+        return np.array([radius * np.cos(angle), radius * np.sin(angle), w])
+
+    centre = np.array([centre_r, 0.0, 0.0])
+    roll = np.tan(np.arccos(rb / centre_r)) + dp * cos_bb / db  # reported contact
+    res = minimize(lambda v: np.sum((surface(v) - centre) ** 2), [roll, 0.0], method='Nelder-Mead',
+                   options={'xatol': 1e-13, 'fatol': 1e-22, 'maxiter': 20000})
+    return np.sqrt(res.fun) - dp / 2, res.x[0] - roll
+
+
+class TestInternalHelicalInspection(unittest.TestCase):
+    """Measurement between two balls of a helical ring gear."""
+
+    def test_ball_touches_the_helicoid_flanks(self):
+        for z, x, beta in INTERNAL_CASES:
+            for dp in (None, 3.0):
+                with self.subTest(z=z, x=x, beta=beta, dp=dp):
+                    d = dp or inspection.ideal_ball_diameter(2.0, z, 20.0, x, 0.05, beta)
+                    gap, roll_error = ring_ball_gap(2.0, z, 20.0, x, 0.05, beta, d)
+                    self.assertLess(abs(gap), 1e-9)
+                    self.assertLess(abs(roll_error), 1e-6)
+
+    def test_ideal_ball_touches_on_d_plus_2xm(self):
+        for z, x, beta in INTERNAL_CASES:
+            with self.subTest(z=z, x=x, beta=beta):
+                m_t, _, db, cos_bb = inspection._helix(2.0, z, 20.0, beta)
+                dp = inspection.ideal_ball_diameter(2.0, z, 20.0, x, 0.05, beta)
+                phi = inspection.pin_centre_angle(2.0, z, 20.0, x, 0.05, dp, beta)
+                roll = np.tan(phi) + dp * cos_bb / db
+                self.assertAlmostEqual(db * np.hypot(1, roll), abs(m_t * z + 2 * x * 2.0), places=10)
+
+    def test_spur_limit(self):
+        # A vanishing helix angle gives the spur ring's ideal pin and measurement between pins.
+        for z, x, _ in INTERNAL_CASES:
+            dp = inspection.ideal_pin_diameter(2.0, z, 20.0, x, 0.05)
+            self.assertAlmostEqual(inspection.ideal_ball_diameter(2.0, z, 20.0, x, 0.05, 1e-7), dp,
+                                   places=7)
+            self.assertAlmostEqual(inspection.pin_measurement(2.0, z, 20.0, x, 0.05, dp, 1e-7),
+                                   inspection.pin_measurement(2.0, z, 20.0, x, 0.05, dp), places=7)
+
+    def test_gear_pair_report(self):
+        params = make_params(z1=20, x1=0.2, z2=-60, x2=-0.2, beta=20.0)
+        result = gear_core.generate_gear_pair(params)
+        ring = inspection.inspect_gear_pair(params, result)[1]
+        self.assertIsNone(ring.span)
+        self.assertTrue(ring.pins.balls and ring.pins.between_pins)
+        self.assertEqual(ring.notes, [inspection.INTERNAL_HELICAL_NOTE])
+        self.assertEqual(ring.to_dict()['pin_measurement'], 'between balls')
+        self.assertIn('between balls', ring.summary_lines('Gear 2')[-1])
+        self.assertAlmostEqual(ring.tooth_thickness,
+                               inspection.tooth_thickness(1.0, -60, 20.0, -0.2, 0.05), places=12)
+
+
 class TestHelicalInspection(unittest.TestCase):
 
     def test_ball_touches_the_helicoid_flanks(self):
