@@ -344,10 +344,12 @@ class TestGearAppGui(unittest.TestCase):
         self.assertGreater(app.left_canvas.yview()[0], 0.0)
         app._on_mousewheel(type('Event', (), {'num': None, 'delta': 120})())
         self.assertEqual(app.left_canvas.yview()[0], 0.0)
-        # A panel that fits does not scroll.
-        app.left_canvas.configure(height=app.left_frame.winfo_reqheight() + 50)
-        app.update()
-        app._on_mousewheel(type('Event', (), {'num': 5, 'delta': 0})())
+        # A panel that fits does not scroll.  (The window cannot always grow
+        # to the panel's full height, e.g. on a short CI screen, so the fit is
+        # simulated with a canvas taller than the panel's reported height.)
+        with mock.patch.object(app.left_frame, 'winfo_reqheight',
+                               return_value=app.left_canvas.winfo_height() - 1):
+            app._on_mousewheel(type('Event', (), {'num': 5, 'delta': 0})())
         self.assertEqual(app.left_canvas.yview()[0], 0.0)
 
 
