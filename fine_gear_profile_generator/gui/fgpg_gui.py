@@ -118,6 +118,10 @@ class GearApp(tk.Tk):
 
         # Set initial visibility of the shaper frame
         self._toggle_shaper_widgets()
+        # The inputs as first shown (config.json defaults).  Load starts from
+        # these, so a file that lacks a key gets the default, as in a headless
+        # run with --params, not the value that was typed before.
+        self._default_inputs = self._ui_values()
 
     def create_entry(
         self,
@@ -574,8 +578,12 @@ class GearApp(tk.Tk):
                 return
         success, data_or_error = config_manager.load_params(path)
         if success and isinstance(data_or_error, dict):
+            for key, value in self._default_inputs.items():
+                self.vars[key].set(value)
             for key, value in data_or_error.items():
                 if key in self.vars:
+                    if value is None:  # "not set": blank, or gear 2 uses gear 1's method
+                        value = SAME_AS_GEAR1 if key == 'root_fillet_method_2' else ""
                     self.vars[key].set(value)
             self._toggle_shaper_widgets()
             self.status_var.set(f"Loaded {os.path.basename(path)}")

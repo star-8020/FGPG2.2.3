@@ -86,7 +86,8 @@ appended. Headless runs can choose the name with `--name`.
 
 In the GUI:
 - **Load** opens a parameter file or any result `.json`, so a result's inputs can be
-  restored. Old `Inputs.dat` files also load.
+  restored. Old `Inputs.dat` files also load. Inputs that the file does not hold go back to
+  the `config.json` defaults (as in a headless run with `--params`).
 - **Save** asks for a file name and suggests one from the gear data.
 - **Open Folder** shows the result folder.
 
@@ -104,11 +105,13 @@ xvfb-run -a python -m pytest   # Linux without a desktop: include the GUI tests
 CI runs the tests on Linux (Python 3.12, 3.14 and 3.15, including the real Tk GUI under
 Xvfb). It also runs `install_windows.bat` on a Windows runner.
 
-`tests/test_regression.py` pins everything FGPG reports for twelve representative pairs
+`tests/test_regression.py` pins everything FGPG reports for sixteen representative pairs
 (the default pair, rack undercut, mating-optimised and shaper fillets, internal pairs,
-25° with tip shortening): the tooth outline, tip and root radii, involute range, contact
+25° with tip shortening, and helical pairs with each fillet method and an internal helical
+pair): the tooth outline, tip and root radii, involute range, contact
 ratios, warnings, inspection dimensions, `Y_F`·`Y_S` of every fillet and the mating-optimised
-fillet report. The values are in
+fillet report (for helical pairs also the overlap ratio and the transverse module and pressure
+angle). The values are in
 `tests/data/regression_baseline.json` and must match to 1e-7 mm. When a change to the
 results is intended, rewrite the file and commit it with the change:
 

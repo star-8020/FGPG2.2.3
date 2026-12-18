@@ -97,6 +97,32 @@ class TestGearAppGui(unittest.TestCase):
         self.assertTrue(self.app.shaper_frame.grid_info())  # toggled after load
         self.assertEqual(self.app.status_var.get(), 'Loaded my_gear.json')
 
+    def test_load_resets_keys_missing_from_the_file(self):
+        # An older spur parameter file has no helix, face width, tip shortening or
+        # gear 2 method: those inputs go back to the config.json defaults, as in a
+        # headless run with --params, instead of keeping what was typed before.
+        import json
+        path = os.path.join(self._tmp.name, 'old_spur.json')
+        with open(path, 'w', encoding='utf-8') as handle:
+            json.dump({'module_m': '2', 'teeth_number_z': '21', 'shaper_tip_radius_factor': None}, handle)
+        defaults = dict(self.app._default_inputs)
+        self.app.vars['helix_angle_beta'].set('20')
+        self.app.vars['face_width'].set('15')
+        self.app.vars['tip_shortening'].set('on')
+        self.app.vars['root_fillet_method_2'].set('mating_optimized')
+        self.app.vars['teeth_number_z2'].set('50')
+        self.app.vars['shaper_tip_radius_factor'].set('0.3')
+        self.app.load_params_from_file(path)
+        self.assertEqual(self.errors, [])
+        self.assertEqual(self.app.vars['module_m'].get(), '2')
+        self.assertEqual(self.app.vars['teeth_number_z'].get(), '21')
+        for key in ('helix_angle_beta', 'face_width', 'tip_shortening', 'root_fillet_method_2',
+                    'teeth_number_z2'):
+            self.assertEqual(self.app.vars[key].get(), defaults[key], key)
+        self.assertEqual(self.app.vars['shaper_tip_radius_factor'].get(), '')  # None -> blank
+        self.assertEqual(self.app.vars['tip_shortening'].get(), 'off')
+        self.assertEqual(float(self.app.vars['helix_angle_beta'].get()), 0.0)
+
     def test_save_dialog_suggests_descriptive_name(self):
         with mock.patch.object(self.fgpg_gui.filedialog, 'asksaveasfilename', return_value='') as dialog:
             self.app.save_params_to_file()

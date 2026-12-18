@@ -45,13 +45,15 @@ DIGITS = 13
 
 def _pair(z1, x1, z2, x2, module=1.0, alpha=20.0, backlash=0.05, addendum=1.0, dedendum=1.25,
           hob_edge=0.2, tooth_edge=0.1, method="rack_trochoid", method2=None,
-          tip_shortening=False, allowance=0.05, seg=(12, 8, 12)) -> GearPairParameters:
+          tip_shortening=False, allowance=0.05, seg=(12, 8, 12), helix_angle=0.0,
+          helix_hand="right", face_width=0.0) -> GearPairParameters:
     return GearPairParameters(
         module=module, pressure_angle_deg=alpha, backlash_factor=backlash,
         addendum_factor=addendum, dedendum_factor=dedendum, hob_edge_radius=hob_edge,
         tooth_edge_radius=tooth_edge, driver=GearSpec(z1, x1), driven=GearSpec(z2, x2),
         segmentation=SegmentationSettings(*seg), root_fillet_method=method,
         driven_fillet_method=method2, tip_shortening=tip_shortening, mating_allowance=allowance,
+        helix_angle_deg=helix_angle, helix_hand=helix_hand, face_width=face_width,
     )
 
 
@@ -80,6 +82,15 @@ CASES: Dict[str, GearPairParameters] = {
     # Other pressure angle, no tip round, tip shortening.
     "alpha25_tip_shortening": _pair(14, 0.4, 21, 0.3, alpha=25.0, tooth_edge=0.0,
                                     tip_shortening=True),
+    # Helical pairs (transverse section drawn; normal inputs as on the hob).
+    "helical_default_rack": _pair(18, 0.2, 36, 0.0, helix_angle=20.0, face_width=20.0),
+    "helical_shaper": _pair(18, 0.2, 36, 0.0, method="shaper_trochoid", helix_angle=20.0,
+                            face_width=20.0),
+    "helical_mating_optimized": _pair(18, 0.2, 36, 0.0, method="mating_optimized",
+                                      helix_angle=20.0, face_width=20.0),
+    "helical_internal_mixed": _pair(28, 0.4098, -85, -0.6678, backlash=0.065,
+                                    method="mating_optimized", method2="shaper_trochoid",
+                                    helix_angle=20.0, helix_hand="left", face_width=20.0),
 }
 
 
@@ -157,7 +168,7 @@ def summarise(params: GearPairParameters) -> Dict[str, object]:
     result = gear_core.generate_gear_pair(params)
     dims1, dims2 = inspection.inspect_gear_pair(params, result)
     a = result.analysis
-    return {
+    summary = {
         "analysis": {
             "contact_ratio": _num(a.contact_ratio),
             "contact_ratio_drawn": _num(a.contact_ratio_drawn),
@@ -170,6 +181,15 @@ def summarise(params: GearPairParameters) -> Dict[str, object]:
         "gear1": _gear(result.gear1, dims1),
         "gear2": _gear(result.gear2, dims2),
     }
+    if params.helix_angle_deg:  # spur cases keep their original keys
+        summary["helical"] = {
+            "helix_angle_deg": _num(a.helix_angle_deg),
+            "overlap_ratio": _num(a.overlap_ratio),
+            "total_contact_ratio": _num(a.total_contact_ratio),
+            "transverse_module": _num(result.section.module),
+            "transverse_pressure_angle_deg": _num(result.section.pressure_angle_deg),
+        }
+    return summary
 
 
 def compare(expected, actual, path: str = "") -> List[str]:
@@ -242,6 +262,16 @@ class RegressionBaselineTest(unittest.TestCase):
             self.assertIsNotNone(b[name]["gear2"]["inspection"]["span_note"], name)
             self.assertLess(b[name]["analysis"]["center_distance"], 0, name)
         self.assertGreater(b["alpha25_tip_shortening"]["analysis"]["tip_shortening"], 0)
+        # Helical cases: every fillet method, and an internal helical pair.
+        for name in ("helical_default_rack", "helical_shaper", "helical_mating_optimized",
+                     "helical_internal_mixed"):
+            self.assertGreater(CASES[name].helix_angle_deg, 0, name)
+            self.assertIsNotNone(b[name]["helical"]["overlap_ratio"], name)
+        self.assertNotIn("helical", b["default_pair"])
+        self.assertEqual(b["helical_shaper"]["gear1"]["root_strength"]["fillet_method"],
+                         "shaper_trochoid")
+        self.assertIsNotNone(b["helical_mating_optimized"]["gear1"]["fillet"])
+        self.assertLess(b["helical_internal_mixed"]["analysis"]["center_distance"], 0)
         # Y_F*Y_S is given for every fillet method of an external gear.
         for name, gear, method in (("default_pair", "gear1", "rack_trochoid"),
                                    ("undercut_z8", "gear1", "rack_trochoid"),
