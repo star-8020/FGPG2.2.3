@@ -105,6 +105,19 @@ class TestGearAppGui(unittest.TestCase):
         self.assertEqual(len(self.errors), 1)
         self.assertIn('Gear 2 addendum', self.errors[0])
 
+    def test_thickness_limits_show_w_and_m_ranges(self):
+        self.app.vars['thickness_upper_esns'].set('-0.05')
+        self.app.vars['thickness_lower_esni'].set('-0.12')
+        self.app.run_calculation()
+        self.assertEqual(self.errors, [])
+        text = self.app.vars[self.fgpg_gui.INSPECTION_RESULTS[0]].get()
+        self.assertIn('span W limits', text)
+        self.assertIn('M limits', text)
+        self.app.vars['thickness_lower_esni'].set('')
+        self.app.run_calculation()
+        self.assertEqual(len(self.errors), 1)
+        self.assertIn('both tooth thickness', self.errors[0])
+
     def test_invalid_input_shows_error(self):
         self.app.vars['root_fillet_method'].set('shaper_trochoid')
         self.app.vars['shaper_n0'].set('3')

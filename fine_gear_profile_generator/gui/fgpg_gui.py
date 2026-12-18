@@ -33,6 +33,8 @@ SPEC_FIELDS = [
     ("tooth_edge_radius_e", "Tooth Edge Radius, e", ""),
     ("helix_angle_beta", "Helix Angle, beta", "[deg] (0 = spur)"),
     ("face_width", "Face Width", "[mm] (0 = not given)"),
+    ("thickness_upper_esns", "Thickness Dev., E_sns", "[mm] (blank = none)"),
+    ("thickness_lower_esni", "Thickness Dev., E_sni", "[mm] (blank = none)"),
 ]
 
 HELIX_HAND_LABEL = "Helix Hand (gear 1) ="
@@ -46,6 +48,8 @@ MATING_FIELDS = [
     ("dedendum_factor_d2", "Dedendum Factor, d2", "(blank = gear 1)"),
     ("hob_edge_radius_c2", "Hob Edge Radius, c2", "(blank = gear 1)"),
     ("tooth_edge_radius_e2", "Tooth Edge Radius, e2", "(blank = gear 1)"),
+    ("thickness_upper_esns2", "Thickness Dev., E_sns2", "[mm] (blank = none)"),
+    ("thickness_lower_esni2", "Thickness Dev., E_sni2", "[mm] (blank = none)"),
 ]
 
 SHAPER_FIELDS = [
@@ -408,6 +412,10 @@ class GearApp(tk.Tk):
                 driven_dedendum_factor=optional_float(self.vars['dedendum_factor_d2'].get()),
                 driven_hob_edge_radius=optional_float(self.vars['hob_edge_radius_c2'].get()),
                 driven_tooth_edge_radius=optional_float(self.vars['tooth_edge_radius_e2'].get()),
+                driver_thickness_upper=optional_float(self.vars['thickness_upper_esns'].get()),
+                driver_thickness_lower=optional_float(self.vars['thickness_lower_esni'].get()),
+                driven_thickness_upper=optional_float(self.vars['thickness_upper_esns2'].get()),
+                driven_thickness_lower=optional_float(self.vars['thickness_lower_esni2'].get()),
             )
             return params
         except (ValueError, KeyError) as error:

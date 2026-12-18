@@ -24,7 +24,12 @@ from .utils import config_manager, output_naming
 
 
 def _apply_overrides(params, overrides: dict):
-    """Apply direct command-line gear values (module, z1, z2, x1, x2) to ``params``."""
+    """Apply direct command-line values to ``params``.
+
+    Gear values (``module``, ``z1``, ``z2``, ``x1``, ``x2``), the names in
+    :data:`FIELD_OVERRIDES` and the shaper cutter values in
+    :data:`CUTTER_OVERRIDES`; ``None`` entries are ignored.
+    """
 
     driver = params.driver
     driven = params.driven
@@ -40,19 +45,48 @@ def _apply_overrides(params, overrides: dict):
                          profile_shift=driven.profile_shift if overrides.get('x2') is None
                          else overrides['x2'])
     module = params.module if overrides.get('module') is None else overrides['module']
-    helix = {key: overrides[name] for key, name in (('helix_angle_deg', 'helix_angle'),
-                                                    ('helix_hand', 'helix_hand'),
-                                                    ('face_width', 'face_width'),
-                                                    ('center_distance', 'center_distance'),
-                                                    ('driven_addendum_factor', 'a2'),
-                                                    ('driven_dedendum_factor', 'd2'),
-                                                    ('driven_hob_edge_radius', 'c2'),
-                                                    ('driven_tooth_edge_radius', 'e2'))
-             if overrides.get(name) is not None}
-    if (driver is params.driver and driven is params.driven and module == params.module
-            and not helix):
-        return params
-    return replace(params, module=module, driver=driver, driven=driven, **helix)
+    values = {key: overrides[name] for key, name in FIELD_OVERRIDES
+              if overrides.get(name) is not None}
+    if (driver is not params.driver or driven is not params.driven or module != params.module
+            or values):
+        params = replace(params, module=module, driver=driver, driven=driven, **values)
+    cutter = {key: overrides[name] for key, name in CUTTER_OVERRIDES
+              if overrides.get(name) is not None}
+    if cutter:
+        base = params.shaper_cutter or ShaperCutterParameters()
+        params = replace(params, shaper_cutter=replace(base, **cutter))
+    return params
+
+
+# (GearPairParameters field, override name) for the direct command-line values.
+FIELD_OVERRIDES = (
+    ('pressure_angle_deg', 'pressure_angle'),
+    ('backlash_factor', 'backlash'),
+    ('addendum_factor', 'a'),
+    ('dedendum_factor', 'd'),
+    ('hob_edge_radius', 'c'),
+    ('tooth_edge_radius', 'e'),
+    ('helix_angle_deg', 'helix_angle'),
+    ('helix_hand', 'helix_hand'),
+    ('face_width', 'face_width'),
+    ('center_distance', 'center_distance'),
+    ('driven_addendum_factor', 'a2'),
+    ('driven_dedendum_factor', 'd2'),
+    ('driven_hob_edge_radius', 'c2'),
+    ('driven_tooth_edge_radius', 'e2'),
+    ('driver_thickness_upper', 'esns'),
+    ('driver_thickness_lower', 'esni'),
+    ('driven_thickness_upper', 'esns2'),
+    ('driven_thickness_lower', 'esni2'),
+    ('driven_fillet_method', 'fillet_method_2'),
+    ('mating_allowance', 'mating_allowance'),
+)
+# (ShaperCutterParameters field, override name).
+CUTTER_OVERRIDES = (
+    ('tip_radius_factor', 'cutter_tip_radius'),
+    ('protuberance_factor', 'cutter_protuberance'),
+    ('profile_shift', 'cutter_shift'),
+)
 
 
 def run_headless_mode(
@@ -81,11 +115,12 @@ def run_headless_mode(
             ``.json`` record (the files the GUI's *Load* accepts).  Its values
             replace the ``config.json`` defaults; values it does not hold keep
             the defaults.  The other arguments still override it.
-        overrides: Direct gear values: ``module``, ``z1``, ``z2``, ``x1``,
-            ``x2``, ``helix_angle``, ``helix_hand``, ``face_width``,
-            ``center_distance``, and ``a2``, ``d2``, ``c2``, ``e2`` (the basic
-            rack of gear 2) (``None`` entries are ignored).  A centre
-            distance sets ``x2`` (the given ``x2`` is not used).  They override the file.
+        overrides: Direct values: ``module``, ``z1``, ``z2``, ``x1``, ``x2``
+            and the names in :data:`FIELD_OVERRIDES` and :data:`CUTTER_OVERRIDES`
+            (for example ``a2``, ``d2``, ``c2``, ``e2`` for the basic rack of
+            gear 2, ``esns``/``esni`` for the thickness limits); ``None``
+            entries are ignored.  A centre distance sets ``x2`` (the given
+            ``x2`` is not used).  They override the file.
 
     Returns:
         Process exit code (0 on success).
@@ -107,14 +142,15 @@ def run_headless_mode(
                 for given, from_file in zip(pin_diameters, file_pins)
             )
         params = config_manager.get_default_gear_pair_parameters(config_data)
-        params = _apply_overrides(params, overrides or {})
         if fillet_method is not None:
-            shaper = params.shaper_cutter
-            if fillet_method == 'shaper_trochoid' and shaper is None:
-                shaper = config_manager.build_shaper_cutter_parameters(
-                    config_manager.get_shaper_defaults(config_data)
-                )
-            params = replace(params, root_fillet_method=fillet_method, shaper_cutter=shaper)
+            params = replace(params, root_fillet_method=fillet_method)
+        if (overrides or {}).get('fillet_method_2') is not None:
+            params = replace(params, driven_fillet_method=overrides['fillet_method_2'])
+        if params.shaper_cutter is None and 'shaper_trochoid' in (
+                params.fillet_method_for('driver'), params.fillet_method_for('driven')):
+            params = replace(params, shaper_cutter=config_manager.build_shaper_cutter_parameters(
+                config_manager.get_shaper_defaults(config_data)))
+        params = _apply_overrides(params, overrides or {})
         if tip_shortening is not None:
             params = replace(params, tip_shortening=tip_shortening)
         if cutter_teeth is not None:
@@ -265,8 +301,36 @@ def main(argv: Optional[list[str]] = None) -> None:
         parser.add_argument(flag, dest=key, type=float,
                             help=f'Headless: {what} of the basic rack of gear 2 (default: the '
                                  f'gear 1 value). ISO 21771-1, 9.2.')
+    for flag, key, what in (('--thickness-upper', 'esns', 'upper limit deviation E_sns'),
+                            ('--thickness-lower', 'esni', 'lower limit deviation E_sni'),
+                            ('--thickness-upper-2', 'esns2', 'upper limit deviation E_sns'),
+                            ('--thickness-lower-2', 'esni2', 'lower limit deviation E_sni')):
+        gear = 'gear 2' if key.endswith('2') else 'gear 1'
+        parser.add_argument(flag, dest=key, type=float,
+                            help=f'Headless: {what} of the normal tooth thickness of {gear} [mm]; '
+                                 f'gives the W and M ranges (give both limits). ISO 21771-1, 9.4.')
+    parser.add_argument('--pressure-angle', type=float,
+                        help='Headless: pressure angle alpha [deg] (normal for helical gears).')
+    parser.add_argument('--backlash', type=float, help='Headless: backlash factor b.')
+    for flag, key, what in (('--addendum', 'a', 'addendum factor a'),
+                            ('--dedendum', 'd', 'dedendum factor d'),
+                            ('--hob-edge', 'c', 'hob edge radius factor c'),
+                            ('--tooth-edge', 'e', 'tooth edge radius factor e')):
+        parser.add_argument(flag, dest=key, type=float,
+                            help=f'Headless: {what} (gear 1, and gear 2 unless given for it).')
+    parser.add_argument('--mating-allowance', type=float,
+                        help='Headless: centre distance allowance of the mating-optimised fillet '
+                             '(x m).')
     parser.add_argument('--fillet-method', choices=FILLET_METHODS,
                         help='Headless: root fillet method (overrides config.json).')
+    parser.add_argument('--fillet-method-2', choices=FILLET_METHODS,
+                        help='Headless: root fillet method of gear 2 (default: as gear 1).')
+    parser.add_argument('--cutter-tip-radius', type=float,
+                        help='Headless: shaper cutter tip radius rho0/m (default: c).')
+    parser.add_argument('--cutter-protuberance', type=float,
+                        help='Headless: shaper cutter protuberance delta0/m.')
+    parser.add_argument('--cutter-shift', type=float,
+                        help='Headless: shaper cutter profile shift x0.')
     parser.add_argument('--cutter-teeth', type=int,
                         help='Headless: shaper cutter tooth count (overrides config.json).')
     parser.add_argument('--tip-shortening', action=argparse.BooleanOptionalAction, default=None,
@@ -287,7 +351,15 @@ def main(argv: Optional[list[str]] = None) -> None:
                      'x1': args.x1, 'x2': args.x2, 'helix_angle': args.helix_angle,
                      'helix_hand': args.helix_hand, 'face_width': args.face_width,
                      'center_distance': args.center_distance,
-                     'a2': args.a2, 'd2': args.d2, 'c2': args.c2, 'e2': args.e2}
+                     'a2': args.a2, 'd2': args.d2, 'c2': args.c2, 'e2': args.e2,
+                     'esns': args.esns, 'esni': args.esni, 'esns2': args.esns2,
+                     'esni2': args.esni2, 'pressure_angle': args.pressure_angle,
+                     'backlash': args.backlash, 'a': args.a, 'd': args.d, 'c': args.c,
+                     'e': args.e, 'mating_allowance': args.mating_allowance,
+                     'fillet_method_2': args.fillet_method_2,
+                     'cutter_tip_radius': args.cutter_tip_radius,
+                     'cutter_protuberance': args.cutter_protuberance,
+                     'cutter_shift': args.cutter_shift}
         sys.exit(run_headless_mode(args.output_dir, args.fillet_method, args.cutter_teeth, args.name,
                                    (args.pin_diameter, args.pin_diameter_2), args.tip_shortening,
                                    args.params, overrides))
