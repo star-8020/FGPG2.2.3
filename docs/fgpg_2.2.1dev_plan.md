@@ -43,7 +43,8 @@ end in themselves. The aim is a stronger tooth root:
 
 What exists today: `shaper_trochoid` generates the fillet with a circular cutter tip and an
 optional protuberance (sections 2 to 5), for external gears and, with the cutter meshing inside
-the ring, for internal gears (`core/internal_shaper_fillet.py`, README "Internal gears"). The fillet is still defined by a cutting tool, not
+the ring, for internal gears (`core/internal_shaper_fillet.py`, README "Internal gears"), and for external helical gears with the tip round drawn as an ellipse in the transverse section
+(README "Helical gears"). The fillet is still defined by a cutting tool, not
 optimised against the mating gear.
 
 Elliptical cutter tip (PR #1, closed 2026-12-15): this changed the cutter tip from a circle to
@@ -152,10 +153,9 @@ condition and SDP/SI table 5-3a. The README ("Validation of the internal case") 
 
 ## 6. Not implemented
 
-- Shaper-cutter fillets of helical gears (the method is transverse-plane only; helical gears
-  are drawn with the rack fillet, see "Helical gears" in the README).
-- Elliptical cutter tips (the tip is a circular arc; see section 1a).
 - The finite length of a real protuberance flank.
+- Elliptical tips for spur cutters (a helical cutter's tip round is drawn as the ellipse it
+  is in the transverse section since stage 6c-3; a spur cutter's tip is a circular arc).
 - A published spur-gear shaper example with fillet coordinates to compare against (the Lian 2006
   example is helical, so only its trend is compared).
 

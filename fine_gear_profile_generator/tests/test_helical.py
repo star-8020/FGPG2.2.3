@@ -182,13 +182,15 @@ class TestHelical(unittest.TestCase):
         inv = lambda v: np.tan(v) - v
         self.assertAlmostEqual(inv(a_wt), 2 * np.tan(np.deg2rad(20)) * 0.2 / 54 + inv(a_t), places=12)
 
-    def test_shaper_fillet_falls_back_to_rack(self):
+    def test_other_fillet_methods_are_used(self):
         params = replace(make_params(beta=20.0), root_fillet_method='mating_optimized',
                          driven_fillet_method='shaper_trochoid')
         result = gear_core.generate_gear_pair(params)
-        self.assertEqual(result.gear1.notes, [])  # mating-optimised: see test_helical_mating_fillet
+        # See test_helical_mating_fillet and test_helical_shaper_fillet.
+        self.assertEqual(result.gear1.notes, [])
         self.assertIsNotNone(result.gear1.fillet_info)
-        self.assertIn('shaper-cutter fillet is not available for helical', result.gear2.notes[0])
+        self.assertEqual(result.gear2.notes, [])
+        self.assertEqual(result.gear2.root_strength.method, 'shaper_trochoid')
         self.assertIn('helical', result.gear2.root_strength.note)
 
     def test_internal_helical_is_refused(self):

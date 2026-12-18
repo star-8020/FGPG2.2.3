@@ -77,10 +77,6 @@ class TestHelicalMatingFillet(unittest.TestCase):
         self.assertTrue(any('rack fillet is used' in n for n in result.gear1.notes))
         self.assertIsNotNone(result.gear1.root_strength.product)
 
-    def test_shaper_fillet_still_falls_back(self):
-        result = gear_core.generate_gear_pair(make_params(root_fillet_method='shaper_trochoid'))
-        self.assertTrue(any('not available for helical gears' in n for n in result.gear1.notes))
-
 
 class TestTransverseToVirtual(unittest.TestCase):
     """The normal-section mapping used for the mating-optimised fillet."""

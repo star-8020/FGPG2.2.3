@@ -106,11 +106,6 @@ def resolve_tooth(params: GearPairParameters, gear_type: str) -> ResolvedTooth:
 
     notes: List[str] = []
     method = params.fillet_method_for(gear_type)
-    if params.transverse and method == 'shaper_trochoid':
-        notes.append(f"Helical gear: the {FILLET_NAMES[method]} is not available for helical gears "
-                     f"yet. The rack fillet is used.")
-        method = 'rack_trochoid'
-
     if params.tip_shortening:
         # Same k for both gears of an external pair (0 for internal pairs).
         addendum_calc -= gear_math.tip_shortening_factor(
@@ -458,14 +453,22 @@ def _helical_root_strength(params: GearPairParameters, gear_type: str, tooth: Re
         alpha_w = np.arccos(np.clip((rb1 + rb2) / a, -1.0, 1.0))
         sap_t = a * np.sin(alpha_w) - np.sqrt(max(radii[1] ** 2 - rb2 ** 2, 0.0))
         virtual = _helical_virtual_gear(params, tooth, sap_t, own_radii[1])
-        own = root_strength.root_form_factors(virtual.rack_flank, virtual.module, virtual.teeth,
-                                              virtual.pressure_angle, virtual.flank_base_angle,
-                                              virtual.load)
+        rack = root_strength.root_form_factors(virtual.rack_flank, virtual.module, virtual.teeth,
+                                               virtual.pressure_angle, virtual.flank_base_angle,
+                                               virtual.load)
+        own, ref = rack, None
+        if method != 'rack_trochoid':
+            flank = _method_flank(params, gear_type, method)
+            own = None if flank is None else _helical_mapped_factors(
+                params, tooth, virtual, flank, rack, gear_type)
+            ref = rack
     except (ValueError, FloatingPointError) as exc:  # pragma: no cover - report only
         return RootStrengthReport(method=method, note=f"could not be estimated: {exc}")
-    report = _strength_report(method, own, virtual.load, virtual.base_radius)
+    report = _strength_report(method, own, virtual.load, virtual.base_radius, rack=ref)
     if report.product is not None:
         report.note = virtual.note
+        if method != 'rack_trochoid':
+            report.note += "; the transverse fillet is taken to the normal section approximately"
     return report
 
 
@@ -520,21 +523,16 @@ def _helical_virtual_gear(params: GearPairParameters, tooth: ResolvedTooth, sap_
                         flank_base_angle=start, load=load, rack_flank=flank)
 
 
-def _helical_mating_strength(params: GearPairParameters, tooth: ResolvedTooth,
-                             mating: mating_fillet_generator.MatingFilletResult,
-                             transverse_flank: np.ndarray, gear_type: str):
-    """``(own, rack, virtual gear)`` root form factors of a mating-optimised helical fillet.
+def _helical_mapped_factors(params: GearPairParameters, tooth: ResolvedTooth, virtual: _VirtualGear,
+                            transverse_flank: np.ndarray, exact_rack, gear_type: str):
+    """Root form factors of a drawn helical fillet on the virtual gear.
 
     The transverse outline is taken to the virtual gear with
-    :func:`helical.transverse_to_virtual`.  That mapping is approximate, so both
-    the mating-optimised flank and the rack-cut flank of the same tooth are
-    mapped, and each factor of the mating-optimised fillet is scaled by the
-    ratio of the hob-cut virtual flank's factor to the mapped rack flank's.
+    :func:`helical.transverse_to_virtual`.  That reading is approximate, so the
+    rack-cut flank of the same tooth is read the same way, and each factor is
+    scaled by the ratio of the hob-cut virtual flank's factor (``exact_rack``)
+    to the read rack flank's.
     """
-    rb = 0.5 * params.module * tooth.teeth * np.cos(tooth.base_angle)
-    sap_roll = float(np.sqrt(max(mating.sap_radius ** 2 - rb ** 2, 0.0)))
-    tip_form_radius = float(rb * np.sqrt(1 + tooth.involute_theta_end ** 2))
-    virtual = _helical_virtual_gear(params, tooth, sap_roll, tip_form_radius)
     _, _, beta = helical.normal_values(params)
 
     def factors(points):
@@ -544,21 +542,31 @@ def _helical_mating_strength(params: GearPairParameters, tooth: ResolvedTooth,
                                                virtual.pressure_angle, virtual.flank_base_angle,
                                                virtual.load)
 
-    exact = root_strength.root_form_factors(virtual.rack_flank, virtual.module, virtual.teeth,
-                                            virtual.pressure_angle, virtual.flank_base_angle,
-                                            virtual.load)
     rack_points = _rack_flank(params, gear_type)
     mapped_rack = None if rack_points is None else factors(rack_points)
     own = factors(transverse_flank)
-    if own is not None and exact is not None and mapped_rack is not None:
-        own = root_strength.RootStrength(
-            form_factor=own.form_factor * exact.form_factor / mapped_rack.form_factor,
-            stress_correction=own.stress_correction * exact.stress_correction
-            / mapped_rack.stress_correction,
-            critical_thickness=own.critical_thickness, critical_radius=own.critical_radius,
-            bending_arm=own.bending_arm)
-    elif exact is None or mapped_rack is None:
-        own = None
+    if own is None or exact_rack is None or mapped_rack is None:
+        return None
+    return root_strength.RootStrength(
+        form_factor=own.form_factor * exact_rack.form_factor / mapped_rack.form_factor,
+        stress_correction=own.stress_correction * exact_rack.stress_correction
+        / mapped_rack.stress_correction,
+        critical_thickness=own.critical_thickness, critical_radius=own.critical_radius,
+        bending_arm=own.bending_arm)
+
+
+def _helical_mating_strength(params: GearPairParameters, tooth: ResolvedTooth,
+                             mating: mating_fillet_generator.MatingFilletResult,
+                             transverse_flank: np.ndarray, gear_type: str):
+    """``(own, rack, virtual gear)`` root form factors of a mating-optimised helical fillet."""
+    rb = 0.5 * params.module * tooth.teeth * np.cos(tooth.base_angle)
+    sap_roll = float(np.sqrt(max(mating.sap_radius ** 2 - rb ** 2, 0.0)))
+    tip_form_radius = float(rb * np.sqrt(1 + tooth.involute_theta_end ** 2))
+    virtual = _helical_virtual_gear(params, tooth, sap_roll, tip_form_radius)
+    exact = root_strength.root_form_factors(virtual.rack_flank, virtual.module, virtual.teeth,
+                                            virtual.pressure_angle, virtual.flank_base_angle,
+                                            virtual.load)
+    own = _helical_mapped_factors(params, tooth, virtual, transverse_flank, exact, gear_type)
     return own, exact, virtual
 
 
@@ -640,6 +648,18 @@ def generate_tooth_profile(
     if method == 'shaper_trochoid' and ring_fillet is None:
         cutter = params.shaper_cutter or ShaperCutterParameters()
         tip_factor = hob_edge_calc if cutter.tip_radius_factor is None else cutter.tip_radius_factor
+        tip, protuberance, cutter_shift, helix = (tip_factor * params.module,
+                                                  cutter.protuberance_factor * params.module,
+                                                  cutter.profile_shift, 0.0)
+        if params.transverse:
+            # Helical cutter: its factors are normal ones (m_n), like the hob's.
+            m_n, _, helix = helical.normal_values(params)
+            cb = np.cos(helix)
+            beta_b = np.arctan(np.tan(helix) * np.cos(base_angle))
+            if cutter.tip_radius_factor is not None:
+                tip = cutter.tip_radius_factor * m_n
+            protuberance = cutter.protuberance_factor * m_n / np.cos(beta_b)
+            cutter_shift = cutter.profile_shift * cb
         fillet = shaper_fillet_generator.generate_shaper_fillet(
             module=params.module,
             teeth=teeth_calc,
@@ -647,10 +667,11 @@ def generate_tooth_profile(
             flank_base_angle=involute_start_angle,
             root_radius=root_radius,
             cutter_teeth=cutter.teeth,
-            tip_radius=tip_factor * params.module,
-            protuberance=cutter.protuberance_factor * params.module,
-            cutter_profile_shift=cutter.profile_shift,
+            tip_radius=tip,
+            protuberance=protuberance,
+            cutter_profile_shift=cutter_shift,
             samples=params.segmentation.root_round,
+            helix_angle_rad=float(helix),
         )
         root1_vertices = [(float(x), float(y)) for x, y in fillet.points]
         root_end_angle = fillet.root_angle
