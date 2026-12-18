@@ -243,6 +243,8 @@ FILLET_METHODS = ("rack_trochoid", "shaper_trochoid", "mating_optimized")
 
 # Default centre distance allowance (x m) of the mating-optimised fillet.
 DEFAULT_MATING_ALLOWANCE = 0.05
+# Protuberance angle of the rack tool (deg) when only the protuberance is given.
+DEFAULT_PROTUBERANCE_ANGLE = 10.0
 HELIX_HANDS = ("right", "left")
 
 
@@ -358,6 +360,17 @@ class GearPairParameters:
     driver_thickness_lower: Optional[float] = None
     driven_thickness_upper: Optional[float] = None
     driven_thickness_lower: Optional[float] = None
+    # Protuberance hob (ISO 21771-1, 8.2.1 and 9.2.1): protuberance pr and
+    # machining allowance q (mm, normal to the flank) and the protuberance angle alpha_pr (deg)
+    # of the rack tool.  The tool leaves pr - q of controlled undercut in the
+    # root of an external rack-cut gear.  pr = 0 (the default): plain hob.  The
+    # gear 2 values are ``None`` to use the gear 1 values.
+    hob_protuberance: float = 0.0
+    hob_protuberance_angle_deg: float = DEFAULT_PROTUBERANCE_ANGLE
+    hob_allowance: float = 0.0
+    driven_hob_protuberance: Optional[float] = None
+    driven_hob_protuberance_angle_deg: Optional[float] = None
+    driven_hob_allowance: Optional[float] = None
     # Set by helical.transverse_parameters(): the values above are the
     # transverse section's (spur-equivalent) values.  Not an input.
     transverse: bool = False
@@ -399,6 +412,12 @@ class GearPairParameters:
                 raise ValueError(
                     f"The lower tooth thickness limit deviation E_sni of {gear} ({lower:g} mm) "
                     f"must not be above the upper one E_sns ({upper:g} mm).")
+        self._check_protuberance("gear 1", self.hob_protuberance, self.hob_protuberance_angle_deg,
+                                 self.hob_allowance)
+        if any(v is not None for v in (self.driven_hob_protuberance,
+                                       self.driven_hob_protuberance_angle_deg,
+                                       self.driven_hob_allowance)):
+            self._check_protuberance("gear 2", *self.protuberance('driven'))
         if not self.mating_allowance >= 0:
             raise ValueError(
                 f"Mating fillet allowance must not be negative (got {self.mating_allowance:g})."
@@ -440,6 +459,33 @@ class GearPairParameters:
             return own
         given = (self.driven_addendum_factor, self.driven_dedendum_factor,
                  self.driven_hob_edge_radius, self.driven_tooth_edge_radius)
+        return tuple(float(o) if g is None else float(g) for o, g in zip(own, given))
+
+    def _check_protuberance(self, gear: str, pr: float, angle: float, q: float) -> None:
+        if not pr >= 0:
+            raise ValueError(f"Hob protuberance pr of {gear} must not be negative (got {pr:g}).")
+        if not q >= 0:
+            raise ValueError(f"Machining allowance q of {gear} must not be negative (got {q:g}).")
+        if q > pr:
+            raise ValueError(
+                f"Machining allowance q of {gear} ({q:g}) must not exceed the hob protuberance "
+                f"pr ({pr:g}): the finishing tool would cut into the root fillet.")
+        if pr > 0 and not 0 < angle < self.pressure_angle_deg:
+            raise ValueError(
+                f"Protuberance angle of {gear} must be above 0 and below the pressure angle "
+                f"{self.pressure_angle_deg:g} deg (got {angle:g} deg).")
+
+    def protuberance(self, gear_type: str) -> Tuple[float, float, float]:
+        """Protuberance hob ``(pr, alpha_pr [deg], q)`` of ``'driver'`` or ``'driven'``.
+
+        Gear 2 uses its own values where given and the gear 1 values otherwise.
+        """
+
+        own = (self.hob_protuberance, self.hob_protuberance_angle_deg, self.hob_allowance)
+        if gear_type != 'driven':
+            return tuple(float(v) for v in own)
+        given = (self.driven_hob_protuberance, self.driven_hob_protuberance_angle_deg,
+                 self.driven_hob_allowance)
         return tuple(float(o) if g is None else float(g) for o, g in zip(own, given))
 
     def thickness_deviations(self, gear_type: str) -> Optional[Tuple[float, float]]:
@@ -503,6 +549,12 @@ class GearPairParameters:
             "ESNI": self.driver_thickness_lower,
             "ESNS2": self.driven_thickness_upper,
             "ESNI2": self.driven_thickness_lower,
+            "PR": self.hob_protuberance,
+            "ALPHA_PR": self.hob_protuberance_angle_deg,
+            "Q": self.hob_allowance,
+            "PR2": self.driven_hob_protuberance,
+            "ALPHA_PR2": self.driven_hob_protuberance_angle_deg,
+            "Q2": self.driven_hob_allowance,
         }
 
     @classmethod
@@ -546,6 +598,13 @@ class GearPairParameters:
             driver_thickness_lower=optional_float(params.get("ESNI")),
             driven_thickness_upper=optional_float(params.get("ESNS2")),
             driven_thickness_lower=optional_float(params.get("ESNI2")),
+            hob_protuberance=float(params.get("PR") or 0.0),
+            hob_protuberance_angle_deg=float(
+                params.get("ALPHA_PR") or DEFAULT_PROTUBERANCE_ANGLE),
+            hob_allowance=float(params.get("Q") or 0.0),
+            driven_hob_protuberance=optional_float(params.get("PR2")),
+            driven_hob_protuberance_angle_deg=optional_float(params.get("ALPHA_PR2")),
+            driven_hob_allowance=optional_float(params.get("Q2")),
         )
 
 

@@ -139,7 +139,8 @@ def _generated(h, t, nh, nt, pitch_radius: float):
 
 def rack_fillet(params: GearPairParameters, teeth: int, shift: float, backlash: float,
                 dedendum: float, tip_radius: float, involute_start_angle: float,
-                samples: int) -> Tuple[float, List[Tuple[float, float]], float, bool]:
+                samples: int, protuberance: float = 0.0,
+                protuberance_angle: float = 0.0) -> Tuple[float, List[Tuple[float, float]], float, bool]:
     """Root fillet of an external helical gear cut by a rack, in the transverse plane.
 
     ``params`` are transverse parameters (:func:`transverse_parameters`); the
@@ -152,8 +153,16 @@ def rack_fillet(params: GearPairParameters, teeth: int, shift: float, backlash: 
     involute, the polar angle where the fillet meets the root circle, and
     whether the rack undercuts the tooth (the fillet then crosses the
     involute instead of joining it tangentially).
+
+    ``protuberance`` (``pr - q``, a normal factor of ``m_n``) and
+    ``protuberance_angle`` (normal, radians) describe a protuberance hob (see
+    :func:`_protuberance_tool`); with ``protuberance`` 0 the plain hob is used.
     """
 
+    if protuberance > 0:
+        return _protuberance_fillet(params, teeth, shift, backlash, dedendum, tip_radius,
+                                    involute_start_angle, samples, protuberance,
+                                    protuberance_angle)
     m_n, alpha_n, beta = normal_values(params)
     m_t = params.module
     r = 0.5 * m_t * teeth
@@ -213,6 +222,190 @@ def rack_fillet(params: GearPairParameters, teeth: int, shift: float, backlash: 
     return theta_start, list(zip(map(float, x), map(float, y))), root_angle, True
 
 
+def _protuberance_tool(m_n: float, alpha_n: float, beta: float, shift: float, backlash: float,
+                       dedendum: float, tip_radius: float, protuberance: float,
+                       protuberance_angle: float):
+    """Tip of a protuberance rack tool (ISO 21771-1, 9.2.1, Figures 49 b and 51).
+
+    Same frame and factors as :func:`_rack_tip`.  The tip round (radius
+    ``tip_radius`` x m_n) stands ``protuberance`` x m_n (``pr - q``) out of the
+    main flank, normal to it, and runs into the protuberance flank at the
+    protuberance angle; that flank meets the main flank at a corner K.
+
+    Returns ``(round, flank, corner)``: functions giving the transverse point
+    and normal as :func:`_rack_tip` does, of the round (``u`` 0 at its bottom to
+    1 where it meets the protuberance flank) and of the protuberance flank
+    (``u`` 0 to 1 up to the corner), and the corner's transverse ``(h, t)``.
+    ``ValueError`` when the protuberance flank does not stand out of the main
+    flank.
+    """
+
+    rho = tip_radius * m_n
+    h_ref = shift * m_n
+    h_c = (shift - dedendum) * m_n + rho
+    w_ref = np.pi * m_n / 4 + backlash * m_n / (2 * np.cos(alpha_n))
+    lift = protuberance * m_n
+    t_c = w_ref + (h_c - h_ref) * np.tan(alpha_n) - (rho - lift) / np.cos(alpha_n)
+    a_pr = float(protuberance_angle)
+    if not 0 < a_pr < alpha_n:
+        raise ValueError("The protuberance angle must be above 0 and below the pressure angle.")
+    psi_p = np.pi / 2 - a_pr
+    # How far the round's tangent point with the protuberance flank stands out
+    # of the main flank (normal to it).
+    out = lift - rho * (1 - np.cos(alpha_n - a_pr))
+    if out <= 1e-9 * m_n:
+        raise ValueError(
+            f"The protuberance does not stand out of the main flank: with the tip radius "
+            f"{tip_radius:g} m and the protuberance angle {np.rad2deg(a_pr):g} deg, pr - q must "
+            f"be above {rho * (1 - np.cos(alpha_n - a_pr)):.4g} mm.")
+    h_t, t_t = h_c - rho * np.cos(psi_p), t_c + rho * np.sin(psi_p)
+    run = out / np.sin(alpha_n - a_pr)  # along the protuberance flank to the corner
+    h_k, t_k = h_t + run * np.cos(a_pr), t_t + run * np.sin(a_pr)
+    stretch = 1.0 / np.cos(beta)
+
+    def round_(u):
+        psi = np.asarray(u, dtype=float) * psi_p
+        return (h_c - rho * np.cos(psi), (t_c + rho * np.sin(psi)) * stretch,
+                -np.cos(psi) * stretch, np.sin(psi))
+
+    def flank(u):
+        lam = np.asarray(u, dtype=float) * run
+        return (h_t + lam * np.cos(a_pr), (t_t + lam * np.sin(a_pr)) * stretch,
+                np.full_like(lam, -np.sin(a_pr) * stretch), np.full_like(lam, np.cos(a_pr)))
+
+    return round_, flank, (float(h_k), float(t_k * stretch))
+
+
+def _point_path(h: float, t: float, pitch_radius: float, outer_radius: float,
+                samples: int = 4001) -> np.ndarray:
+    """Path of one rack point relative to the gear, inside ``outer_radius``."""
+
+    reach = outer_radius ** 2 - (pitch_radius + h) ** 2
+    if reach <= 0:
+        return np.empty((0, 2))
+    span = np.sqrt(reach) * 1.05
+    s = np.linspace(-t - span, -t + span, samples)
+    phi = s / pitch_radius
+    x, y = pitch_radius + h, t + s
+    c, sn = np.cos(phi), np.sin(phi)
+    return np.column_stack([c * x + sn * y, -sn * x + c * y])
+
+
+def _outermost_angle(curves, radii: np.ndarray) -> np.ndarray:
+    """Greatest polar angle at which any of ``curves`` crosses each radius (-inf: none).
+
+    The tool cuts the tooth space up to that angle: the flank of the space
+    lies at positive polar angles, the tooth beyond it.
+    """
+
+    best = np.full(radii.shape, -np.inf)
+    for curve in curves:
+        if len(curve) < 2:
+            continue
+        rad = np.hypot(curve[:, 0], curve[:, 1])
+        ang = np.unwrap(np.arctan2(curve[:, 1], curve[:, 0]))
+        r0, r1, a0, a1 = rad[:-1], rad[1:], ang[:-1], ang[1:]
+        for chunk in np.array_split(np.arange(len(radii)), max(1, len(radii) // 500)):
+            g = radii[chunk][:, None]
+            hit = (r0 - g) * (r1 - g) <= 0
+            dr = np.where(r1 != r0, r1 - r0, 1.0)
+            w = np.clip((g - r0) / dr, 0.0, 1.0)
+            ang_at = np.where(hit, a0 + w * (a1 - a0), -np.inf)
+            best[chunk] = np.maximum(best[chunk], ang_at.max(axis=1))
+    return best
+
+
+def _protuberance_fillet(params: GearPairParameters, teeth: int, shift: float, backlash: float,
+                         dedendum: float, tip_radius: float, involute_start_angle: float,
+                         samples: int, protuberance: float,
+                         protuberance_angle: float) -> Tuple[float, List[Tuple[float, float]], float, bool]:
+    """:func:`rack_fillet` for a protuberance hob (same arguments and result).
+
+    The space is cut by the tip round, the protuberance flank and the corner K
+    where it meets the main flank (ISO 21771-1, Figure 52); the main flank cuts
+    the involute only from the point K generates upwards.  The outline is the
+    outermost of their cuts at each radius.  The flank starts at the highest
+    radius where that outline reaches the involute; below it the root is
+    undercut.  The fillet always meets the involute at a corner or a crossing
+    (``undercut`` is True).
+    """
+
+    m_n, alpha_n, beta = normal_values(params)
+    r = 0.5 * params.module * teeth
+    alpha_t = np.deg2rad(params.pressure_angle_deg)
+    rb = r * np.cos(alpha_t)
+    round_, flank, (h_k, t_k) = _protuberance_tool(
+        m_n, alpha_n, beta, shift, backlash, dedendum, tip_radius, protuberance,
+        protuberance_angle)
+    r_root = r + (shift - dedendum) * m_n
+    # The involute cut by the main flank above the corner (its own branch).
+    theta_k = max((r * np.sin(alpha_t) + h_k / np.sin(alpha_t)) / rb, 0.0)
+    r_main = rb * np.hypot(1.0, theta_k)
+    r_top = max(r_main, r + (shift + 1.0) * m_n) + 2.0 * m_n
+
+    def involute_angle(radius):
+        theta = np.sqrt(np.maximum((radius / rb) ** 2 - 1.0, 0.0))
+        return involute_start_angle + theta - np.arctan(theta)
+
+    u = np.linspace(0.0, 1.0, 1201)
+    h_t, t_t, _, _ = flank(0.0)
+    pieces = [np.column_stack(_generated(*round_(u), r)),
+              np.column_stack(_generated(*flank(u), r)),
+              _point_path(float(h_t), float(t_t), r, r_top, 1601),
+              _point_path(h_k, t_k, r, r_top, 1601)]
+    pieces = [p[np.hypot(p[:, 0], p[:, 1]) <= r_top] for p in pieces]
+    w = np.linspace(0.0, 1.0, 2001)[1:]
+    radii = r_root + (r_top - r_root) * w ** 2
+    cut = _outermost_angle(pieces, radii)
+    main = np.where(radii >= r_main, involute_angle(radii), -np.inf)
+    # The flank starts where the cut by the tip last leaves the involute above
+    # the corner's point (a crossing), or else at the corner's point, where
+    # the corner's path touches the involute.
+    above = np.nonzero((radii > r_main) & (cut - main > 1e-10))[0]
+    r_start = r_main
+    if len(above):
+        i = int(above[-1])
+        if i >= len(radii) - 1:
+            raise ValueError("The protuberance relief reaches the tooth tip.")
+
+        def excess(radius):
+            return float(_outermost_angle(pieces, np.array([radius]))[0] - involute_angle(radius))
+
+        r_start = float(brentq(excess, radii[i], radii[i + 1], xtol=1e-13 * r))
+    keep = radii < r_start
+    outline_r = np.concatenate([radii[keep], [r_start]])
+    outline_a = np.concatenate([np.maximum(cut[keep], main[keep]), [involute_angle(r_start)]])
+    if not np.all(np.isfinite(outline_a)):
+        raise ValueError("Could not find the outline of the protuberance fillet.")
+    root_point = _generated(*round_(0.0), r)
+    root_angle = float(np.arctan2(root_point[1], root_point[0]))
+    outline = np.column_stack([np.concatenate([[r_root], outline_r]),
+                               np.concatenate([[root_angle], outline_a])])
+    # Resample along the outline's length.
+    xy = np.column_stack([outline[:, 0] * np.cos(outline[:, 1]),
+                          outline[:, 0] * np.sin(outline[:, 1])])
+    length = np.concatenate([[0.0], np.cumsum(np.hypot(*np.diff(xy, axis=0).T))])
+    at = np.linspace(0.0, length[-1], max(samples, 2))
+    x, y = np.interp(at, length, xy[:, 0]), np.interp(at, length, xy[:, 1])
+    theta_start = float(np.sqrt(max((r_start / rb) ** 2 - 1.0, 0.0)))
+    return theta_start, list(zip(map(float, x), map(float, y))), root_angle, True
+
+
+def fillet_undercut(points, base_radius: float, involute_start_angle: float) -> float:
+    """Undercut ``q_Fs`` of a fillet: its greatest distance inside the involute imagined
+    as extended (ISO 21771-1, 8.2.1); below the base circle the radial line from
+    the involute's start.  Points as drawn (flank on the +y side of +x)."""
+
+    p = np.asarray(points, dtype=float)
+    radius = np.hypot(p[:, 0], p[:, 1])
+    angle = np.arctan2(p[:, 1], p[:, 0])
+    theta = np.sqrt(np.maximum((radius / base_radius) ** 2 - 1.0, 0.0))
+    above = base_radius * (angle - (involute_start_angle + theta - np.arctan(theta)))
+    below = radius * np.sin(angle - involute_start_angle)
+    depth = np.where(radius > base_radius, above, below)
+    return float(max(np.max(depth), 0.0))
+
+
 def virtual_teeth(teeth: float, helix_angle_deg: float, alpha_t: float) -> float:
     """Virtual number of teeth ``z_n = z / (cos^2(beta_b) cos(beta))`` (ISO 6336-3)."""
 
@@ -223,12 +416,14 @@ def virtual_teeth(teeth: float, helix_angle_deg: float, alpha_t: float) -> float
 
 def virtual_rack_flank(params: GearPairParameters, teeth: float, shift: float, backlash: float,
                        dedendum: float, tip_radius: float, end_radius: float,
-                       samples: int = 400) -> Tuple[np.ndarray, float, float, float]:
+                       samples: int = 400, protuberance: float = 0.0,
+                       protuberance_angle: float = 0.0) -> Tuple[np.ndarray, float, float, float]:
     """Flank 1 of the virtual spur gear of a helical gear, cut by the hob.
 
     ``params`` give the normal module and pressure angle (any helix angle);
     ``teeth`` is the virtual number of teeth ``z_n`` (not a whole number);
-    ``shift``, ``backlash``, ``dedendum`` and ``tip_radius`` are normal factors.
+    ``shift``, ``backlash``, ``dedendum`` and ``tip_radius`` are normal factors
+    (and ``protuberance``, ``protuberance_angle`` as in :func:`rack_fillet`).
     The involute is drawn up to ``end_radius``.  Returns ``(points, flank base
     angle, involute start roll, base radius)``; the points run from the root
     to ``end_radius`` on the +y side of the space centred on +x.
@@ -243,7 +438,7 @@ def virtual_rack_flank(params: GearPairParameters, teeth: float, shift: float, b
     eta = (np.pi * m_n - thickness) / (2 * r)
     start = float(eta - (np.tan(alpha_n) - alpha_n))
     theta0, fillet, _, _ = rack_fillet(spur, teeth, shift, backlash, dedendum, tip_radius, start,
-                                       samples)
+                                       samples, protuberance, protuberance_angle)
     theta1 = np.sqrt(max((end_radius / rb) ** 2 - 1.0, 0.0))
     theta = np.linspace(theta0, max(theta1, theta0), samples)[1:]
     radius = rb * np.hypot(1.0, theta)
