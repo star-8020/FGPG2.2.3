@@ -39,7 +39,7 @@ complement frame (the complement's space, centred on +x).
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Callable, Optional, Tuple
+from typing import Callable, Optional
 
 import numpy as np
 from matplotlib.path import Path as _Polygon

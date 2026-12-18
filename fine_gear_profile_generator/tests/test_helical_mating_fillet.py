@@ -12,7 +12,7 @@ import unittest
 
 import numpy as np
 
-from fine_gear_profile_generator.core import gear_core, geometry_generator, helical, root_strength
+from fine_gear_profile_generator.core import gear_core, geometry_generator, helical, root_strength, strength_report
 from fine_gear_profile_generator.tests.test_helical import make_params
 from fine_gear_profile_generator.tests.test_mating_fillet import MeshCheck
 
@@ -83,7 +83,7 @@ class TestTransverseToVirtual(unittest.TestCase):
 
     def test_spur_is_unchanged(self):
         params = make_params(beta=0.0)
-        flank = geometry_generator._rack_flank(params, 'driver')
+        flank = strength_report._rack_flank(params, 'driver')
         mapped = helical.transverse_to_virtual(flank, 18, 1.0, 0.0, 18.0, 1.0)
         self.assertLess(np.abs(mapped - flank).max(), 1e-12)
 
@@ -95,7 +95,7 @@ class TestTransverseToVirtual(unittest.TestCase):
                 section = result.section
                 tooth = geometry_generator.resolve_tooth(section, 'driver')
                 rb = 0.5 * section.module * z1 * np.cos(tooth.base_angle)
-                virtual = geometry_generator._helical_virtual_gear(
+                virtual = strength_report._helical_virtual_gear(
                     section, tooth, 0.0, rb * np.sqrt(1 + tooth.involute_theta_end ** 2))
                 # Load where the pair puts it (as for the rack fillet of this gear).
                 virtual.load = float(np.sqrt((result.gear1.root_strength.load_diameter / 2) ** 2
@@ -105,7 +105,7 @@ class TestTransverseToVirtual(unittest.TestCase):
                     virtual.flank_base_angle, virtual.load)
                 _, _, b = helical.normal_values(section)
                 mapped = root_strength.root_form_factors(
-                    helical.transverse_to_virtual(geometry_generator._rack_flank(section, 'driver'),
+                    helical.transverse_to_virtual(strength_report._rack_flank(section, 'driver'),
                                                   z1, section.module, b, virtual.teeth,
                                                   virtual.module),
                     virtual.module, virtual.teeth, virtual.pressure_angle,

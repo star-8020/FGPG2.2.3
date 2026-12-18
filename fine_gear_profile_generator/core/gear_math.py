@@ -17,6 +17,38 @@ def inv(alpha_rad: float) -> float:
     return float(np.tan(alpha_rad) - alpha_rad)
 
 
+def involute(angle):
+    """Involute function ``tan(a) - a`` for a scalar or an array of angles."""
+
+    return np.tan(angle) - angle
+
+
+def inverse_involute(value: float, message: str = "the involute function value is not positive") -> float:
+    """Return the angle ``a`` in ``(0, pi/2)`` with ``involute(a) == value``.
+
+    ``message`` is the error raised when ``value`` is not positive.
+    """
+
+    if value <= 0.0:
+        raise ValueError(message)
+    return float(brentq(lambda a: involute(a) - value, 1e-9, RIGHT_ANGLE - 1e-9, xtol=1e-15))
+
+
+def rotation_matrix(angle: float) -> np.ndarray:
+    """2 x 2 matrix of a counter-clockwise rotation by ``angle``."""
+
+    c, s = np.cos(angle), np.sin(angle)
+    return np.array([[c, -s], [s, c]])
+
+
+def rotate_points(points: np.ndarray, angle) -> np.ndarray:
+    """Rotate ``(..., 2)`` points by ``angle`` (scalar or broadcastable array)."""
+
+    c, s = np.cos(angle), np.sin(angle)
+    x, y = points[..., 0], points[..., 1]
+    return np.stack([c * x - s * y, s * x + c * y], axis=-1)
+
+
 def calculate_operating_pressure_angle(
     z1: int,
     z2: int,
