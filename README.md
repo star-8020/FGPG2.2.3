@@ -60,6 +60,7 @@ python -m fine_gear_profile_generator.main --headless --params result/FGPG_...js
 python -m fine_gear_profile_generator.main --headless --module 1.5 --z1 13 --z2 -41
 python -m fine_gear_profile_generator.main --headless --center-distance 27.5   # see "Given centre distance"
 python -m fine_gear_profile_generator.main --headless --addendum-2 0.8 --dedendum-2 1.4   # see "Basic rack of gear 2"
+python -m fine_gear_profile_generator.main --headless --thickness-upper -0.05 --thickness-lower -0.12   # see "Tooth thickness limits"
 ```
 
 Without `--params` a headless run uses the defaults in `config.json`. `--params FILE` reads the
@@ -67,7 +68,10 @@ same files as the GUI's **Load**: a saved parameter file, an old `Inputs.dat` or
 `.json`, so a result can be run again headless (the run record of the new run holds the same
 inputs and results). Values the file does not hold come from `config.json`. The other options
 override the file: `--module`, `--z1`, `--z2`, `--x1`, `--x2`, `--center-distance`,
-`--addendum-2`, `--dedendum-2`, `--hob-edge-2`, `--tooth-edge-2`, `--fillet-method`,
+`--addendum-2`, `--dedendum-2`, `--hob-edge-2`, `--tooth-edge-2`, `--thickness-upper`,
+`--thickness-lower`, `--thickness-upper-2`, `--thickness-lower-2`, `--pressure-angle`,
+`--backlash`, `--addendum`, `--dedendum`, `--hob-edge`, `--tooth-edge`, `--mating-allowance`,
+`--fillet-method-2`, `--cutter-tip-radius`, `--cutter-protuberance`, `--cutter-shift`, `--fillet-method`,
 `--cutter-teeth`, `--tip-shortening`, `--pin-diameter`, `--pin-diameter-2`. A pin diameter
 saved in the file is used unless `--pin-diameter`/`--pin-diameter-2` is given, and headless
 run records now store the pin diameters too.
@@ -844,6 +848,30 @@ of z = 24, x = +0.4; ideal pin and over-pin measurement of z = 20; ideal pin and
 measurement of an internal z = 40). No published example with an odd tooth number, a shifted
 pin case or backlash thinning was found, so those cases are checked by placing the pins on the
 outline FGPG draws and comparing with the formula.
+
+### Tooth thickness limits
+
+Give the upper and lower limit deviations `E_sns` and `E_sni` of the normal tooth thickness on
+the reference cylinder (ISO 21771-1, 9.4), in mm, to get the inspection dimensions at both
+limits (GUI: *Thickness Dev., E_sns* / *E_sni* under each gear; `config.json`:
+`thickness_upper_esns`, `thickness_lower_esni` and `..._esns2`, `..._esni2` for gear 2;
+headless: `--thickness-upper`, `--thickness-lower`, `--thickness-upper-2`,
+`--thickness-lower-2`). Give both limits of a gear or neither; blank (the default) gives no
+range, so nothing else changes.
+
+- The deviations are measured from the nominal thickness `s_n = m_n (π/2 + 2 x tan α_n)`
+  (no backlash): `s_ns = s_n + E_sns`, `s_ni = s_n + E_sni`. They are usually negative.
+- `W` at a limit is `W(b = 0) + E·cos α_n`, over the same `k`; `M` uses the same pin or ball.
+  A deviation acts like the backlash factor `b = −E·cos α_n / m_n`.
+- The generating profile shifts `x_Es = x + E_sns / (2 m_n tan α_n)` and `x_Ei` (9.5) are in the
+  run record.
+- The tooth is still drawn with the backlash factor `b`, which is the deviation
+  `E_sn = −b·m_n / cos α_n`. When that lies outside the limits, a note gives the range of `b`
+  that draws the tooth inside them.
+
+The results are the `span W limits` and `M limits` lines (upper limit first) and
+`thickness_limits` in `gear1_inspection` / `gear2_inspection` of the run record. For a ring,
+a thicker tooth makes `M` between pins smaller.
 
 ## Checks against published examples
 

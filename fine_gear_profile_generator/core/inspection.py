@@ -347,6 +347,45 @@ class PinResult:
 
 
 @dataclass
+class ThicknessLimits:
+    """Inspection dimensions at the tooth thickness limits (ISO 21771-1, 9.4 and 9.5).
+
+    ``upper``/``lower`` are the limit deviations ``E_sns``/``E_sni`` of the
+    normal tooth thickness on the reference cylinder (mm).  The span and pin
+    values use the same ``k`` and pin diameter as the nominal ones; ``None``
+    where that measurement is not made.  ``drawn`` is the deviation of the
+    tooth as drawn (from the backlash factor, ``-b*m_n/cos(alpha_n)``).
+    """
+
+    upper: float  # E_sns
+    lower: float  # E_sni
+    thickness_upper: float  # s_ns, circular on the reference circle (normal), mm
+    thickness_lower: float  # s_ni
+    shift_upper: float  # x_Es = x + E_sns / (2 m_n tan alpha_n)
+    shift_lower: float  # x_Ei
+    drawn: float
+    span_upper: Optional[float] = None  # W at E_sns
+    span_lower: Optional[float] = None  # W at E_sni
+    pin_upper: Optional[float] = None  # M at E_sns
+    pin_lower: Optional[float] = None  # M at E_sni
+
+    def to_dict(self) -> Dict[str, object]:
+        return {
+            "E_sns_mm": self.upper,
+            "E_sni_mm": self.lower,
+            "tooth_thickness_upper_mm": self.thickness_upper,
+            "tooth_thickness_lower_mm": self.thickness_lower,
+            "generating_shift_upper_x_Es": self.shift_upper,
+            "generating_shift_lower_x_Ei": self.shift_lower,
+            "drawn_deviation_mm": self.drawn,
+            "span_W_upper_mm": self.span_upper,
+            "span_W_lower_mm": self.span_lower,
+            "pin_M_upper_mm": self.pin_upper,
+            "pin_M_lower_mm": self.pin_lower,
+        }
+
+
+@dataclass
 class InspectionDimensions:
     """Inspection dimensions of one gear, as FGPG draws it."""
 
@@ -355,6 +394,8 @@ class InspectionDimensions:
     span: Optional[SpanResult]
     pins: Optional[PinResult]
     notes: List[str] = field(default_factory=list)
+    # Values at the tooth thickness limits, when the limit deviations are given.
+    limits: Optional[ThicknessLimits] = None
 
     def to_dict(self) -> Dict[str, object]:
         """Values for the run record (lengths in mm)."""
@@ -370,6 +411,8 @@ class InspectionDimensions:
             "pin_M_mm": self.pins.measurement if self.pins else None,
             "notes": list(self.notes),
         }
+        if self.limits is not None:
+            values["thickness_limits"] = self.limits.to_dict()
         return values
 
     def summary_lines(self, label: str) -> List[str]:
@@ -385,6 +428,15 @@ class InspectionDimensions:
             which = " (ideal)" if self.pins.ideal else ""
             lines.append(f"{label} M {kind}, dp={self.pins.pin_diameter:.4f}{which} : "
                          f"{self.pins.measurement:.4f} mm")
+        limits = self.limits
+        if limits is not None:
+            deviations = f"E_sns {limits.upper:+.4f} / E_sni {limits.lower:+.4f}"
+            if limits.span_upper is not None:
+                lines.append(f"{label} span W limits : {limits.span_upper:.4f} / "
+                             f"{limits.span_lower:.4f} mm ({deviations})")
+            if limits.pin_upper is not None:
+                lines.append(f"{label} M limits : {limits.pin_upper:.4f} / "
+                             f"{limits.pin_lower:.4f} mm ({deviations})")
         return lines
 
 
@@ -578,8 +630,55 @@ def inspect_gear(
                 notes.append(f"Pin dp={dp:.4f}: it does not stand out past the ring's tip circle, "
                              f"so it cannot be measured between; use a larger pin.")
 
+    limits = None
+    deviations = params.thickness_deviations(gear_type)
+    if deviations is not None:
+        limits = _thickness_limits(m, z, alpha_deg, x, b, helix, deviations, span, pins, notes)
+
     return InspectionDimensions(teeth=z, tooth_thickness=thickness, span=span, pins=pins,
-                                notes=notes)
+                                notes=notes, limits=limits)
+
+
+def _thickness_limits(m: float, z: int, alpha_deg: float, x: float, b: float, helix: float,
+                      deviations: Tuple[float, float], span: Optional[SpanResult],
+                      pins: Optional[PinResult], notes: List[str]) -> ThicknessLimits:
+    """Inspection dimensions at the limit deviations ``(E_sns, E_sni)`` (ISO 21771-1, 9.4).
+
+    A deviation ``E`` of the normal tooth thickness acts like the backlash
+    factor ``-E cos(alpha_n) / m_n`` (the tooth is thinned along the flank
+    normal), and its generating profile shift is ``x + E / (2 m_n tan(alpha_n))``
+    (9.5).  Lengths in mm; ``m``, ``alpha_deg`` and ``x`` are normal values.
+    """
+
+    alpha = np.deg2rad(alpha_deg)
+    upper, lower = deviations
+
+    def backlash(e: float) -> float:
+        return float(-e * np.cos(alpha) / m)
+
+    values = {}
+    for key, e in (("upper", upper), ("lower", lower)):
+        values[f"thickness_{key}"] = tooth_thickness(m, z, alpha_deg, x, backlash(e))
+        values[f"shift_{key}"] = float(x + e / (2 * m * np.tan(alpha)))
+        if span is not None:
+            values[f"span_{key}"] = span_measurement(m, z, alpha_deg, x, backlash(e),
+                                                     span.teeth_spanned, helix)
+        if pins is not None:
+            try:
+                values[f"pin_{key}"] = pin_measurement(m, z, alpha_deg, x, backlash(e),
+                                                       pins.pin_diameter, helix)
+            except ValueError as exc:
+                notes.append(f"Pin measurement at E_s{key[0]}: {exc}")
+    if values["thickness_lower"] <= 0:
+        notes.append(f"The lower tooth thickness limit leaves no tooth "
+                     f"(s_ni = {values['thickness_lower']:.4f} mm).")
+    drawn = float(-b * m / np.cos(alpha))
+    if not lower - 1e-12 <= drawn <= upper + 1e-12:
+        notes.append(f"The tooth is drawn with E_sn = {drawn:.4f} mm (backlash factor b = {b:g}), "
+                     f"outside the thickness limits {lower:+.4f} .. {upper:+.4f} mm; a backlash "
+                     f"factor between {backlash(upper):.4f} and {backlash(lower):.4f} draws it "
+                     f"inside them.")
+    return ThicknessLimits(upper=upper, lower=lower, drawn=drawn, **values)
 
 
 def inspect_gear_pair(

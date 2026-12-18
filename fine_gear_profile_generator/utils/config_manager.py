@@ -47,6 +47,11 @@ FALLBACK_DEFAULTS = {
     'dedendum_factor_d2': None,
     'hob_edge_radius_c2': None,
     'tooth_edge_radius_e2': None,
+    # Tooth thickness limit deviations E_sns / E_sni in mm (ISO 21771-1, 9.4); None = no range.
+    'thickness_upper_esns': None,
+    'thickness_lower_esni': None,
+    'thickness_upper_esns2': None,
+    'thickness_lower_esni2': None,
     'working_directory': './result/',
 }
 
@@ -180,6 +185,10 @@ def get_default_gear_pair_parameters(config_data: Dict[str, object] | None = Non
         driven_dedendum_factor=optional_float(defaults.get('dedendum_factor_d2')),
         driven_hob_edge_radius=optional_float(defaults.get('hob_edge_radius_c2')),
         driven_tooth_edge_radius=optional_float(defaults.get('tooth_edge_radius_e2')),
+        driver_thickness_upper=optional_float(defaults.get('thickness_upper_esns')),
+        driver_thickness_lower=optional_float(defaults.get('thickness_lower_esni')),
+        driven_thickness_upper=optional_float(defaults.get('thickness_upper_esns2')),
+        driven_thickness_lower=optional_float(defaults.get('thickness_lower_esni2')),
         center_x=float(defaults.get('x_0', FALLBACK_DEFAULTS['x_0'])),
         center_y=float(defaults.get('y_0', FALLBACK_DEFAULTS['y_0'])),
     )

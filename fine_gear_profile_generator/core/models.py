@@ -350,6 +350,14 @@ class GearPairParameters:
     driven_dedendum_factor: Optional[float] = None
     driven_hob_edge_radius: Optional[float] = None
     driven_tooth_edge_radius: Optional[float] = None
+    # Limit deviations of the normal tooth thickness on the reference cylinder
+    # (ISO 21771-1, 9.4), mm: upper E_sns and lower E_sni of each gear.  They
+    # give the ranges of the inspection dimensions; the drawn tooth still
+    # follows the backlash factor.  ``None`` (the default): no ranges.
+    driver_thickness_upper: Optional[float] = None
+    driver_thickness_lower: Optional[float] = None
+    driven_thickness_upper: Optional[float] = None
+    driven_thickness_lower: Optional[float] = None
     # Set by helical.transverse_parameters(): the values above are the
     # transverse section's (spur-equivalent) values.  Not an input.
     transverse: bool = False
@@ -380,6 +388,17 @@ class GearPairParameters:
             if value is not None and not value >= 0:
                 raise ValueError(f"{label} must not be negative (got {value:g}); "
                                  "leave it blank to use the gear 1 value.")
+        for gear, upper, lower in (
+                ("gear 1", self.driver_thickness_upper, self.driver_thickness_lower),
+                ("gear 2", self.driven_thickness_upper, self.driven_thickness_lower)):
+            if (upper is None) != (lower is None):
+                raise ValueError(
+                    f"Give both tooth thickness limit deviations of {gear} (upper E_sns and "
+                    f"lower E_sni), or leave both blank.")
+            if upper is not None and not lower <= upper:
+                raise ValueError(
+                    f"The lower tooth thickness limit deviation E_sni of {gear} ({lower:g} mm) "
+                    f"must not be above the upper one E_sns ({upper:g} mm).")
         if not self.mating_allowance >= 0:
             raise ValueError(
                 f"Mating fillet allowance must not be negative (got {self.mating_allowance:g})."
@@ -422,6 +441,17 @@ class GearPairParameters:
         given = (self.driven_addendum_factor, self.driven_dedendum_factor,
                  self.driven_hob_edge_radius, self.driven_tooth_edge_radius)
         return tuple(float(o) if g is None else float(g) for o, g in zip(own, given))
+
+    def thickness_deviations(self, gear_type: str) -> Optional[Tuple[float, float]]:
+        """``(E_sns, E_sni)`` of ``'driver'`` or ``'driven'`` in mm, or ``None`` when not given."""
+
+        if gear_type == 'driven':
+            upper, lower = self.driven_thickness_upper, self.driven_thickness_lower
+        else:
+            upper, lower = self.driver_thickness_upper, self.driver_thickness_lower
+        if upper is None or lower is None:
+            return None
+        return float(upper), float(lower)
 
     @property
     def has_driven_rack(self) -> bool:
@@ -469,6 +499,10 @@ class GearPairParameters:
             "D2": self.driven_dedendum_factor,
             "C2": self.driven_hob_edge_radius,
             "E2": self.driven_tooth_edge_radius,
+            "ESNS": self.driver_thickness_upper,
+            "ESNI": self.driver_thickness_lower,
+            "ESNS2": self.driven_thickness_upper,
+            "ESNI2": self.driven_thickness_lower,
         }
 
     @classmethod
@@ -508,6 +542,10 @@ class GearPairParameters:
             driven_dedendum_factor=optional_float(params.get("D2")),
             driven_hob_edge_radius=optional_float(params.get("C2")),
             driven_tooth_edge_radius=optional_float(params.get("E2")),
+            driver_thickness_upper=optional_float(params.get("ESNS")),
+            driver_thickness_lower=optional_float(params.get("ESNI")),
+            driven_thickness_upper=optional_float(params.get("ESNS2")),
+            driven_thickness_lower=optional_float(params.get("ESNI2")),
         )
 
 
