@@ -19,3 +19,6 @@ temp_test_output/
 .idea/
 .DS_Store
 Thumbs.db
+build/
+dist/
+.ruff_cache/

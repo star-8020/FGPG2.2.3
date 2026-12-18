@@ -1,0 +1,45 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "fine-gear-profile-generator"
+dynamic = ["version"]
+description = "Fine-pitch involute gear tooth profiles (ISO 21771-1) as DXF and PNG, with root strength and inspection dimensions"
+readme = "README.md"
+license = { file = "LICENSE" }
+requires-python = ">=3.12"
+# Keep in step with fine_gear_profile_generator/requirements.txt (used by install_windows.bat).
+dependencies = [
+    "numpy>=1.21",
+    "scipy>=1.7",
+    "matplotlib>=3.5",
+    "ezdxf>=1.0",
+    "Pillow>=9.0",
+]
+
+[project.optional-dependencies]
+dev = ["pytest", "pytest-xdist", "ruff"]
+
+[project.scripts]
+fgpg = "fine_gear_profile_generator.main:main"
+
+[tool.setuptools.dynamic]
+version = { attr = "fine_gear_profile_generator.__version__" }
+
+[tool.setuptools.packages.find]
+include = ["fine_gear_profile_generator*"]
+
+[tool.setuptools.package-data]
+"fine_gear_profile_generator.tests" = ["data/*.json"]
+
+[tool.pytest.ini_options]
+testpaths = ["fine_gear_profile_generator/tests"]
+
+[tool.ruff]
+target-version = "py312"
+line-length = 120
+
+[tool.ruff.lint]
+# Pyflakes only for now: unused imports, undefined names and the like.
+select = ["F"]
