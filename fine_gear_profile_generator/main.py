@@ -116,6 +116,7 @@ def run_headless_mode(
     tip_shortening: Optional[bool] = None,
     params_file: Optional[str] = None,
     overrides: Optional[dict] = None,
+    dxf_reference: bool = False,
 ) -> int:
     """Generate a gear pair without a GUI (config.json defaults or a parameter file).
 
@@ -139,6 +140,8 @@ def run_headless_mode(
             gear 2, ``esns``/``esni`` for the thickness limits); ``None``
             entries are ignored.  A centre distance sets ``x2`` (the given
             ``x2`` is not used).  They override the file.
+        dxf_reference: Add the ``REFERENCE`` layer (operating pitch circles,
+            gear centres, line of centres) to the DXF.
 
     Returns:
         Process exit code (0 on success).
@@ -208,6 +211,7 @@ def run_headless_mode(
             params.center_x,
             params.center_y,
             filename=base + '.dxf',
+            include_reference=dxf_reference,
         )
         record_path = os.path.join(working_dir, base + '.json')
         record_inputs = output_naming.inputs_from_parameters(params)
@@ -381,6 +385,9 @@ def main(argv: Optional[list[str]] = None) -> None:
                         help='Headless: shaper cutter profile shift x0.')
     parser.add_argument('--cutter-teeth', type=int,
                         help='Headless: shaper cutter tooth count (overrides config.json).')
+    parser.add_argument('--dxf-reference', action='store_true',
+                        help='Headless: add a REFERENCE layer to the DXF with the operating pitch '
+                             'circles, the gear centres and the line of centres.')
     parser.add_argument('--tip-shortening', action=argparse.BooleanOptionalAction, default=None,
                         help='Headless: shorten the tips of a profile-shifted external pair so the '
                              'clearance stays (d - a)*m (overrides config.json).')
@@ -425,7 +432,7 @@ def main(argv: Optional[list[str]] = None) -> None:
                      'cutter_shift': args.cutter_shift}
         sys.exit(run_headless_mode(args.output_dir, args.fillet_method, args.cutter_teeth, args.name,
                                    (args.pin_diameter, args.pin_diameter_2), args.tip_shortening,
-                                   args.params, overrides))
+                                   args.params, overrides, args.dxf_reference))
 
     try:
         import tkinter as tk

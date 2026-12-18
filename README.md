@@ -84,7 +84,7 @@ override the file: `--module`, `--z1`, `--z2`, `--x1`, `--x2`, `--center-distanc
 `--thickness-lower`, `--thickness-upper-2`, `--thickness-lower-2`, `--pressure-angle`,
 `--backlash`, `--addendum`, `--dedendum`, `--hob-edge`, `--tooth-edge`, `--mating-allowance`,
 `--fillet-method-2`, `--cutter-tip-radius`, `--cutter-protuberance`, `--cutter-shift`, `--fillet-method`,
-`--cutter-teeth`, `--tip-shortening`, `--pin-diameter`, `--pin-diameter-2`. A pin diameter
+`--cutter-teeth`, `--tip-shortening`, `--pin-diameter`, `--pin-diameter-2`, `--dxf-reference`. A pin diameter
 saved in the file is used unless `--pin-diameter`/`--pin-diameter-2` is given, and headless
 run records now store the pin diameters too.
 
@@ -102,6 +102,12 @@ FGPG_m2_z21x0.2_z36x0_rack_20261109-153012.json   inputs + results of this run
 Pattern: `FGPG_m<module>_z<z1>x<x1>_z<z2>x<x2>_<rack | shaper-n<n0>>_<date-time>`. Earlier
 results are never overwritten. If two runs fall in the same second, `_2`, `_3` … is
 appended. Headless runs can choose the name with `--name`.
+
+The DXF holds each gear on its own layer, so either can be hidden, locked or recoloured in CAD:
+`GEAR_1` (blue) and `GEAR_2` (red); the entities take the layer colour. Each gear is one closed
+chain of splines and arcs (every entity end meets the next one within 1e-6 mm). Headless
+`--dxf-reference` adds a grey `REFERENCE` layer with the operating pitch circles, the two gear
+centres and the line of centres. `tests/test_dxf_layers.py` reads the files back with ezdxf.
 
 In the GUI:
 - **Load** opens a parameter file or any result `.json`, so a result's inputs can be
