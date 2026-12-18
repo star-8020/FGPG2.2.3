@@ -11,7 +11,7 @@ The root fillet can be generated in three ways, chosen per gear:
 |---|---|---|
 | `rack_trochoid` (default) | Fillet cut by a rack / hob with tip radius `c·m` | Hobbed gears |
 | `shaper_trochoid` | Fillet cut by a pinion-type shaper cutter with `n0` teeth (gear–gear generation, Lian 2006) | Shaped external and internal gears (a ring needs a cutter with fewer teeth than the ring; see "Internal gears" below) |
-| `mating_optimized` | Largest circular-arc fillet that clears the mating tooth over the whole mesh (see "Mating-optimised fillet") | Moulded, sintered, EDM-cut or ground-to-profile gears, external and internal pairs; highest root strength |
+| `mating_optimized` | Largest circular-arc fillet that clears the mating tooth over the whole mesh (see "Mating-optimised fillet") | Moulded, sintered, EDM-cut or ground-to-profile gears, external and internal pairs (spur) and external helical pairs; highest root strength |
 
 For every method FGPG also reports the root strength factor `Y_F·Y_S` (see "Root strength"),
 the contact ratio, the mesh and assembly checks and the inspection dimensions.
@@ -420,6 +420,24 @@ Internal pair (m = 1, z = 28/−85, x = 0.4098/−0.6678, b = 0.065, Δa = 0.05,
 For an unshifted 20-tooth pinion against a 60-tooth ring no arc above the base circle clears
 the ring tip, so that pinion keeps the rack fillet with a note; the ring still gets its fillet.
 
+**Helical pairs.** A helical pair with parallel axes meshes in every transverse plane like a
+spur pair with the transverse values, so the arc is made and checked in the transverse section
+that FGPG draws, with `Δa = mating_allowance · m_n`. `Y_F·Y_S` is estimated on the virtual spur
+gear (see "Helical gears"). A circular arc in the transverse section is not a hob-cut shape, so
+the drawn flank is taken to the virtual gear by its normal section: each point keeps its height
+above the reference circle and its half thickness `s/2` becomes `s/2 · cos β_r`
+(`tan β_r = tan β · r/(d/2)`). This reading is within 1.5 % of the hob-cut virtual flank for
+the rack fillet (`Y_F·Y_S`, tested for β = 15° to 40°); each factor of the mating-optimised
+fillet is scaled by the hob-cut / read ratio of the rack fillet of the same tooth, so the rack
+value it is compared with is the one a rack-fillet run gives.
+
+Helical pair (as the default pair, `β = 20°`, all values normal):
+
+| | Rack fillet | Mating-optimised |
+|---|---|---|
+| Gear 1 `Y_F·Y_S` | 3.40 | 2.56 (−25%) |
+| Gear 2 `Y_F·Y_S` | 3.40 | 2.54 (−25%) |
+
 ---
 
 ## Root strength `Y_F·Y_S` of every fillet method
@@ -487,8 +505,9 @@ the virtual gear's outer point of single tooth contact, one virtual contact rati
 `ε_αn = ε_α / cos² β_b` below its tip, where `ε_α` is the transverse contact ratio over the drawn
 flanks. The output notes `z_n`; the load diameter given is the virtual gear's.
 
-What is not available for helical gears yet: the shaper-cutter and mating-optimised fillets
-(the rack fillet is used, with a note), internal helical pairs and a 3D model.
+The mating-optimised fillet is available for helical pairs (see "Mating-optimised fillet").
+What is not available for helical gears yet: the shaper-cutter fillet (the rack fillet is used,
+with a note), internal helical pairs and a 3D model.
 
 Checked by `fine_gear_profile_generator/tests/test_helical.py`:
 
@@ -505,6 +524,9 @@ Checked by `fine_gear_profile_generator/tests/test_helical.py`:
 `tests/test_helical_root_strength.py` checks `Y_F·Y_S`: the critical section (`s_Fn`, `ρ_F`)
 against the closed ISO 6336-3 formulas for the virtual gear, the load diameter against the
 ISO virtual-gear `d_en`, and that a larger helix angle lowers `Y_F` for the same normal tooth.
+`tests/test_helical_mating_fillet.py` rolls the drawn transverse outlines of a mating-optimised
+helical pair: at `a_w − Δa/2` they first touch on the involutes, at `a_w − 1.5 Δa` the mate
+reaches a fillet; it also checks the normal-section reading against the hob-cut virtual flank.
 
 ## Project structure
 
@@ -685,8 +707,8 @@ nominal tips (45.600 and 80.160 mm) when it is off, which is the default.
 
 ## Known limitations
 
-- Helical gears: the transverse section is drawn with the rack fillet only; the shaper and
-  mating-optimised fillets and internal helical pairs are not available for them yet
+- Helical gears: the shaper-cutter fillet and internal helical pairs are not available for them
+  yet (the rack or the mating-optimised fillet can be used)
   (see "Helical gears"). No 3D model is made.
 - `Y_F·Y_S` is an estimate for comparing fillets of one tooth, not a full ISO 6336 rating, and
   is not given for an internal gear.
