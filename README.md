@@ -827,6 +827,12 @@ docs/                     design notes (shaper fillet: fgpg_2.2.1dev_plan.md), s
   applies to the ring's tip round `e`. If the rack would be pointed even with a sharp tip (for
   example α = 35° with d = 1.25), FGPG stops with an error asking for a smaller dedendum or
   pressure angle.
+- **Very small gears:** if the root circle diameter `d_f` is not above zero, or the root fillet
+  loops past the tooth centre line (so the outline would overlap the next tooth, as with
+  z = 3 to 6 and a negative profile shift), FGPG stops with an error asking for more teeth or a
+  larger profile shift. A loop of up to 0.01·m is accepted, because it does not show in the
+  drawing (z = 3 at x = 0 crosses by 0.6 µm). `tests/test_robustness.py` sweeps z = 3 to 12 and
+  x = −0.8 to 0.6 for the rack and shaper fillets.
 - **Internal gears** use a negative tooth number for the ring gear, with the signed
   convention of ISO 21771. The ring tip radius is `m·(|z|/2 − a − x)`.
   - The contact ratio uses the internal-pair path of contact. Example: z1 = 18 with
@@ -993,6 +999,12 @@ nominal tips (45.600 and 80.160 mm) when it is off, which is the default.
   protuberance flank, like the spur model.
 - `Y_F·Y_S` is an estimate for comparing fillets of one tooth, not a full ISO 6336 rating, and
   is not given for an internal gear.
+- For a spur pair whose contact ratio over the drawn flanks is 2 or more, `Y_F·Y_S` is still
+  taken with the load at SAP + one base pitch, and the deep tooth factor `Y_DT` is not applied;
+  a note says so. Below 1 there is no single tooth contact and no estimate is given.
+- A ring gear with the rack fillet (`rack_trochoid`) gets a note: a real ring gear is cut by a
+  shaper cutter (ISO 21771-1, clause 11), so the rack root is an approximation. Use
+  `shaper_trochoid` for the generated root.
 - Protuberance is modelled as a tip round shifted towards the flank. The finite length of a
   real protuberance flank is not modelled.
 

@@ -52,7 +52,7 @@ def _describe_undercut(geometry_status: str) -> str:
 
     The geometry generator detects undercut exactly (the fillet intersects the
     involute instead of joining it tangentially), so its result is used rather
-    than the approximate ``x_min`` rule of :func:`gear_math.check_undercut`.
+    than the approximate ``x_min = h_a - z sin^2(alpha) / 2`` rule.
     """
 
     return "OK" if geometry_status == "OK" else "Undercut (profile corrected)"

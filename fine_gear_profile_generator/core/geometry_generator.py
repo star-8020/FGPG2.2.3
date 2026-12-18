@@ -586,7 +586,19 @@ def root_strength_report(params: GearPairParameters, gear_type: str,
                     rack, m, tooth.teeth, alpha, tooth.involute_start_angle, load)
     except (ValueError, FloatingPointError) as exc:  # pragma: no cover - report only
         return RootStrengthReport(method=method, note=f"could not be estimated: {exc}")
-    return _strength_report(method, own, load, rb1, rack=ref)
+    own_tip = rb1 * tooth.involute_theta_end
+    pitch = np.pi * m * np.cos(alpha)
+    if load > own_tip + 1e-9 * pitch:
+        return RootStrengthReport(
+            method=method, note="the drawn flanks give a contact ratio below 1, so there is no "
+                                "single tooth contact to load")
+    report = _strength_report(method, own, load, rb1, rack=ref)
+    contact = (own_tip - max(sap_roll, 0.0)) / pitch
+    if contact >= 2 and report.form_factor is not None:
+        report.note = ("the contact ratio over the drawn flanks is 2 or more: the load is at "
+                       "SAP + one base pitch as in ISO 6336-3 method B; the deep tooth factor "
+                       "Y_DT is not applied")
+    return report
 
 
 def _helical_root_strength(params: GearPairParameters, gear_type: str, tooth: ResolvedTooth,
@@ -782,6 +794,21 @@ def ring_mating_nominal_root(params: GearPairParameters, tooth: ResolvedTooth) -
     return float(params.module * (tooth.teeth / 2 + tooth.shift + tooth.addendum))
 
 
+def _centre_line_overlap(elements, mid_angle: float) -> float:
+    """How far (mm) points of ``elements`` lie past the tooth centre line ``mid_angle``."""
+    largest = 0.0
+    for element in elements:
+        if isinstance(element, Spline):
+            pts = np.asarray(element.vertices, dtype=float)
+        else:
+            t = np.linspace(element.start_angle, element.end_angle, 33)
+            pts = np.column_stack([element.center[0] + element.radius * np.cos(t),
+                                   element.center[1] + element.radius * np.sin(t)])
+        past = np.hypot(pts[:, 0], pts[:, 1]) * np.sin(np.arctan2(pts[:, 1], pts[:, 0]) - mid_angle)
+        largest = max(largest, float(np.max(past)))
+    return largest
+
+
 def _rack_instead(params: GearPairParameters, gear_type: str, use_structured_output: bool, note: str):
     """Generate this gear with the rack fillet and add ``note`` to its notes."""
     from dataclasses import replace
@@ -815,6 +842,15 @@ def generate_tooth_profile(
     edge_angle, pitch_angle, alignment_angle = tooth.edge_angle, tooth.pitch_angle, tooth.alignment_angle
 
     root_radius = params.module * (teeth_calc / 2 - dedendum_calc + shift_calc)
+    if not root_radius > 0:
+        raise ValueError(
+            f"The root circle diameter d_f = {2 * root_radius:.4f} mm is not above zero: too few "
+            "teeth for this profile shift and dedendum.")
+    if method == 'rack_trochoid' and gear_spec.teeth < 0:
+        label = "Gear 1" if gear_type == 'driver' else "Gear 2"
+        notes.append(f"{label}: an internal gear is cut by a shaper cutter, not a rack (ISO 21771-1, "
+                     "clause 11); the rack root drawn here is an approximation. The shaper-cutter "
+                     "fillet (shaper_trochoid) gives the generated root.")
 
     # An internal gear is drawn through its complement: the ring's root fillet is
     # where the complement has its tip round.  With the shaper-cutter method that
@@ -1055,6 +1091,15 @@ def generate_tooth_profile(
         chamfer1 = Spline(vertices=chamfer1_vertices)
         side1.insert(len(side1) - 2, chamfer1)
         side2.insert(2, mirrored(chamfer1))
+    if _centre_line_overlap([el for el in side1 if el is not None],
+                            mid_angle) > 0.01 * params.module:
+        # A very small gear (few teeth, negative shift): the root fillet loops past
+        # the tooth centre line, so the outline would span more than one pitch.
+        # (Up to 0.01 m is let through: the smallest pinions' fillets touch there.)
+        raise ValueError(
+            "The root fillet loops past the tooth centre line, so the outline would overlap the "
+            "next tooth: too few teeth for this profile shift. Increase the profile shift or "
+            "the number of teeth.")
     elements = [el for el in side2 + side1 if el is not None]
 
     base_radius = 0.5 * params.module * teeth_calc * np.cos(base_angle)
