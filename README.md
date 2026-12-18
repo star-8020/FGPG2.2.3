@@ -790,7 +790,11 @@ fine_gear_profile_generator/
   core/
     models.py             dataclasses: GearPairParameters, ShaperCutterParameters, results
     gear_math.py          involute function, contact ratio, tooth angles, rack curves
-    geometry_generator.py assembles one tooth (fillet, involute, tip round, arcs)
+    geometry_generator.py draws one tooth (fillet, involute, tip round, arcs)
+    tooth_setup.py        resolved tooth data and cutter set-up for the outline
+    strength_report.py    Y_F, Y_S report of each fillet method for the drawn tooth
+    tip_chamfer.py        tip corner chamfer (ISO 21771-1 8.2.2)
+    profile_relief.py     tip and root relief (ISO 21771-1 8.3.2)
     shaper_fillet.py      shaper-cutter fillet (see above)
     internal_shaper_fillet.py  shaper-cutter fillet of a ring gear (cutter inside the ring)
     mating_fillet.py      fillet optimised against the mating gear (issue #21)

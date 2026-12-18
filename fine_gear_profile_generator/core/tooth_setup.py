@@ -1,0 +1,470 @@
+"""Tooth set-up for the outline: basic curves, the resolved tooth data and the cutters.
+
+:func:`resolve_tooth` gathers what one gear's outline needs (teeth, shift, rack
+factors, involute range, tip round); the other helpers set up the tip chamfer,
+the tip and root relief, the protuberance hob, the mating-optimised and the
+shaper-cutter fillets that :mod:`.geometry_generator` draws.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, replace
+from typing import List, Optional, Tuple
+
+import numpy as np
+
+from . import gear_math, helical
+from . import internal_shaper_fillet as internal_shaper_generator
+from . import mating_fillet as mating_fillet_generator
+from . import internal_mating_fillet as internal_mating_generator
+from . import tip_chamfer as tip_chamfer_generator
+from . import profile_relief as profile_relief_generator
+from .models import (Arc, GearPairParameters, ShaperCutterParameters)
+
+
+def involute_curve(
+    module: float,
+    teeth: int,
+    segment_count: int,
+    theta_start: float,
+    theta_end: float,
+    base_angle: float,
+    start_angle: float,
+) -> List[Tuple[float, float]]:
+    """Generate the involute flank curve."""
+    theta_values = np.linspace(theta_start, theta_end, segment_count)
+    x_coords, y_coords = gear_math.get_involute_coords(theta_values, module, teeth, base_angle, start_angle)
+    return list(zip(x_coords, y_coords))
+
+
+def rack_trochoid_root_curve(
+    module: float,
+    teeth: int,
+    profile_shift: float,
+    dedendum_factor: float,
+    hob_edge_radius: float,
+    theta_end: float,
+    alpha_transition: float,
+    segment_count: int,
+) -> List[Tuple[float, float]]:
+    """Generate the trochoidal root fillet curve based on a rack cutter."""
+    theta_values = np.linspace(0, theta_end, segment_count)
+    x_coords, y_coords = gear_math.get_trochoid_coords(
+        theta_values, module, teeth, profile_shift, dedendum_factor, hob_edge_radius, alpha_transition
+    )
+    return list(zip(x_coords, y_coords))
+
+
+def outer_arc(
+    module: float, teeth: int, profile_shift: float, addendum_factor: float, edge_angle: float, mid_angle: float
+) -> Arc:
+    """Generate the outer arc at the tooth tip (addendum circle)."""
+    radius = module * (teeth / 2 + addendum_factor + profile_shift)
+    return Arc(center=(0, 0), radius=radius, start_angle=edge_angle, end_angle=mid_angle)
+
+
+def root_arc(
+    module: float, teeth: int, profile_shift: float, dedendum_factor: float, transition_angle: float
+) -> Arc:
+    """Generate the root arc at the bottom of the tooth space (dedendum circle)."""
+    radius = module * (teeth / 2 - dedendum_factor + profile_shift)
+    return Arc(center=(0, 0), radius=radius, start_angle=0, end_angle=transition_angle)
+
+
+@dataclass
+class ResolvedTooth:
+    """Tooth values after internal-gear handling, tip shortening and tip fitting.
+
+    Lengths in ``teeth``-scaled module units are kept as factors (x m) as in
+    :func:`gear_math.calculate_gear_parameters`; angles are in radians.
+    """
+
+    method: str
+    notes: List[str]
+    teeth: int
+    shift: float
+    backlash: float
+    addendum: float
+    dedendum: float
+    hob_edge: float
+    tooth_edge: float
+    base_angle: float
+    mid_angle: float
+    involute_start_angle: float
+    involute_theta_start: float
+    involute_theta_end: float
+    edge_angle: float
+    pitch_angle: float
+    alignment_angle: float
+    # Protuberance hob: pr - q as a normal factor of m_n and the protuberance
+    # angle (normal, radians); 0 for a plain hob or when it does not apply.
+    protuberance: float = 0.0
+    protuberance_angle: float = 0.0
+    # Tip corner chamfer (ISO 21771-1, 8.2.2); None without one.  With a chamfer,
+    # involute_theta_end is the tip form circle and edge_angle where the tip
+    # circle starts after the chamfer (and its tip round).
+    chamfer: Optional[tip_chamfer_generator.TipChamfer] = None
+    # Tip and root relief (ISO 21771-1, 8.3.2) as given, (C_alpha_a, d_Ca,
+    # C_alpha_f, d_Cf) in mm; None without one.  Resolved on the flank by
+    # generate_tooth_profile(), where the root form diameter is known.
+    relief: Optional[Tuple[float, float, float, float]] = None
+
+
+def resolve_tooth(params: GearPairParameters, gear_type: str) -> ResolvedTooth:
+    """Resolve the values that :func:`generate_tooth_profile` draws one tooth from."""
+
+    gear_spec = params.driver if gear_type == 'driver' else params.driven
+    rack_a, rack_d, rack_c, rack_e = params.rack_factors(gear_type)
+
+    (teeth_calc, shift_calc, backlash_calc, addendum_calc, dedendum_calc,
+     hob_edge_calc, tooth_edge_calc) = gear_math.handle_internal_gear_parameters(
+        gear_spec.teeth, gear_spec.profile_shift, params.backlash_factor, rack_a,
+        rack_d, rack_c, rack_e
+    )
+    # The backlash comes from the tool moving in (ISO 21771-1, 9.6): the same
+    # thinned flanks, a deeper root, the tip circle unchanged.
+    shift_calc, backlash_calc, addendum_calc, dedendum_calc = gear_math.apply_tool_infeed(
+        gear_spec.teeth > 0, shift_calc, backlash_calc, addendum_calc, dedendum_calc,
+        params.pressure_angle_deg,
+    )
+
+    notes: List[str] = []
+    method = params.fillet_method_for(gear_type)
+    if params.tip_shortening:
+        # Same k for both gears of an external pair (0 for internal pairs).
+        addendum_calc -= gear_math.tip_shortening_factor(
+            params.driver.teeth, params.driven.teeth,
+            params.driver.profile_shift, params.driven.profile_shift,
+            params.pressure_angle_deg,
+        )
+
+    # Narrow or pointed tips: shrink the tip round / top the tip instead of
+    # producing a folded outline.
+    addendum_calc, tooth_edge_calc, tip_notes = gear_math.fit_tooth_tip(
+        teeth_calc, params.pressure_angle_deg, shift_calc, backlash_calc,
+        addendum_calc, tooth_edge_calc,
+    )
+    notes.extend(tip_notes)
+
+    if method == 'rack_trochoid' or (method != 'rack_trochoid' and gear_spec.teeth < 0):
+        # For an internal gear this is the ring's tip round, which the rack
+        # model also draws when its root is shaper-cut or mating-optimised.
+        # A rack tip round that does not fit makes the two root fillets cross
+        # before the space centre line (issue #14): reduce it to a full round root.
+        if params.transverse:
+            # The tip round fits the rack tooth in the normal plane exactly when it
+            # fits in the transverse plane (one is the other stretched).
+            normal = _normal_rack(params, backlash_calc, dedendum_calc, hob_edge_calc)
+            m_n, alpha_n, beta = helical.normal_values(params)
+            c_n, rack_notes = gear_math.fit_rack_tip(
+                float(np.rad2deg(alpha_n)), normal[0], normal[1], normal[2])
+            hob_edge_calc = c_n * np.cos(beta)
+        else:
+            hob_edge_calc, rack_notes = gear_math.fit_rack_tip(
+                params.pressure_angle_deg, backlash_calc, dedendum_calc, hob_edge_calc,
+                internal=gear_spec.teeth < 0,
+            )
+        notes.extend(rack_notes)
+
+    protuberance, protuberance_angle = _protuberance(params, gear_type, gear_spec.teeth, method,
+                                                     notes)
+
+    (
+        base_angle, mid_angle, involute_start_angle, involute_theta_start, involute_theta_end,
+        edge_angle, tooth_edge_calc, pitch_angle, alignment_angle,
+    ) = gear_math.calculate_gear_parameters(
+        params.module, teeth_calc, params.pressure_angle_deg, shift_calc, backlash_calc,
+        addendum_calc, dedendum_calc, hob_edge_calc, tooth_edge_calc,
+    )
+
+    chamfer = _tip_chamfer(params, gear_type, gear_spec.teeth, teeth_calc, shift_calc,
+                           addendum_calc, tooth_edge_calc, base_angle, mid_angle,
+                           involute_start_angle, notes)
+    if chamfer is not None:
+        rb = 0.5 * params.module * teeth_calc * np.cos(base_angle)
+        involute_theta_end = float(np.sqrt((chamfer.form_radius / rb) ** 2 - 1.0))
+        edge_angle = chamfer.edge_angle
+    relief = _relief_inputs(params, gear_type, gear_spec.teeth, chamfer, notes)
+
+    return ResolvedTooth(
+        method=method, notes=notes, teeth=teeth_calc, shift=shift_calc, backlash=backlash_calc,
+        addendum=addendum_calc, dedendum=dedendum_calc, hob_edge=hob_edge_calc,
+        tooth_edge=tooth_edge_calc, base_angle=base_angle, mid_angle=mid_angle,
+        involute_start_angle=involute_start_angle, involute_theta_start=involute_theta_start,
+        involute_theta_end=involute_theta_end, edge_angle=edge_angle, pitch_angle=pitch_angle,
+        alignment_angle=alignment_angle, protuberance=protuberance,
+        protuberance_angle=protuberance_angle, chamfer=chamfer, relief=relief,
+    )
+
+
+def _tip_chamfer(params: GearPairParameters, gear_type: str, given_teeth: int, teeth: int,
+                 shift: float, addendum: float, tooth_edge: float, base_angle: float,
+                 mid_angle: float, involute_start_angle: float, notes: List[str]):
+    """Tip chamfer of this gear (ISO 21771-1, 8.2.2), or ``None``."""
+
+    height, angle = params.tip_chamfer(gear_type)
+    if height <= 0:
+        return None
+    label = "Gear 1" if gear_type == 'driver' else "Gear 2"
+    if given_teeth < 0:
+        notes.append(f"{label}: the tip chamfer is not used for an internal gear.")
+        return None
+    if 'mating_optimized' in (params.fillet_method_for('driver'),
+                              params.fillet_method_for('driven')):
+        raise ValueError("A tip chamfer cannot be combined with the mating-optimised fillet "
+                         "yet (that fillet is generated against the mate's tip round).")
+    m = params.module
+    try:
+        chamfer = tip_chamfer_generator.resolve(
+            height, angle, params.helix_angle_deg if params.transverse else 0.0, m, teeth,
+            base_angle, involute_start_angle, mid_angle, m * (teeth / 2 + shift + addendum),
+            m * tooth_edge, m * shift)
+    except ValueError as exc:
+        raise ValueError(f"{label}: {exc}") from None
+    notes.append(
+        f"{label}: tip chamfer h_K = {chamfer.height:.4f} mm, tip form diameter d_Fa = "
+        f"{2 * chamfer.form_radius:.4f} mm, tip thickness s_aK = {chamfer.tip_thickness:.4f} mm "
+        f"(transverse), chamfering base diameter d_bK = {2 * chamfer.base_radius:.4f} mm, tool "
+        f"form height h_FfP0 = {chamfer.tool_form_height:.4f} mm (ISO 21771-1, 8.2.2).")
+    return chamfer
+
+
+def _relief_inputs(params: GearPairParameters, gear_type: str, given_teeth: int,
+                   chamfer: Optional[tip_chamfer_generator.TipChamfer],
+                   notes: List[str]) -> Optional[Tuple[float, float, float, float]]:
+    """Tip and root relief of this gear as given (ISO 21771-1, 8.3.2), or ``None``."""
+
+    relief = params.profile_relief(gear_type)
+    if relief[0] <= 0 and relief[2] <= 0:
+        return None
+    label = "Gear 1" if gear_type == 'driver' else "Gear 2"
+    if given_teeth < 0:
+        notes.append(f"{label}: the tip and root relief are not used for an internal gear.")
+        return None
+    if 'mating_optimized' in (params.fillet_method_for('driver'),
+                              params.fillet_method_for('driven')):
+        raise ValueError("A tip or root relief cannot be combined with the mating-optimised "
+                         "fillet yet: use the rack or shaper-cutter fillet.")
+    if relief[0] > 0 and chamfer is not None:
+        raise ValueError(f"{label}: a tip relief cannot be combined with a tip chamfer yet: "
+                         "use one of them.")
+    return relief
+
+
+def _profile_relief(tooth: ResolvedTooth, base_radius: float, roll_start: float,
+                    roll_end: float, label: str,
+                    notes: List[str]) -> profile_relief_generator.ProfileRelief:
+    """Resolve the relief of a flank from ``roll_start`` to ``roll_end`` (rolls ``tan alpha``)."""
+
+    tip, d_ca, root, d_cf = tooth.relief
+    rb = base_radius
+    rho_ff, rho_fa = rb * roll_start, rb * roll_end
+    d_ff, d_fa = 2 * rb * np.hypot(1.0, roll_start), 2 * rb * np.hypot(1.0, roll_end)
+
+    def roll(diameter, symbol):
+        if not d_ff < diameter < d_fa:
+            raise ValueError(
+                f"{label}: the relief start diameter {symbol} = {diameter:g} mm must lie on the "
+                f"involute flank, between d_Ff = {d_ff:.4f} mm and d_Fa = {d_fa:.4f} mm.")
+        return float(np.sqrt((0.5 * diameter) ** 2 - rb * rb))
+
+    rho_ca = roll(d_ca, "d_Ca") if tip > 0 else rho_fa
+    rho_cf = roll(d_cf, "d_Cf") if root > 0 else rho_ff
+    if tip > 0 and root > 0 and rho_cf > rho_ca:
+        raise ValueError(f"{label}: the root relief (from d_Cf = {d_cf:g} mm) and the tip relief "
+                         f"(from d_Ca = {d_ca:g} mm) overlap: d_Cf must not be above d_Ca.")
+    parts = []
+    if tip > 0:
+        parts.append(f"tip relief C_alpha_a = {tip:.4f} mm from d_Ca = {d_ca:.4f} mm "
+                     f"(L_Ca = {rho_fa - rho_ca:.4f} mm to d_Fa = {d_fa:.4f} mm)")
+    if root > 0:
+        parts.append(f"root relief C_alpha_f = {root:.4f} mm from d_Cf = {d_cf:.4f} mm "
+                     f"(L_Cf = {rho_cf - rho_ff:.4f} mm to d_Ff = {d_ff:.4f} mm)")
+    notes.append(f"{label}: " + ", ".join(parts) + ", linear along the line of action, "
+                 "transverse (ISO 21771-1, 8.3.2).")
+    return profile_relief_generator.ProfileRelief(
+        base_radius=float(rb), start_angle=float(tooth.involute_start_angle),
+        tip_amount=float(tip), tip_start=rho_ca, tip_end=rho_fa,
+        root_amount=float(root), root_start=rho_cf, root_end=rho_ff)
+
+
+def _protuberance(params: GearPairParameters, gear_type: str, teeth: int, method: str,
+                  notes: List[str]) -> Tuple[float, float]:
+    """Protuberance hob ``((pr - q) / m_n, alpha_pr)`` that cuts this gear (radians).
+
+    ``(0, 0)`` for a plain hob, and, with a note, where the hob does not cut the
+    root: an internal gear, a shaper-cut or mating-optimised fillet, or
+    ``q = pr`` (finishing takes the protuberance's undercut away).
+    """
+
+    pr, angle, q = params.protuberance(gear_type)
+    if pr <= 0:
+        return 0.0, 0.0
+    label = "Gear 1" if gear_type == 'driver' else "Gear 2"
+    if teeth < 0:
+        notes.append(f"{label}: the protuberance hob is not used for an internal gear.")
+        return 0.0, 0.0
+    if method != 'rack_trochoid':
+        notes.append(f"{label}: the protuberance hob is not used with the "
+                     f"{FILLET_NAMES.get(method, method)}.")
+        return 0.0, 0.0
+    if pr - q <= 0:
+        notes.append(f"{label}: protuberance pr = machining allowance q, so no undercut is left "
+                     "after finishing; the plain hob fillet is drawn.")
+        return 0.0, 0.0
+    # pr and q are in mm; the rack tool takes normal factors of m_n (the module of
+    # transverse parameters is m_n / cos(beta)).
+    normal_module = params.module
+    if params.transverse:
+        normal_module *= np.cos(np.deg2rad(params.helix_angle_deg))
+    return float((pr - q) / normal_module), float(np.deg2rad(angle))
+
+
+
+FILLET_NAMES = {'shaper_trochoid': "shaper-cutter fillet",
+                'mating_optimized': "mating-optimised fillet"}
+
+
+def _normal_rack(params: GearPairParameters, backlash: float, dedendum: float,
+                 hob_edge: float) -> Tuple[float, float, float]:
+    """Normal-plane ``(b, d, c)`` of a helical rack from transverse factors."""
+    m_n, alpha_n, beta = helical.normal_values(params)
+    alpha_t = np.deg2rad(params.pressure_angle_deg)
+    cb = np.cos(beta)
+    return (float(backlash * np.cos(alpha_n) / np.cos(alpha_t)), float(dedendum / cb),
+            float(hob_edge / cb))
+
+
+def _tooth_tip(params: GearPairParameters, tooth: ResolvedTooth) -> mating_fillet_generator.ToothTip:
+    """Tip region of a resolved external tooth, in a frame with the tooth axis on +x."""
+    m, z = params.module, tooth.teeth
+    rb = 0.5 * m * z * np.cos(tooth.base_angle)
+    return mating_fillet_generator.ToothTip(
+        teeth=z, base_radius=float(rb),
+        tip_radius=float(m * (z / 2 + tooth.shift + tooth.addendum)),
+        edge_radius=float(m * tooth.tooth_edge),
+        half_base_angle=float(tooth.mid_angle - tooth.involute_start_angle),
+        round_angle=float(tooth.mid_angle - tooth.edge_angle),
+        tip_form_radius=float(rb * np.sqrt(1 + tooth.involute_theta_end ** 2)),
+    )
+
+
+def _centre_distance(params: GearPairParameters) -> float:
+    _, centre_distance = gear_math.calculate_contact_ratio(
+        params.module, params.driver.teeth, params.driven.teeth,
+        params.driver.profile_shift, params.driven.profile_shift, params.pressure_angle_deg,
+    )
+    return abs(float(centre_distance))
+
+
+def _mating_fillet(params: GearPairParameters, gear_type: str, tooth: ResolvedTooth,
+                   root_radius: float) -> mating_fillet_generator.MatingFilletResult:
+    """Largest root fillet of the external gear ``gear_type`` that clears the other gear (issue #21)."""
+    other = 'driven' if gear_type == 'driver' else 'driver'
+    work_tip = _tooth_tip(params, tooth)
+    work = mating_fillet_generator.WorkGear(
+        teeth=tooth.teeth, base_radius=work_tip.base_radius,
+        flank_base_angle=tooth.involute_start_angle, root_radius=float(root_radius),
+        tip_form_radius=work_tip.tip_form_radius,
+    )
+    centre_distance = _centre_distance(params)
+    allowance = params.mating_allowance * params.module
+    mate_spec = params.driven if gear_type == 'driver' else params.driver
+    if mate_spec.teeth < 0:
+        ring = _ring_tooth(params, other, centre_distance + allowance + work_tip.tip_form_radius)
+        return internal_mating_generator.optimise_pinion_fillet(work, ring, centre_distance, allowance)
+    mate = _tooth_tip(params, resolve_tooth(params, other))
+    return mating_fillet_generator.optimise_fillet(work, mate, centre_distance, allowance)
+
+
+def _ring_tooth(params: GearPairParameters, gear_type: str,
+                reach: float) -> internal_mating_generator.RingTooth:
+    """The ring ``gear_type`` as a mating tooth, from its drawn outline (complement frame)."""
+    from .geometry_generator import generate_tooth_profile  # drawing needs the set-up
+    from .models import SegmentationSettings
+
+    # The ring tip is drawn by the rack model whatever the ring's own fillet method.
+    if gear_type == 'driver':
+        rack = replace(params, root_fillet_method='rack_trochoid',
+                       driven_fillet_method=params.fillet_method_for('driven'))
+    else:
+        rack = replace(params, driven_fillet_method='rack_trochoid')
+    rack = replace(rack, segmentation=SegmentationSettings(
+        involute=400, edge=max(params.segmentation.edge, 100), root_round=400))
+    profile = generate_tooth_profile(rack, gear_type)[0]
+    half = internal_mating_generator.ring_outline_half(profile.elements)
+    outline = np.vstack([(half * np.array([1.0, -1.0]))[::-1], half[1:]])
+    tooth = resolve_tooth(rack, gear_type)
+    m, z = params.module, tooth.teeth
+    rb = 0.5 * m * z * np.cos(tooth.base_angle)
+    outer = float(np.hypot(outline[:, 0], outline[:, 1]).max())
+    clip = min(1.02 * reach, outer * (1 - 1e-6))
+    return internal_mating_generator.RingTooth(
+        teeth=z, base_radius=float(rb), flank_base_angle=tooth.involute_start_angle,
+        tip_form_radius=float(profile.involute_radii[0]), outline=outline, clip_radius=clip,
+    )
+
+
+def _ring_mating_fillet(params: GearPairParameters, gear_type: str, tooth: ResolvedTooth,
+                        ring_tip_form_radius: float) -> mating_fillet_generator.MatingFilletResult:
+    """Largest root fillet of the ring ``gear_type`` that clears the pinion (complement frame)."""
+    other = 'driven' if gear_type == 'driver' else 'driver'
+    m, z = params.module, tooth.teeth
+    work = internal_mating_generator.RingWork(
+        teeth=z, base_radius=float(0.5 * m * z * np.cos(tooth.base_angle)),
+        flank_base_angle=tooth.involute_start_angle,
+        root_radius=float(m * (z / 2 + tooth.shift + tooth.addendum)),
+        tip_form_radius=float(ring_tip_form_radius),
+    )
+    pinion = _tooth_tip(params, resolve_tooth(params, other))
+    return internal_mating_generator.optimise_ring_fillet(
+        work, pinion, _centre_distance(params), params.mating_allowance * params.module)
+
+
+def _internal_shaper_fillet(params: GearPairParameters, gear_type: str, tooth: ResolvedTooth,
+                            ring_tip_radius: float):
+    """Root fillet of an internal gear cut by the pinion-type cutter (complement frame)."""
+    cutter = params.shaper_cutter or ShaperCutterParameters()
+    # The cutter's tip round cuts the ring root, so the default is the ring's
+    # own hob edge radius c (the complement values have it swapped with e).
+    tip_factor = (params.rack_factors(gear_type)[2] if cutter.tip_radius_factor is None
+                  else cutter.tip_radius_factor)
+    m, z = params.module, tooth.teeth
+    tip, protuberance, cutter_shift, helix = (tip_factor * m, cutter.protuberance_factor * m,
+                                              cutter.profile_shift, 0.0)
+    if params.transverse:
+        tip, protuberance, cutter_shift, helix = _helical_cutter(params, tooth, cutter, tip)
+    return internal_shaper_generator.generate_internal_shaper_fillet(
+        module=m,
+        teeth=z,
+        pressure_angle_rad=tooth.base_angle,
+        flank_base_angle=tooth.involute_start_angle,
+        root_radius=m * (z / 2 + tooth.shift + tooth.addendum),
+        cutter_teeth=cutter.teeth,
+        tip_radius=tip,
+        protuberance=protuberance,
+        cutter_profile_shift=cutter_shift,
+        ring_tip_radius=ring_tip_radius,
+        samples=params.segmentation.root_round,
+        helix_angle_rad=float(helix),
+    )
+
+
+def _helical_cutter(params: GearPairParameters, tooth: ResolvedTooth,
+                    cutter: ShaperCutterParameters, tip: float):
+    """Transverse ``(tip radius, protuberance, profile shift, helix)`` of a helical cutter.
+
+    The cutter's factors are normal ones (of ``m_n``), like the hob's; ``tip``
+    is the default tip radius already in length units.
+    """
+    m_n, _, helix = helical.normal_values(params)
+    beta_b = np.arctan(np.tan(helix) * np.cos(tooth.base_angle))
+    if cutter.tip_radius_factor is not None:
+        tip = cutter.tip_radius_factor * m_n
+    return (tip, cutter.protuberance_factor * m_n / np.cos(beta_b),
+            cutter.profile_shift * np.cos(helix), helix)
+
+
+def ring_mating_nominal_root(params: GearPairParameters, tooth: ResolvedTooth) -> float:
+    """Nominal ring root radius (the complement's tip circle)."""
+    return float(params.module * (tooth.teeth / 2 + tooth.shift + tooth.addendum))

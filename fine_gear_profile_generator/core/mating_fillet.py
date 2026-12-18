@@ -43,16 +43,7 @@ import numpy as np
 from scipy.optimize import brentq
 from scipy.spatial import cKDTree
 
-
-def _inv(angle):
-    return np.tan(angle) - angle
-
-
-def _rot(points: np.ndarray, angle) -> np.ndarray:
-    """Rotate ``(..., 2)`` points by ``angle`` (scalar or broadcastable array)."""
-    c, s = np.cos(angle), np.sin(angle)
-    x, y = points[..., 0], points[..., 1]
-    return np.stack([c * x - s * y, s * x + c * y], axis=-1)
+from .gear_math import involute as _inv, rotate_points as _rot
 
 
 class FilletNotFound(ValueError):

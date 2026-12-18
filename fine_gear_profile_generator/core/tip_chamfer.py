@@ -19,9 +19,7 @@ from typing import List, Optional, Tuple
 import numpy as np
 from scipy.optimize import brentq
 
-
-def _inv(alpha):
-    return np.tan(alpha) - alpha
+from .gear_math import involute as _inv
 
 
 @dataclass

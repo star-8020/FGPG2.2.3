@@ -23,6 +23,8 @@ from typing import Optional, Sequence, Tuple
 
 import numpy as np
 
+from .gear_math import rotate_points as _rotate
+
 
 @dataclass
 class RootStrength:
@@ -38,11 +40,6 @@ class RootStrength:
     def product(self) -> float:
         """``Y_F * Y_S``."""
         return self.form_factor * self.stress_correction
-
-
-def _rotate(p: np.ndarray, angle: float) -> np.ndarray:
-    c, s = np.cos(angle), np.sin(angle)
-    return np.column_stack([c * p[:, 0] - s * p[:, 1], s * p[:, 0] + c * p[:, 1]])
 
 
 def root_form_factors(

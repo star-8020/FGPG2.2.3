@@ -58,18 +58,9 @@ import numpy as np
 from scipy.optimize import brentq
 
 from . import shaper_fillet as shaper
+from .gear_math import involute as _inv, inverse_involute, rotation_matrix as _rot
 
 _J = np.array([[0.0, -1.0], [1.0, 0.0]])  # +90 degree rotation
-
-
-def _inv(angle):
-    """Involute function ``tan(a) - a``."""
-    return np.tan(angle) - angle
-
-
-def _rot(angle: float) -> np.ndarray:
-    c, s = np.cos(angle), np.sin(angle)
-    return np.array([[c, -s], [s, c]])
 
 
 def _cross(u, v):
@@ -128,13 +119,6 @@ class _Kinematics:
 
     def to_cutter_frame(self, theta, vector):
         return _rot(-self.ratio * theta) @ (_rot(theta) @ vector)
-
-
-def _inv_inverse(value: float) -> float:
-    if value <= 0.0:
-        raise ValueError("the generating pressure angle would be non-positive "
-                         "(the ring space is too narrow for the cutter tooth)")
-    return float(brentq(lambda a: _inv(a) - value, 1e-9, np.pi / 2 - 1e-9, xtol=1e-15))
 
 
 def generate_internal_shaper_fillet(
@@ -202,7 +186,9 @@ def generate_internal_shaper_fillet(
     psi0 = (np.pi / 2 + 2 * cutter_profile_shift * np.tan(alpha)) / n0 + _inv(alpha)
     eta = np.pi / N - flank_base_angle  # ring half space angle on the base circle
 
-    alpha_w = _inv_inverse((N * eta - n0 * psi0) / (N - n0))
+    alpha_w = inverse_involute((N * eta - n0 * psi0) / (N - n0),
+                               "the generating pressure angle would be non-positive "
+                               "(the ring space is too narrow for the cutter tooth)")
     C = (rb - rb0) / np.cos(alpha_w)
     ra0 = root_radius - C
     rs0 = ra0 - rho

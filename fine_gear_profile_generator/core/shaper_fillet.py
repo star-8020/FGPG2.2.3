@@ -34,25 +34,9 @@ from dataclasses import dataclass
 import numpy as np
 from scipy.optimize import brentq
 
+from .gear_math import involute as _inv, inverse_involute, rotation_matrix as _rot
+
 _J = np.array([[0.0, -1.0], [1.0, 0.0]])  # +90 degree rotation
-
-
-def _inv(angle):
-    """Involute function ``tan(a) - a``."""
-    return np.tan(angle) - angle
-
-
-def _rot(angle: float) -> np.ndarray:
-    c, s = np.cos(angle), np.sin(angle)
-    return np.array([[c, -s], [s, c]])
-
-
-def _inv_inverse(value: float) -> float:
-    """Return the angle ``a`` in ``(0, pi/2)`` with ``inv(a) == value``."""
-    if value <= 0.0:
-        raise ValueError("Operating pressure angle would be non-positive; "
-                         "check tooth thickness and cutter parameters.")
-    return float(brentq(lambda a: _inv(a) - value, 1e-9, np.pi / 2 - 1e-9, xtol=1e-15))
 
 
 @dataclass
@@ -174,7 +158,9 @@ def generate_shaper_fillet(
 
     # Zero-backlash mesh: space of the gear == tooth of the cutter on the
     # operating pitch circles  ->  closed form for inv(alpha_w).
-    alpha_w = _inv_inverse((n0 * cutter_half_base - z * flank_base_angle) / (z + n0))
+    alpha_w = inverse_involute((n0 * cutter_half_base - z * flank_base_angle) / (z + n0),
+                               "Operating pressure angle would be non-positive; "
+                               "check tooth thickness and cutter parameters.")
     C = (rb + rb0) / np.cos(alpha_w)
 
     ra0 = C - root_radius
