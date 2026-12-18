@@ -737,18 +737,6 @@ def fit_rack_tip(
     return limit, [note]
 
 
-def check_undercut(teeth: int, pressure_angle_deg: float, profile_shift: float, addendum: float) -> str:
-    """Assess whether a gear is at risk of undercutting."""
-
-    if teeth <= 0:
-        return "Not applicable for internal gears in this context"
-    alpha_rad = np.deg2rad(pressure_angle_deg)
-    x_min = addendum - (teeth / 2.0) * (np.sin(alpha_rad) ** 2)
-    if profile_shift < x_min:
-        return f"Warning: Risk of undercut (x < {x_min:.3f})"
-    return "OK"
-
-
 def tool_infeed(backlash_factor: float, pressure_angle_deg: float) -> float:
     """Radial tool infeed (x m) that thins each flank by ``b m / 2`` normal to it.
 

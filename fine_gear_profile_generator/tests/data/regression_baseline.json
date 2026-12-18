@@ -3672,7 +3672,8 @@
     41.07116993211
    ],
    "notes": [
-    "Tip round too large for the narrow tooth tip: e reduced from 0.2 to 0.1729 (x m)."
+    "Tip round too large for the narrow tooth tip: e reduced from 0.2 to 0.1729 (x m).",
+    "Gear 2: an internal gear is cut by a shaper cutter, not a rack (ISO 21771-1, clause 11); the rack root drawn here is an approximation. The shaper-cutter fillet (shaper_trochoid) gives the generated root."
    ],
    "outline": [
     {
@@ -5491,7 +5492,9 @@
     42.23993993238,
     44.39984938222
    ],
-   "notes": [],
+   "notes": [
+    "Gear 2: an internal gear is cut by a shaper cutter, not a rack (ISO 21771-1, clause 11); the rack root drawn here is an approximation. The shaper-cutter fillet (shaper_trochoid) gives the generated root."
+   ],
    "outline": [
     {
      "arc": [
