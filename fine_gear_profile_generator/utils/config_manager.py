@@ -66,6 +66,16 @@ FALLBACK_DEFAULTS = {
     'tip_chamfer_angle': 30.0,
     'tip_chamfer_hk2': None,
     'tip_chamfer_angle2': None,
+    # Tip and root relief (ISO 21771-1, 8.3.2): amounts C_alpha_a, C_alpha_f and
+    # start diameters d_Ca, d_Cf in mm (0 = none); each gear has its own values.
+    'tip_relief_caa': 0.0,
+    'tip_relief_dca': 0.0,
+    'root_relief_caf': 0.0,
+    'root_relief_dcf': 0.0,
+    'tip_relief_caa2': 0.0,
+    'tip_relief_dca2': 0.0,
+    'root_relief_caf2': 0.0,
+    'root_relief_dcf2': 0.0,
     'working_directory': './result/',
 }
 
@@ -213,6 +223,14 @@ def get_default_gear_pair_parameters(config_data: Dict[str, object] | None = Non
         tip_chamfer_angle_deg=float(defaults.get('tip_chamfer_angle') or 30.0),
         driven_tip_chamfer_height=optional_float(defaults.get('tip_chamfer_hk2')),
         driven_tip_chamfer_angle_deg=optional_float(defaults.get('tip_chamfer_angle2')),
+        tip_relief=float(defaults.get('tip_relief_caa') or 0.0),
+        tip_relief_diameter=float(defaults.get('tip_relief_dca') or 0.0),
+        root_relief=float(defaults.get('root_relief_caf') or 0.0),
+        root_relief_diameter=float(defaults.get('root_relief_dcf') or 0.0),
+        driven_tip_relief=float(defaults.get('tip_relief_caa2') or 0.0),
+        driven_tip_relief_diameter=float(defaults.get('tip_relief_dca2') or 0.0),
+        driven_root_relief=float(defaults.get('root_relief_caf2') or 0.0),
+        driven_root_relief_diameter=float(defaults.get('root_relief_dcf2') or 0.0),
         center_x=float(defaults.get('x_0', FALLBACK_DEFAULTS['x_0'])),
         center_y=float(defaults.get('y_0', FALLBACK_DEFAULTS['y_0'])),
     )

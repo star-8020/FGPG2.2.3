@@ -40,6 +40,10 @@ SPEC_FIELDS = [
     ("hob_allowance_q", "Grinding Allowance, q", "[mm] (<= pr)"),
     ("tip_chamfer_hk", "Tip Chamfer, h_K", "[mm] (0 = none)"),
     ("tip_chamfer_angle", "Chamfer Angle, alpha_KP0", "[deg] (> alpha)"),
+    ("tip_relief_caa", "Tip Relief, C_alpha_a", "[mm] (0 = none)"),
+    ("tip_relief_dca", "Tip Relief Start, d_Ca", "[mm] diameter"),
+    ("root_relief_caf", "Root Relief, C_alpha_f", "[mm] (0 = none)"),
+    ("root_relief_dcf", "Root Relief Start, d_Cf", "[mm] diameter"),
 ]
 
 HELIX_HAND_LABEL = "Helix Hand (gear 1) ="
@@ -60,6 +64,10 @@ MATING_FIELDS = [
     ("hob_allowance_q2", "Grinding Allowance, q2", "(blank = gear 1)"),
     ("tip_chamfer_hk2", "Tip Chamfer, h_K2", "(blank = gear 1)"),
     ("tip_chamfer_angle2", "Chamfer Angle 2", "(blank = gear 1)"),
+    ("tip_relief_caa2", "Tip Relief, C_alpha_a2", "[mm] (0 = none)"),
+    ("tip_relief_dca2", "Tip Relief Start, d_Ca2", "[mm] diameter"),
+    ("root_relief_caf2", "Root Relief, C_alpha_f2", "[mm] (0 = none)"),
+    ("root_relief_dcf2", "Root Relief Start, d_Cf2", "[mm] diameter"),
 ]
 
 SHAPER_FIELDS = [
@@ -438,6 +446,14 @@ class GearApp(tk.Tk):
                 driven_tip_chamfer_height=optional_float(self.vars['tip_chamfer_hk2'].get()),
                 driven_tip_chamfer_angle_deg=optional_float(
                     self.vars['tip_chamfer_angle2'].get()),
+                tip_relief=float(self.vars['tip_relief_caa'].get() or 0),
+                tip_relief_diameter=float(self.vars['tip_relief_dca'].get() or 0),
+                root_relief=float(self.vars['root_relief_caf'].get() or 0),
+                root_relief_diameter=float(self.vars['root_relief_dcf'].get() or 0),
+                driven_tip_relief=float(self.vars['tip_relief_caa2'].get() or 0),
+                driven_tip_relief_diameter=float(self.vars['tip_relief_dca2'].get() or 0),
+                driven_root_relief=float(self.vars['root_relief_caf2'].get() or 0),
+                driven_root_relief_diameter=float(self.vars['root_relief_dcf2'].get() or 0),
             )
             return params
         except (ValueError, KeyError) as error:
