@@ -60,6 +60,12 @@ FALLBACK_DEFAULTS = {
     'hob_protuberance_pr2': None,
     'hob_protuberance_angle2': None,
     'hob_allowance_q2': None,
+    # Tip corner chamfer (ISO 21771-1, 8.2.2): height h_K in mm and the normal
+    # chamfering pressure angle alpha_KP0 in degrees; gear 2 None = gear 1.
+    'tip_chamfer_hk': 0.0,
+    'tip_chamfer_angle': 30.0,
+    'tip_chamfer_hk2': None,
+    'tip_chamfer_angle2': None,
     'working_directory': './result/',
 }
 
@@ -203,6 +209,10 @@ def get_default_gear_pair_parameters(config_data: Dict[str, object] | None = Non
         driven_hob_protuberance=optional_float(defaults.get('hob_protuberance_pr2')),
         driven_hob_protuberance_angle_deg=optional_float(defaults.get('hob_protuberance_angle2')),
         driven_hob_allowance=optional_float(defaults.get('hob_allowance_q2')),
+        tip_chamfer_height=float(defaults.get('tip_chamfer_hk') or 0.0),
+        tip_chamfer_angle_deg=float(defaults.get('tip_chamfer_angle') or 30.0),
+        driven_tip_chamfer_height=optional_float(defaults.get('tip_chamfer_hk2')),
+        driven_tip_chamfer_angle_deg=optional_float(defaults.get('tip_chamfer_angle2')),
         center_x=float(defaults.get('x_0', FALLBACK_DEFAULTS['x_0'])),
         center_y=float(defaults.get('y_0', FALLBACK_DEFAULTS['y_0'])),
     )

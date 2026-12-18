@@ -84,6 +84,10 @@ FIELD_OVERRIDES = (
     ('driven_hob_protuberance', 'protuberance2'),
     ('driven_hob_protuberance_angle_deg', 'protuberance_angle2'),
     ('driven_hob_allowance', 'allowance2'),
+    ('tip_chamfer_height', 'chamfer'),
+    ('tip_chamfer_angle_deg', 'chamfer_angle'),
+    ('driven_tip_chamfer_height', 'chamfer2'),
+    ('driven_tip_chamfer_angle_deg', 'chamfer_angle2'),
     ('driven_fillet_method', 'fillet_method_2'),
     ('mating_allowance', 'mating_allowance'),
 )
@@ -327,6 +331,15 @@ def main(argv: Optional[list[str]] = None) -> None:
         parser.add_argument(flag, dest=key, type=float,
                             help=f'Headless: protuberance hob {what} of {gear}. '
                                  f'ISO 21771-1, 8.2.1 and 9.2.1.')
+    for flag, key, what in (('--tip-chamfer', 'chamfer', 'tip chamfer height h_K [mm]'),
+                            ('--tip-chamfer-angle', 'chamfer_angle',
+                             'chamfering pressure angle alpha_KP0 [deg]'),
+                            ('--tip-chamfer-2', 'chamfer2', 'tip chamfer height h_K [mm]'),
+                            ('--tip-chamfer-angle-2', 'chamfer_angle2',
+                             'chamfering pressure angle alpha_KP0 [deg]')):
+        gear = 'gear 2 (default: the gear 1 value)' if key.endswith('2') else 'gear 1'
+        parser.add_argument(flag, dest=key, type=float,
+                            help=f'Headless: {what} of {gear}. ISO 21771-1, 8.2.2.')
     parser.add_argument('--pressure-angle', type=float,
                         help='Headless: pressure angle alpha [deg] (normal for helical gears).')
     parser.add_argument('--backlash', type=float, help='Headless: backlash factor b.')
@@ -375,7 +388,9 @@ def main(argv: Optional[list[str]] = None) -> None:
                      'protuberance_angle': args.protuberance_angle, 'allowance': args.allowance,
                      'protuberance2': args.protuberance2,
                      'protuberance_angle2': args.protuberance_angle2,
-                     'allowance2': args.allowance2, 'pressure_angle': args.pressure_angle,
+                     'allowance2': args.allowance2, 'chamfer': args.chamfer,
+                     'chamfer_angle': args.chamfer_angle, 'chamfer2': args.chamfer2,
+                     'chamfer_angle2': args.chamfer_angle2, 'pressure_angle': args.pressure_angle,
                      'backlash': args.backlash, 'a': args.a, 'd': args.d, 'c': args.c,
                      'e': args.e, 'mating_allowance': args.mating_allowance,
                      'fillet_method_2': args.fillet_method_2,

@@ -261,6 +261,37 @@ The protuberance applies to the rack fillet (`rack_trochoid`) of an external gea
 helical. It is not used for an internal gear or with the shaper or mating-optimised fillet; a
 note says so. The shaper cutter has its own protuberance (`protuberance_factor` below).
 
+### Tip chamfer
+
+A tip chamfer (ISO 21771-1, 8.2.2) removes the tip corner of the tooth so that the flank stops at
+the tip form diameter `d_Fa = d_a − 2·h_K` (Formula 238). It is cut with the flank by a
+semi-topping tool, whose secondary flank has the chamfering pressure angle `α_KP0`, so on the
+gear the chamfer is a second involute of the chamfering base diameter
+`d_bK = d·cos α_KP0t`, with `tan α_KP0t = tan α_KP0 / cos β` (Formulas 239, 240).
+
+| Key (GUI field, headless flag) | Meaning |
+|---|---|
+| `tip_chamfer_hk` (*Tip Chamfer, h_K*, `--tip-chamfer`) | Chamfer height `h_K` in mm, radial (0 = none, the default). |
+| `tip_chamfer_angle` (*Chamfer Angle, alpha_KP0*, `--tip-chamfer-angle`) | Normal chamfering pressure angle `α_KP0` in degrees, above the pressure angle and below 90 (default 30). |
+
+`tip_chamfer_hk2` and `tip_chamfer_angle2` (`--tip-chamfer-2`, `--tip-chamfer-angle-2`) give
+gear 2 its own values; blank uses the gear 1 values.
+
+The involute flank runs up to `d_Fa`, the chamfer from there to the tip circle, and the tip round
+`e`, if any, now joins the chamfer to the tip circle. A note gives `h_K`, `d_Fa`, the tip thickness
+`s_aK` with a sharp chamfer corner (transverse), `d_bK` and the form height `h_FfP0` of the tool's
+secondary flank above its datum line (Formula 241). The drawn contact ratio, the active flank in
+the basic data and the load point of `Y_F·Y_S` use the flank up to `d_Fa`; the nominal contact
+ratio still runs from tip to tip. A chamfer that makes the tooth pointed, reaches the start of the
+involute, or is lower than the tip round is refused.
+
+Example: the default pair with `h_K = 0.1` mm and `α_KP0 = 30°` gives `d_Fa = 20.2` mm and
+`s_aK = 0.502` mm for gear 1, and the drawn contact ratio falls from 1.478 to 1.411.
+
+The chamfer applies to external gears, spur or helical, with the rack or shaper fillet. It is
+not used for an internal gear (a note says so). With the mating-optimised fillet on either gear
+it is refused for now, since that fillet is generated against the mate's tip round.
+
 `shaper_cutter_defaults` is used when `root_fillet_method` is `shaper_trochoid`:
 
 ```json
