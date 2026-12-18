@@ -15,9 +15,9 @@ from fine_gear_profile_generator.core.models import (
 
 
 def _params(z1=18, x1=0.2, z2=36, x2=0.0, e=0.1, method='rack_trochoid', seg=15,
-            tip_shortening=False):
+            tip_shortening=False, backlash=0.05):
     return GearPairParameters(
-        module=1.0, pressure_angle_deg=20.0, backlash_factor=0.05, addendum_factor=1.0,
+        module=1.0, pressure_angle_deg=20.0, backlash_factor=backlash, addendum_factor=1.0,
         dedendum_factor=1.25, hob_edge_radius=0.2, tooth_edge_radius=e,
         driver=GearSpec(z1, x1), driven=GearSpec(z2, x2),
         segmentation=SegmentationSettings(seg, 15, 15), root_fillet_method=method,
@@ -201,7 +201,7 @@ class TestDrawnFlankContact(unittest.TestCase):
         profile, *_ = geometry_generator.generate_tooth_profile(_params(), 'driver')
         start, end = profile.involute_radii
         rb = 18 / 2 * np.cos(np.deg2rad(20))
-        self.assertAlmostEqual(2 * start, 16.9327, places=4)  # SOI, as in the README rack example
+        self.assertAlmostEqual(2 * start, 16.9183, places=4)  # SOI, as in the README rack example
         self.assertGreater(start, rb)
         self.assertLess(end, profile.tip_radius)  # ends at the tip round
 
@@ -217,7 +217,7 @@ class TestDrawnFlankContact(unittest.TestCase):
         self.assertAlmostEqual(a.contact_ratio_drawn, 1.6597, places=4)
         self.assertEqual(len(a.contact_warnings), 1)
         self.assertIn("The tip of gear 2 reaches gear 1 past its base circle", a.contact_warnings[0])
-        self.assertIn("d = 16.9155", a.contact_warnings[0])  # pinion start of involute
+        self.assertIn("d = 16.9189", a.contact_warnings[0])  # pinion start of involute
 
     def test_internal_pair_in_either_order(self):
         a = self.analysis(z1=18, x1=0.0, z2=-60, x2=0.0)
@@ -227,7 +227,9 @@ class TestDrawnFlankContact(unittest.TestCase):
 
     def test_24_tooth_pinion_still_gets_a_caution(self):
         # No involute interference, but the ring tip meets the pinion below its SOI.
-        a = self.analysis(z1=24, x1=0.0, z2=-60, x2=0.0)
+        # Without backlash: the tool infeed of b = 0.05 brings the SOI below the
+        # ring tip's path.
+        a = self.analysis(z1=24, x1=0.0, z2=-60, x2=0.0, backlash=0.0)
         self.assertEqual(a.mesh_warnings, [])
         self.assertAlmostEqual(a.contact_ratio, 1.9722, places=4)
         self.assertAlmostEqual(a.contact_ratio_drawn, 1.6912, places=4)
@@ -236,9 +238,9 @@ class TestDrawnFlankContact(unittest.TestCase):
     def test_undercut_external_pinion(self):
         a = self.analysis(z1=12, x1=0.0, z2=24, x2=0.0)
         self.assertAlmostEqual(a.contact_ratio, 1.5111, places=4)
-        self.assertAlmostEqual(a.contact_ratio_drawn, 1.2062, places=4)
+        self.assertAlmostEqual(a.contact_ratio_drawn, 1.1799, places=4)  # deeper undercut
         self.assertEqual(len(a.contact_warnings), 1)
-        self.assertIn("d = 11.3236", a.contact_warnings[0])
+        self.assertIn("d = 11.3388", a.contact_warnings[0])
 
     def test_khk_pair(self):
         a = gear_core.generate_gear_pair(GearPairParameters(

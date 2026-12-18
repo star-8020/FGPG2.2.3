@@ -55,6 +55,8 @@ class GearBasicData:
     specific_sliding_root: Optional[float]  # zeta at d_Nf (None at the base circle)
     specific_sliding_tip: Optional[float]  # zeta at d_Na
     notes: List[str] = field(default_factory=list)
+    # x_E = x - b / (2 sin alpha_n) (ISO 21771-1, 9.6): the tool infeed of the backlash.
+    generating_shift: float = 0.0
 
     @property
     def is_internal(self) -> bool:
@@ -79,7 +81,8 @@ class GearBasicData:
         out = [
             f"d = {self.reference_diameter:.4f}, d_b = {self.base_diameter:.4f}, "
             f"d_a = {self.tip_diameter:.4f}, d_f = {self.root_diameter:.4f}, "
-            f"d_w = {self.working_diameter:.4f} mm{ring}",
+            f"d_w = {self.working_diameter:.4f} mm{ring}, "
+            f"generating profile shift x_E = {self.generating_shift:.4f}",
         ]
         nf = "past the base circle" if self.active_root_diameter is None else f"{self.active_root_diameter:.4f}"
         cf = self.form_over_dimension
@@ -107,6 +110,7 @@ class GearBasicData:
             "base_diameter_mm": self.base_diameter,
             "tip_diameter_mm": self.tip_diameter,
             "root_diameter_mm": self.root_diameter,
+            "generating_profile_shift": self.generating_shift,
             "working_pitch_diameter_mm": self.working_diameter,
             "tip_form_diameter_mm": self.tip_form_diameter,
             "root_form_diameter_mm": self.root_form_diameter,
@@ -235,7 +239,9 @@ def pair_basic_data(
         tip = drawn(profiles[i], 'tip_radius') if z[i] > 0 else None
         tips.append(tip if tip is not None else gear_math.tip_radius(m, z[i], x[i], p.addendum_factor))
         root = drawn(profiles[i], 'root_radius')
-        roots.append(root if root is not None else gear_math.root_radius(m, z[i], x[i], p.dedendum_factor))
+        roots.append(root if root is not None else gear_math.root_radius(
+            m, z[i], gear_math.generating_shift(x[i], p.backlash_factor, p.pressure_angle_deg),
+            p.dedendum_factor))
         flank = drawn(profiles[i], 'involute_radii')
         if flank is None:
             flank = (rb[i], tips[i]) if z[i] > 0 else (tips[i], roots[i])
@@ -326,6 +332,9 @@ def pair_basic_data(
             tip_thickness=float(s_at),
             tip_thickness_normal=float(s_an),
             tip_clearance=float(tip_clearances[0] if i == 0 else tip_clearances[1]),
+            generating_shift=gear_math.generating_shift(
+                (given.driver, given.driven)[i].profile_shift, given.backlash_factor,
+                given.pressure_angle_deg),
             specific_sliding_root=sliding[i][0],
             specific_sliding_tip=sliding[i][1],
             notes=notes,

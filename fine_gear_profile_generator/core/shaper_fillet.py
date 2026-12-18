@@ -411,10 +411,24 @@ def _ellipse_flank_contact(rs0, rho, stretch, rb0, cutter_half_base, protuberanc
     values = _flank_excess(_ellipse(s, rho, stretch, grid)[0], rb0, cutter_half_base, protuberance)
     k = int(np.argmax(values))
     lo, hi = grid[max(k - 1, 0)], grid[min(k + 1, len(grid) - 1)]
-    res = minimize_scalar(
-        lambda t: -_flank_excess(_ellipse(s, rho, stretch, t)[0], rb0, cutter_half_base, protuberance),
-        bounds=(lo, hi), method='bounded', options={'xatol': 1e-13})
-    return -float(res.fun), float(res.x)
+    def excess(t):
+        return float(_flank_excess(_ellipse(s, rho, stretch, t)[0], rb0, cutter_half_base, protuberance))
+
+    res = minimize_scalar(lambda t: -excess(t), bounds=(lo, hi), method='bounded',
+                          options={'xatol': 1e-13})
+    # The maximum is flat, so minimize_scalar finds t only to about 1e-8.  The
+    # fillet starts at this t, and the root strength (three-point radius of the
+    # fillet) magnifies that, so refine t as the zero of the slope.
+    t = float(res.x)
+    h = 1e-5
+
+    def slope(x):
+        return (excess(x + h) - excess(x - h)) / (2 * h)
+
+    a, b = max(lo, t - 1e-4), min(hi, t + 1e-4)
+    if slope(a) > 0 > slope(b):
+        t = float(brentq(slope, a, b, xtol=1e-15))
+    return excess(t), t
 
 
 def _elliptical_tip_angle(rs0, rho, stretch, rb0, cutter_half_base, protuberance) -> float:

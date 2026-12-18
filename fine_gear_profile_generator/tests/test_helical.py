@@ -55,11 +55,14 @@ class RackSweep:
         m_n, a_n = params.module, np.deg2rad(params.pressure_angle_deg)
         self.r = spec.teeth * m_n * self.stretch / 2
         self.a_n = a_n
-        self.h_ref = spec.profile_shift * m_n
-        self.h_tip = (spec.profile_shift - params.dedendum_factor) * m_n
+        # The standard rack, moved in by b m_n / (2 sin alpha_n) for the backlash
+        # (ISO 21771-1 9.6): generating profile shift x_E.
+        x_e = spec.profile_shift - params.backlash_factor / (2 * np.sin(a_n))
+        self.h_ref = x_e * m_n
+        self.h_tip = (x_e - params.dedendum_factor) * m_n
         self.rho = params.hob_edge_radius * m_n
         self.h_c = self.h_tip + self.rho
-        self.w_ref = np.pi * m_n / 4 + params.backlash_factor * m_n / (2 * np.cos(a_n))
+        self.w_ref = np.pi * m_n / 4
         self.h_t = self.h_c - self.rho * np.sin(a_n)  # where the round meets the flank
 
     def boundary(self, h):
@@ -140,6 +143,8 @@ class TestHelical(unittest.TestCase):
 
     def test_drawn_flank_is_cut_by_the_helical_rack(self):
         cases = [
+            (make_params(beta=0.0, seg=200), 'driver'),  # spur: same rack, same infeed
+            (make_params(z1=8, x1=0.0, beta=0.0, seg=200), 'driver'),  # spur undercut
             (make_params(beta=20.0, seg=200), 'driver'),
             (make_params(beta=20.0, seg=200), 'driven'),
             (make_params(z1=12, x1=0.1, beta=30.0, c=0.38, seg=200), 'driver'),

@@ -112,7 +112,9 @@ class TestRackTipRadius(unittest.TestCase):
         self.assertAlmostEqual(gear_math.max_rack_tip_radius(20.0, 0.05, 1.25), 0.509906, places=6)
         self.assertAlmostEqual(gear_math.max_rack_tip_radius(20.0, 0.0, 1.25), 0.471911, places=6)
         # Just below the limit the root arc is short but positive; just above, c is reduced.
-        limit = gear_math.max_rack_tip_radius(20.0, 0.05, 1.25)
+        # The cutting rack is the standard one (the backlash comes from tool
+        # infeed, ISO 21771-1 9.6), so the limit is the one without backlash.
+        limit = gear_math.max_rack_tip_radius(20.0, 0.0, 1.25)
         below = gear_core.generate_gear_pair(make_params(c=limit - 1e-3, seg=15)).gear1
         self.assertEqual(below.notes, [])
         spans = self.root_arc_spans(below)

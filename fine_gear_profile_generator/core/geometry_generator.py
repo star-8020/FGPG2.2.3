@@ -103,6 +103,12 @@ def resolve_tooth(params: GearPairParameters, gear_type: str) -> ResolvedTooth:
         gear_spec.teeth, gear_spec.profile_shift, params.backlash_factor, params.addendum_factor,
         params.dedendum_factor, params.hob_edge_radius, params.tooth_edge_radius
     )
+    # The backlash comes from the tool moving in (ISO 21771-1, 9.6): the same
+    # thinned flanks, a deeper root, the tip circle unchanged.
+    shift_calc, backlash_calc, addendum_calc, dedendum_calc = gear_math.apply_tool_infeed(
+        gear_spec.teeth > 0, shift_calc, backlash_calc, addendum_calc, dedendum_calc,
+        params.pressure_angle_deg,
+    )
 
     notes: List[str] = []
     method = params.fillet_method_for(gear_type)

@@ -31,6 +31,8 @@ def _gear_data(teeth, shift):
     (z, x, b, a, d, c, e) = gear_math.handle_internal_gear_parameters(
         teeth, shift, BACKLASH, ADDENDUM, DEDENDUM, HOB_EDGE, TIP_EDGE
     )
+    # As the geometry generator: the backlash is tool infeed (ISO 21771-1 9.6).
+    x, b, a, d = gear_math.apply_tool_infeed(teeth > 0, x, b, a, d, ALPHA_DEG)
     (base_angle, _, flank_base, theta_is, _, _, _, _, _) = gear_math.calculate_gear_parameters(
         MODULE, z, ALPHA_DEG, x, b, a, d, c, e
     )
