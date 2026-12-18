@@ -133,6 +133,20 @@ class TestGearAppGui(unittest.TestCase):
         self.assertEqual(len(self.errors), 1)
         self.assertIn('allowance q', self.errors[0])
 
+    def test_tip_chamfer_inputs(self):
+        self.assertEqual(self.app._params_from_ui().tip_chamfer('driver'), (0.0, 30.0))
+        self.app.vars['tip_chamfer_hk'].set('0.1')
+        self.app.vars['tip_chamfer_angle2'].set('35')
+        params = self.app._params_from_ui()
+        self.assertEqual(params.tip_chamfer('driver'), (0.1, 30.0))
+        self.assertEqual(params.tip_chamfer('driven'), (0.1, 35.0))
+        self.app.run_calculation()
+        self.assertEqual(self.errors, [])
+        self.app.vars['tip_chamfer_angle'].set('15')
+        self.app.run_calculation()
+        self.assertEqual(len(self.errors), 1)
+        self.assertIn('Chamfering pressure angle', self.errors[0])
+
     def test_invalid_input_shows_error(self):
         self.app.vars['root_fillet_method'].set('shaper_trochoid')
         self.app.vars['shaper_n0'].set('3')

@@ -13,6 +13,7 @@ from . import mating_fillet as mating_fillet_generator
 from . import internal_mating_fillet as internal_mating_generator
 from . import root_strength
 from . import shaper_fillet as shaper_fillet_generator
+from . import tip_chamfer as tip_chamfer_generator
 from .models import (Arc, FilletReport, GearPairParameters, RootStrengthReport,
                      ShaperCutterParameters, Spline, StructuredToothProfile)
 
@@ -95,6 +96,10 @@ class ResolvedTooth:
     # angle (normal, radians); 0 for a plain hob or when it does not apply.
     protuberance: float = 0.0
     protuberance_angle: float = 0.0
+    # Tip corner chamfer (ISO 21771-1, 8.2.2); None without one.  With a chamfer,
+    # involute_theta_end is the tip form circle and edge_angle where the tip
+    # circle starts after the chamfer (and its tip round).
+    chamfer: Optional[tip_chamfer_generator.TipChamfer] = None
 
 
 def resolve_tooth(params: GearPairParameters, gear_type: str) -> ResolvedTooth:
@@ -164,6 +169,14 @@ def resolve_tooth(params: GearPairParameters, gear_type: str) -> ResolvedTooth:
         addendum_calc, dedendum_calc, hob_edge_calc, tooth_edge_calc,
     )
 
+    chamfer = _tip_chamfer(params, gear_type, gear_spec.teeth, teeth_calc, shift_calc,
+                           addendum_calc, tooth_edge_calc, base_angle, mid_angle,
+                           involute_start_angle, notes)
+    if chamfer is not None:
+        rb = 0.5 * params.module * teeth_calc * np.cos(base_angle)
+        involute_theta_end = float(np.sqrt((chamfer.form_radius / rb) ** 2 - 1.0))
+        edge_angle = chamfer.edge_angle
+
     return ResolvedTooth(
         method=method, notes=notes, teeth=teeth_calc, shift=shift_calc, backlash=backlash_calc,
         addendum=addendum_calc, dedendum=dedendum_calc, hob_edge=hob_edge_calc,
@@ -171,8 +184,40 @@ def resolve_tooth(params: GearPairParameters, gear_type: str) -> ResolvedTooth:
         involute_start_angle=involute_start_angle, involute_theta_start=involute_theta_start,
         involute_theta_end=involute_theta_end, edge_angle=edge_angle, pitch_angle=pitch_angle,
         alignment_angle=alignment_angle, protuberance=protuberance,
-        protuberance_angle=protuberance_angle,
+        protuberance_angle=protuberance_angle, chamfer=chamfer,
     )
+
+
+def _tip_chamfer(params: GearPairParameters, gear_type: str, given_teeth: int, teeth: int,
+                 shift: float, addendum: float, tooth_edge: float, base_angle: float,
+                 mid_angle: float, involute_start_angle: float, notes: List[str]):
+    """Tip chamfer of this gear (ISO 21771-1, 8.2.2), or ``None``."""
+
+    height, angle = params.tip_chamfer(gear_type)
+    if height <= 0:
+        return None
+    label = "Gear 1" if gear_type == 'driver' else "Gear 2"
+    if given_teeth < 0:
+        notes.append(f"{label}: the tip chamfer is not used for an internal gear.")
+        return None
+    if 'mating_optimized' in (params.fillet_method_for('driver'),
+                              params.fillet_method_for('driven')):
+        raise ValueError("A tip chamfer cannot be combined with the mating-optimised fillet "
+                         "yet (that fillet is generated against the mate's tip round).")
+    m = params.module
+    try:
+        chamfer = tip_chamfer_generator.resolve(
+            height, angle, params.helix_angle_deg if params.transverse else 0.0, m, teeth,
+            base_angle, involute_start_angle, mid_angle, m * (teeth / 2 + shift + addendum),
+            m * tooth_edge, m * shift)
+    except ValueError as exc:
+        raise ValueError(f"{label}: {exc}") from None
+    notes.append(
+        f"{label}: tip chamfer h_K = {chamfer.height:.4f} mm, tip form diameter d_Fa = "
+        f"{2 * chamfer.form_radius:.4f} mm, tip thickness s_aK = {chamfer.tip_thickness:.4f} mm "
+        f"(transverse), chamfering base diameter d_bK = {2 * chamfer.base_radius:.4f} mm, tool "
+        f"form height h_FfP0 = {chamfer.tool_form_height:.4f} mm (ISO 21771-1, 8.2.2).")
+    return chamfer
 
 
 def _protuberance(params: GearPairParameters, gear_type: str, teeth: int, method: str,
@@ -807,6 +852,8 @@ def generate_tooth_profile(
         notes.append(f"{label}: protuberance hob undercut q_Fs = {depth:.4f} mm, root form "
                      f"diameter d_Ff = {2 * rb_fillet * np.hypot(1.0, involute_theta_start):.4f} mm "
                      "(ISO 21771-1, 8.2.1).")
+    if tooth.chamfer is not None and involute_theta_start >= involute_theta_end:
+        raise ValueError("The tip chamfer reaches the start of the involute: make it lower.")
     if involute_theta_start >= involute_theta_end:
         raise ValueError(
             "The root fillet reaches the tooth tip: no involute flank is left. "
@@ -824,6 +871,10 @@ def generate_tooth_profile(
 
     tip_radius = params.module * (teeth_calc / 2 + shift_calc + addendum_calc)
     edge_radius = params.module * tooth_edge_calc
+    chamfer1_vertices = None
+    if tooth.chamfer is not None:
+        chamfer1_vertices = tooth.chamfer.points(params.segmentation.edge)
+        chamfer1_vertices[0] = flank1_vertices[-1]
 
     # Tip round: a true circular arc tangent to the involute and the tip circle.
     edge1: Optional[Union[Arc, Spline]] = None
@@ -845,16 +896,17 @@ def generate_tooth_profile(
             np.arctan2(ring_mating.root_point[1], ring_mating.root_point[0]))
     elif edge_radius > 0:
         centre = (tip_radius - edge_radius) * np.array([np.cos(edge_angle), np.sin(edge_angle)])
-        tangent_point = np.array(flank1_vertices[-1])
+        tip_side = chamfer1_vertices if chamfer1_vertices is not None else flank1_vertices
+        tangent_point = np.array(tip_side[-1])
         start = float(np.arctan2(*(tangent_point - centre)[::-1]))
         end = float(edge_angle)
         while end < start:
             end += 2 * np.pi
         edge1 = Arc(center=(float(centre[0]), float(centre[1])), radius=float(edge_radius),
                     start_angle=start, end_angle=end)
-        # Snap the flank end onto the arc (it lies on it to rounding error).
-        flank1_vertices[-1] = (float(centre[0] + edge_radius * np.cos(start)),
-                               float(centre[1] + edge_radius * np.sin(start)))
+        # Snap the flank (or chamfer) end onto the arc (it lies on it to rounding error).
+        tip_side[-1] = (float(centre[0] + edge_radius * np.cos(start)),
+                        float(centre[1] + edge_radius * np.sin(start)))
 
     outer1 = outer_arc(params.module, teeth_calc, shift_calc, addendum_calc, edge_angle, mid_angle)
     root1_arc = root_arc(params.module, teeth_calc, shift_calc, dedendum_calc, root_end_angle)
@@ -903,6 +955,11 @@ def generate_tooth_profile(
                  Spline(vertices=transformations.reflect_y_vertices(flank1_vertices)),
                  Spline(vertices=transformations.reflect_y_vertices(root1_vertices)),
                  mirrored(root1_arc)]
+    if chamfer1_vertices is not None:
+        # The chamfer is a second involute between the flank and the tip (round).
+        chamfer1 = Spline(vertices=chamfer1_vertices)
+        side1.insert(len(side1) - 2, chamfer1)
+        side2.insert(2, mirrored(chamfer1))
     elements = [el for el in side2 + side1 if el is not None]
 
     base_radius = 0.5 * params.module * teeth_calc * np.cos(base_angle)

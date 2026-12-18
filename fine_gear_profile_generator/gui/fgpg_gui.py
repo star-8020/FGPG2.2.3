@@ -38,6 +38,8 @@ SPEC_FIELDS = [
     ("hob_protuberance_pr", "Hob Protuberance, pr", "[mm] (0 = none)"),
     ("hob_protuberance_angle", "Protuberance Angle", "[deg] (< alpha)"),
     ("hob_allowance_q", "Grinding Allowance, q", "[mm] (<= pr)"),
+    ("tip_chamfer_hk", "Tip Chamfer, h_K", "[mm] (0 = none)"),
+    ("tip_chamfer_angle", "Chamfer Angle, alpha_KP0", "[deg] (> alpha)"),
 ]
 
 HELIX_HAND_LABEL = "Helix Hand (gear 1) ="
@@ -56,6 +58,8 @@ MATING_FIELDS = [
     ("hob_protuberance_pr2", "Hob Protuberance, pr2", "(blank = gear 1)"),
     ("hob_protuberance_angle2", "Protuberance Angle 2", "(blank = gear 1)"),
     ("hob_allowance_q2", "Grinding Allowance, q2", "(blank = gear 1)"),
+    ("tip_chamfer_hk2", "Tip Chamfer, h_K2", "(blank = gear 1)"),
+    ("tip_chamfer_angle2", "Chamfer Angle 2", "(blank = gear 1)"),
 ]
 
 SHAPER_FIELDS = [
@@ -429,6 +433,11 @@ class GearApp(tk.Tk):
                 driven_hob_protuberance_angle_deg=optional_float(
                     self.vars['hob_protuberance_angle2'].get()),
                 driven_hob_allowance=optional_float(self.vars['hob_allowance_q2'].get()),
+                tip_chamfer_height=float(self.vars['tip_chamfer_hk'].get() or 0),
+                tip_chamfer_angle_deg=float(self.vars['tip_chamfer_angle'].get() or 30),
+                driven_tip_chamfer_height=optional_float(self.vars['tip_chamfer_hk2'].get()),
+                driven_tip_chamfer_angle_deg=optional_float(
+                    self.vars['tip_chamfer_angle2'].get()),
             )
             return params
         except (ValueError, KeyError) as error:

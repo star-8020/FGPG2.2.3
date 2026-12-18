@@ -245,6 +245,9 @@ FILLET_METHODS = ("rack_trochoid", "shaper_trochoid", "mating_optimized")
 DEFAULT_MATING_ALLOWANCE = 0.05
 # Protuberance angle of the rack tool (deg) when only the protuberance is given.
 DEFAULT_PROTUBERANCE_ANGLE = 10.0
+# Chamfering pressure angle alpha_KP0 of the semi-topping tool (deg) when only the
+# chamfer height is given.
+DEFAULT_CHAMFER_ANGLE = 30.0
 HELIX_HANDS = ("right", "left")
 
 
@@ -371,6 +374,14 @@ class GearPairParameters:
     driven_hob_protuberance: Optional[float] = None
     driven_hob_protuberance_angle_deg: Optional[float] = None
     driven_hob_allowance: Optional[float] = None
+    # Tip corner chamfer (ISO 21771-1, 8.2.2): height h_K (mm, radial, so the tip
+    # form diameter is d_a - 2 h_K) and the normal chamfering pressure angle
+    # alpha_KP0 (deg) of the semi-topping tool that generates it.  h_K = 0 (the
+    # default): no chamfer.  Gear 2 ``None`` uses the gear 1 values.
+    tip_chamfer_height: float = 0.0
+    tip_chamfer_angle_deg: float = DEFAULT_CHAMFER_ANGLE
+    driven_tip_chamfer_height: Optional[float] = None
+    driven_tip_chamfer_angle_deg: Optional[float] = None
     # Set by helical.transverse_parameters(): the values above are the
     # transverse section's (spur-equivalent) values.  Not an input.
     transverse: bool = False
@@ -418,6 +429,10 @@ class GearPairParameters:
                                        self.driven_hob_protuberance_angle_deg,
                                        self.driven_hob_allowance)):
             self._check_protuberance("gear 2", *self.protuberance('driven'))
+        self._check_chamfer("gear 1", *self.tip_chamfer('driver'))
+        if (self.driven_tip_chamfer_height is not None
+                or self.driven_tip_chamfer_angle_deg is not None):
+            self._check_chamfer("gear 2", *self.tip_chamfer('driven'))
         if not self.mating_allowance >= 0:
             raise ValueError(
                 f"Mating fillet allowance must not be negative (got {self.mating_allowance:g})."
@@ -474,6 +489,29 @@ class GearPairParameters:
             raise ValueError(
                 f"Protuberance angle of {gear} must be above 0 and below the pressure angle "
                 f"{self.pressure_angle_deg:g} deg (got {angle:g} deg).")
+
+    def _check_chamfer(self, gear: str, height: float, angle: float) -> None:
+        if not height >= 0:
+            raise ValueError(f"Tip chamfer height h_K of {gear} must not be negative "
+                             f"(got {height:g}).")
+        # Transverse parameters carry the transverse pressure angle; the chamfering
+        # angle stays a normal value, so it is checked on the given parameters only.
+        if height > 0 and not self.transverse and not self.pressure_angle_deg < angle < 90:
+            raise ValueError(
+                f"Chamfering pressure angle alpha_KP0 of {gear} must be above the pressure "
+                f"angle {self.pressure_angle_deg:g} deg and below 90 deg (got {angle:g} deg).")
+
+    def tip_chamfer(self, gear_type: str) -> Tuple[float, float]:
+        """Tip chamfer ``(h_K [mm], alpha_KP0 [deg])`` of ``'driver'`` or ``'driven'``.
+
+        Gear 2 uses its own values where given and the gear 1 values otherwise.
+        """
+
+        own = (self.tip_chamfer_height, self.tip_chamfer_angle_deg)
+        if gear_type != 'driven':
+            return tuple(float(v) for v in own)
+        given = (self.driven_tip_chamfer_height, self.driven_tip_chamfer_angle_deg)
+        return tuple(float(o) if g is None else float(g) for o, g in zip(own, given))
 
     def protuberance(self, gear_type: str) -> Tuple[float, float, float]:
         """Protuberance hob ``(pr, alpha_pr [deg], q)`` of ``'driver'`` or ``'driven'``.
@@ -555,6 +593,10 @@ class GearPairParameters:
             "PR2": self.driven_hob_protuberance,
             "ALPHA_PR2": self.driven_hob_protuberance_angle_deg,
             "Q2": self.driven_hob_allowance,
+            "HK": self.tip_chamfer_height,
+            "ALPHA_K": self.tip_chamfer_angle_deg,
+            "HK2": self.driven_tip_chamfer_height,
+            "ALPHA_K2": self.driven_tip_chamfer_angle_deg,
         }
 
     @classmethod
@@ -605,6 +647,10 @@ class GearPairParameters:
             driven_hob_protuberance=optional_float(params.get("PR2")),
             driven_hob_protuberance_angle_deg=optional_float(params.get("ALPHA_PR2")),
             driven_hob_allowance=optional_float(params.get("Q2")),
+            tip_chamfer_height=float(params.get("HK") or 0.0),
+            tip_chamfer_angle_deg=float(params.get("ALPHA_K") or DEFAULT_CHAMFER_ANGLE),
+            driven_tip_chamfer_height=optional_float(params.get("HK2")),
+            driven_tip_chamfer_angle_deg=optional_float(params.get("ALPHA_K2")),
         )
 
 
