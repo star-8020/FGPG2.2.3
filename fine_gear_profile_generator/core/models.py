@@ -265,6 +265,14 @@ def parse_flag(value: object) -> bool:
     raise ValueError(f"Expected on or off, got {value!r}.")
 
 
+def optional_float(value: object) -> Optional[float]:
+    """A number from config, GUI or parameter files; ``None`` and blank give ``None``."""
+
+    if value is None or (isinstance(value, str) and not value.strip()):
+        return None
+    return float(value)
+
+
 @dataclass
 class ShaperCutterParameters:
     """Pinion-type shaper cutter used by the ``shaper_trochoid`` fillet method.
@@ -330,6 +338,11 @@ class GearPairParameters:
     helix_angle_deg: float = 0.0
     helix_hand: str = "right"
     face_width: float = 0.0  # mm, for the overlap ratio; 0 = not given
+    # Given centre distance a_w (mm, magnitude; ISO 21771-1, 5.3.4).  When set,
+    # the profile shift of gear 2 is derived from it (the sum of the shifts
+    # follows from a_w), and the gear 2 shift given above is not used.  ``None``
+    # (the default) keeps both shifts as given.
+    center_distance: Optional[float] = None
     # Set by helical.transverse_parameters(): the values above are the
     # transverse section's (spur-equivalent) values.  Not an input.
     transverse: bool = False
@@ -363,6 +376,11 @@ class GearPairParameters:
             raise ValueError(f"Helix hand must be one of {', '.join(HELIX_HANDS)} (got '{self.helix_hand}').")
         if not self.face_width >= 0:
             raise ValueError(f"Face width must not be negative (got {self.face_width:g}).")
+        if self.center_distance is not None and not self.center_distance > 0:
+            raise ValueError(
+                f"Centre distance must be positive (got {self.center_distance:g}); "
+                "leave it blank to use the profile shift of gear 2."
+            )
         if self.driven_fillet_method is not None and self.driven_fillet_method not in FILLET_METHODS:
             raise ValueError(
                 f"Unknown root fillet method '{self.driven_fillet_method}' for gear 2. "
@@ -408,6 +426,7 @@ class GearPairParameters:
             "HELIX_ANGLE": self.helix_angle_deg,
             "HELIX_HAND": self.helix_hand,
             "FACE_WIDTH": self.face_width,
+            "CENTER_DISTANCE": self.center_distance,
         }
 
     @classmethod
@@ -442,6 +461,7 @@ class GearPairParameters:
             helix_angle_deg=float(params.get("HELIX_ANGLE", 0.0)),
             helix_hand=str(params.get("HELIX_HAND", "right")),
             face_width=float(params.get("FACE_WIDTH", 0.0)),
+            center_distance=optional_float(params.get("CENTER_DISTANCE")),
         )
 
 
@@ -466,6 +486,9 @@ class GearPairAnalysis:
     helix_angle_deg: float = 0.0
     overlap_ratio: Optional[float] = None
     total_contact_ratio: Optional[float] = None
+    # Profile shift of gear 2 derived from a given centre distance (None when
+    # the centre distance was not given; ISO 21771-1, 5.3.4).
+    driven_shift_from_center_distance: Optional[float] = None
 
     @property
     def mesh_status(self) -> str:
@@ -530,6 +553,7 @@ class GearPairResult:
                 "helix_angle_deg": self.analysis.helix_angle_deg,
                 "overlap_ratio": self.analysis.overlap_ratio,
                 "total_contact_ratio": self.analysis.total_contact_ratio,
+                "x2_from_center_distance": self.analysis.driven_shift_from_center_distance,
             },
             "gear1": {"undercut_status": self.gear1.undercut_status},
             "gear2": {"undercut_status": self.gear2.undercut_status},

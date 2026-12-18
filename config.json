@@ -17,6 +17,7 @@
     "helix_angle_beta": 0.0,
     "helix_hand": "right",
     "face_width": 0.0,
+    "center_distance_aw": null,
     "hob_edge_radius_c": 0.2,
     "tooth_edge_radius_e": 0.1,
     "teeth_number_z2": 36,

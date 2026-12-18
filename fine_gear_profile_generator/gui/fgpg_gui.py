@@ -17,7 +17,7 @@ except ImportError:
 
 from ..core import gear_core, inspection
 from ..core.models import (DEFAULT_MATING_ALLOWANCE, FILLET_METHODS, HELIX_HANDS, GearPairParameters,
-                           GearSpec, SegmentationSettings, parse_flag)
+                           GearSpec, SegmentationSettings, optional_float, parse_flag)
 from ..io import dxf_exporter, image_exporter
 from ..utils import config_manager, output_naming
 
@@ -40,7 +40,8 @@ HELIX_HAND_LABEL = "Helix Hand (gear 1) ="
 
 MATING_FIELDS = [
     ("teeth_number_z2", "Teeth Number, z2", "[ea]"),
-    ("offset_factor_x2", "Offset Factor, x2", "")
+    ("offset_factor_x2", "Offset Factor, x2", ""),
+    ("center_distance_aw", "Centre Distance, a_w", "[mm] (blank = from x2)"),
 ]
 
 SHAPER_FIELDS = [
@@ -135,7 +136,7 @@ class GearApp(tk.Tk):
         """Create a labeled entry widget and store its variable."""
 
         ttk.Label(parent, text=f"{label} =").grid(row=row, column=0, sticky="w", pady=2)
-        var = tk.StringVar(value=str(default_val))
+        var = tk.StringVar(value="" if default_val is None else str(default_val))  # None = blank
         self.vars[key] = var
         ttk.Entry(parent, textvariable=var, width=10).grid(row=row, column=1, padx=5)
         ttk.Label(parent, text=unit).grid(row=row, column=2, sticky="w")
@@ -398,6 +399,7 @@ class GearApp(tk.Tk):
                 helix_angle_deg=float(self.vars['helix_angle_beta'].get() or 0),
                 helix_hand=self.vars['helix_hand'].get() or 'right',
                 face_width=float(self.vars['face_width'].get() or 0),
+                center_distance=optional_float(self.vars['center_distance_aw'].get()),
             )
             return params
         except (ValueError, KeyError) as error:
@@ -416,6 +418,8 @@ class GearApp(tk.Tk):
         try:
             pin_diameters = self._pin_diameters_from_ui()
             os.makedirs(working_dir, exist_ok=True)
+            # A given centre distance sets the profile shift of gear 2.
+            params = gear_core.resolve_center_distance(params)
             result = gear_core.generate_gear_pair(params)
             dims = inspection.inspect_gear_pair(params, result, pin_diameters)
 
@@ -459,7 +463,9 @@ class GearApp(tk.Tk):
             self.vars['contact_ratio'].set(f"{analysis.contact_ratio:.4f}")
             self.vars['contact_ratio_drawn'].set(f"{analysis.contact_ratio_drawn:.4f}")
             internal = " (internal)" if analysis.is_internal else ""
-            self.vars['center_distance'].set(f"{abs(analysis.center_distance):.4f} mm{internal}")
+            given_aw = ("" if analysis.driven_shift_from_center_distance is None
+                        else f", given: x2 = {analysis.driven_shift_from_center_distance:.4f}")
+            self.vars['center_distance'].set(f"{abs(analysis.center_distance):.4f} mm{internal}{given_aw}")
             self.vars['tip_shortening_k'].set(
                 f"k = {analysis.tip_shortening:.4f} (x m)" if params.tip_shortening else "off")
             self.vars['overlap_ratio'].set(_overlap_text(analysis))

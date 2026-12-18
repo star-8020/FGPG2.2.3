@@ -42,7 +42,8 @@ def _apply_overrides(params, overrides: dict):
     module = params.module if overrides.get('module') is None else overrides['module']
     helix = {key: overrides[name] for key, name in (('helix_angle_deg', 'helix_angle'),
                                                     ('helix_hand', 'helix_hand'),
-                                                    ('face_width', 'face_width'))
+                                                    ('face_width', 'face_width'),
+                                                    ('center_distance', 'center_distance'))
              if overrides.get(name) is not None}
     if (driver is params.driver and driven is params.driven and module == params.module
             and not helix):
@@ -77,8 +78,9 @@ def run_headless_mode(
             replace the ``config.json`` defaults; values it does not hold keep
             the defaults.  The other arguments still override it.
         overrides: Direct gear values: ``module``, ``z1``, ``z2``, ``x1``,
-            ``x2``, ``helix_angle``, ``helix_hand``, ``face_width`` (``None`` entries
-            are ignored).  They override the file.
+            ``x2``, ``helix_angle``, ``helix_hand``, ``face_width``,
+            ``center_distance`` (``None`` entries are ignored).  A centre
+            distance sets ``x2`` (the given ``x2`` is not used).  They override the file.
 
     Returns:
         Process exit code (0 on success).
@@ -120,6 +122,8 @@ def run_headless_mode(
         )
         os.makedirs(working_dir, exist_ok=True)
 
+        # A given centre distance sets the profile shift of gear 2.
+        params = gear_core.resolve_center_distance(params)
         result = gear_core.generate_gear_pair(params)
         analysis = result.analysis
         dims = inspection.inspect_gear_pair(params, result, pin_diameters)
@@ -177,6 +181,9 @@ def run_headless_mode(
                   f"(total contact ratio {analysis.total_contact_ratio:.4f})")
     internal = " (internal pair)" if analysis.is_internal else ""
     print(f"Center distance : {abs(analysis.center_distance):.4f} mm{internal}")
+    if analysis.driven_shift_from_center_distance is not None:
+        print(f"Profile shift x2: {analysis.driven_shift_from_center_distance:.6f} "
+              f"(from the given centre distance; ISO 21771-1, 5.3.4)")
     if params.tip_shortening:
         print(f"Tip shortening  : k = {analysis.tip_shortening:.4f} (x m), both tips")
     print(f"Mesh check      : {analysis.mesh_status}")
@@ -243,6 +250,9 @@ def main(argv: Optional[list[str]] = None) -> None:
                         help='Headless: helix hand of gear 1 (an external mate has the other hand).')
     parser.add_argument('--face-width', type=float,
                         help='Headless: face width [mm], for the overlap ratio.')
+    parser.add_argument('--center-distance', type=float,
+                        help='Headless: given centre distance a_w [mm]; sets the profile shift of '
+                             'gear 2 (x2 is then not used). ISO 21771-1, 5.3.4.')
     parser.add_argument('--fillet-method', choices=FILLET_METHODS,
                         help='Headless: root fillet method (overrides config.json).')
     parser.add_argument('--cutter-teeth', type=int,
@@ -263,7 +273,8 @@ def main(argv: Optional[list[str]] = None) -> None:
     if args.headless:
         overrides = {'module': args.module, 'z1': args.z1, 'z2': args.z2,
                      'x1': args.x1, 'x2': args.x2, 'helix_angle': args.helix_angle,
-                     'helix_hand': args.helix_hand, 'face_width': args.face_width}
+                     'helix_hand': args.helix_hand, 'face_width': args.face_width,
+                     'center_distance': args.center_distance}
         sys.exit(run_headless_mode(args.output_dir, args.fillet_method, args.cutter_teeth, args.name,
                                    (args.pin_diameter, args.pin_diameter_2), args.tip_shortening,
                                    args.params, overrides))

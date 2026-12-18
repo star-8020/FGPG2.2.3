@@ -102,6 +102,9 @@ def write_run_record(
         },
         "files": files,
     }
+    if result.analysis.driven_shift_from_center_distance is not None:
+        # The centre distance was given; x2 was derived from it (ISO 21771-1, 5.3.4).
+        record["results"]["x2_from_center_distance"] = result.analysis.driven_shift_from_center_distance
     if result.analysis.helix_angle_deg:
         section = result.section
         record["results"]["helical"] = {
@@ -160,6 +163,7 @@ def inputs_from_parameters(params: GearPairParameters) -> Dict[str, object]:
         'helix_angle_beta': params.helix_angle_deg,
         'helix_hand': params.helix_hand,
         'face_width': params.face_width,
+        'center_distance_aw': '' if params.center_distance is None else params.center_distance,
         'teeth_number_z2': params.driven.teeth,
         'offset_factor_x2': params.driven.profile_shift,
         'x_0': params.center_x,
