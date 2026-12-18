@@ -471,9 +471,15 @@ class GearApp(tk.Tk):
                         + [f"Contact: {w}" for w in analysis.contact_warnings]
                         + [f"Assembly: {w}" for w in analysis.assembly_warnings]
                         + [f"Gear 1: {n}" for n in gear1.notes] + [f"Gear 2: {n}" for n in gear2.notes]
+                        + [f"Gear 1: {n}" for n in result.basic.gear1.notes]
+                        + [f"Gear 2: {n}" for n in result.basic.gear2.notes]
                         + [f"Gear 1 inspection: {n}" for n in dims[0].notes]
                         + [f"Gear 2 inspection: {n}" for n in dims[1].notes])
             lines = [f"\u26a0 {w}" for w in warnings]
+            for label, data in (("Gear 1", result.basic.gear1), ("Gear 2", result.basic.gear2)):
+                lines += [f"\u2139 {label}: {line}"
+                          for line in data.lines(params.module, bool(params.helix_angle_deg))]
+            lines += [f"\u2139 Mesh: {line}" for line in result.basic.mesh.lines()]
             for label, gear in (("Gear 1", gear1), ("Gear 2", gear2)):
                 if gear.fillet_info is not None:
                     lines += [f"\u2139 {label} fillet: {line}" for line in gear.fillet_info.lines(params.module)]

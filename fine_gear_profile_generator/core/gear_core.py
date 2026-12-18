@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Dict, Union
 
-from . import gear_math, geometry_generator, helical
+from . import basic_data, gear_math, geometry_generator, helical
 from .models import (
     GearPairAnalysis,
     GearPairParameters,
@@ -149,4 +149,6 @@ def generate_gear_pair(
         gear1=geometry('driver'),
         gear2=geometry('driven'),
         section=p,
+        basic=basic_data.pair_basic_data(
+            given, p, (profiles['driver'][0], profiles['driven'][0]), center_dist, _clearances),
     )
