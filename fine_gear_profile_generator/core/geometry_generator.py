@@ -450,8 +450,13 @@ def _helical_root_strength(params: GearPairParameters, gear_type: str, tooth: Re
         m_t, alpha_t = params.module, tooth.base_angle
         rb1 = 0.5 * m_t * tooth.teeth * np.cos(alpha_t)
         rb2 = 0.5 * m_t * abs(mate.teeth) * np.cos(alpha_t)
-        alpha_w = np.arccos(np.clip((rb1 + rb2) / a, -1.0, 1.0))
-        sap_t = a * np.sin(alpha_w) - np.sqrt(max(radii[1] ** 2 - rb2 ** 2, 0.0))
+        if mate.teeth > 0:
+            alpha_w = np.arccos(np.clip((rb1 + rb2) / a, -1.0, 1.0))
+            sap_t = a * np.sin(alpha_w) - np.sqrt(max(radii[1] ** 2 - rb2 ** 2, 0.0))
+        else:
+            # Internal mate (ring): its involute ends towards its tip, on the inner circle.
+            alpha_w = np.arccos(np.clip((rb2 - rb1) / a, -1.0, 1.0))
+            sap_t = np.sqrt(max(radii[0] ** 2 - rb2 ** 2, 0.0)) - a * np.sin(alpha_w)
         virtual = _helical_virtual_gear(params, tooth, sap_t, own_radii[1])
         rack = root_strength.root_form_factors(virtual.rack_flank, virtual.module, virtual.teeth,
                                                virtual.pressure_angle, virtual.flank_base_angle,
@@ -577,6 +582,10 @@ def _internal_shaper_fillet(params: GearPairParameters, tooth: ResolvedTooth, ri
     # own hob edge radius c (the complement values have it swapped with e).
     tip_factor = params.hob_edge_radius if cutter.tip_radius_factor is None else cutter.tip_radius_factor
     m, z = params.module, tooth.teeth
+    tip, protuberance, cutter_shift, helix = (tip_factor * m, cutter.protuberance_factor * m,
+                                              cutter.profile_shift, 0.0)
+    if params.transverse:
+        tip, protuberance, cutter_shift, helix = _helical_cutter(params, tooth, cutter, tip)
     return internal_shaper_generator.generate_internal_shaper_fillet(
         module=m,
         teeth=z,
@@ -584,12 +593,28 @@ def _internal_shaper_fillet(params: GearPairParameters, tooth: ResolvedTooth, ri
         flank_base_angle=tooth.involute_start_angle,
         root_radius=m * (z / 2 + tooth.shift + tooth.addendum),
         cutter_teeth=cutter.teeth,
-        tip_radius=tip_factor * m,
-        protuberance=cutter.protuberance_factor * m,
-        cutter_profile_shift=cutter.profile_shift,
+        tip_radius=tip,
+        protuberance=protuberance,
+        cutter_profile_shift=cutter_shift,
         ring_tip_radius=ring_tip_radius,
         samples=params.segmentation.root_round,
+        helix_angle_rad=float(helix),
     )
+
+
+def _helical_cutter(params: GearPairParameters, tooth: ResolvedTooth,
+                    cutter: ShaperCutterParameters, tip: float):
+    """Transverse ``(tip radius, protuberance, profile shift, helix)`` of a helical cutter.
+
+    The cutter's factors are normal ones (of ``m_n``), like the hob's; ``tip``
+    is the default tip radius already in length units.
+    """
+    m_n, _, helix = helical.normal_values(params)
+    beta_b = np.arctan(np.tan(helix) * np.cos(tooth.base_angle))
+    if cutter.tip_radius_factor is not None:
+        tip = cutter.tip_radius_factor * m_n
+    return (tip, cutter.protuberance_factor * m_n / np.cos(beta_b),
+            cutter.profile_shift * np.cos(helix), helix)
 
 
 def ring_mating_nominal_root(params: GearPairParameters, tooth: ResolvedTooth) -> float:
@@ -652,14 +677,7 @@ def generate_tooth_profile(
                                                   cutter.protuberance_factor * params.module,
                                                   cutter.profile_shift, 0.0)
         if params.transverse:
-            # Helical cutter: its factors are normal ones (m_n), like the hob's.
-            m_n, _, helix = helical.normal_values(params)
-            cb = np.cos(helix)
-            beta_b = np.arctan(np.tan(helix) * np.cos(base_angle))
-            if cutter.tip_radius_factor is not None:
-                tip = cutter.tip_radius_factor * m_n
-            protuberance = cutter.protuberance_factor * m_n / np.cos(beta_b)
-            cutter_shift = cutter.profile_shift * cb
+            tip, protuberance, cutter_shift, helix = _helical_cutter(params, tooth, cutter, tip)
         fillet = shaper_fillet_generator.generate_shaper_fillet(
             module=params.module,
             teeth=teeth_calc,

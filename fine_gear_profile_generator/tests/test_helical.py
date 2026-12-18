@@ -193,10 +193,6 @@ class TestHelical(unittest.TestCase):
         self.assertEqual(result.gear2.root_strength.method, 'shaper_trochoid')
         self.assertIn('helical', result.gear2.root_strength.note)
 
-    def test_internal_helical_is_refused(self):
-        with self.assertRaisesRegex(ValueError, 'Internal helical'):
-            gear_core.generate_gear_pair(make_params(z2=-60, beta=15.0))
-
     def test_input_checks(self):
         for kw in ({'beta': 45.0}, {'beta': -5.0}, {'helix_hand': 'up'}, {'face_width': -1.0}):
             with self.assertRaises(ValueError):

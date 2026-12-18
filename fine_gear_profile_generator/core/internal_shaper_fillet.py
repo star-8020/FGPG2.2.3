@@ -57,6 +57,8 @@ from typing import List, Optional
 import numpy as np
 from scipy.optimize import brentq
 
+from . import shaper_fillet as shaper
+
 _J = np.array([[0.0, -1.0], [1.0, 0.0]])  # +90 degree rotation
 
 
@@ -147,6 +149,7 @@ def generate_internal_shaper_fillet(
     cutter_profile_shift: float = 0.0,
     ring_tip_radius: Optional[float] = None,
     samples: int = 30,
+    helix_angle_rad: float = 0.0,
 ) -> InternalShaperFilletResult:
     """Generate the root fillet of an internal gear cut by a pinion-type cutter.
 
@@ -167,6 +170,13 @@ def generate_internal_shaper_fillet(
             generation is checked for involute, trochoid and trimming
             interference.
         samples: Number of points of the returned fillet polyline.
+        helix_angle_rad: Helix angle of a helical ring and cutter at the
+            reference circle (0 for spur).  All other values are then the
+            transverse ones and the tip round, of normal radius ``tip_radius``,
+            is an ellipse in this plane (``tip_radius`` radially,
+            ``tip_radius / cos(beta_s)`` across, ``tan(beta_s) = tan(beta) *
+            r_s0 / r_0`` at the radius of its centre), as for
+            :func:`shaper_fillet.generate_shaper_fillet`.
 
     Raises:
         ValueError: With a reason, if the cutter cannot generate this ring.
@@ -209,6 +219,14 @@ def generate_internal_shaper_fillet(
     if gamma < 0:
         raise ValueError("the cutter tip round does not fit on the cutter tooth (tooth too "
                          "pointed); reduce the tip radius or the ring dedendum")
+    stretch = float(1.0 / np.cos(np.arctan(np.tan(helix_angle_rad) * rs0 / (0.5 * m * n0))))
+    elliptical = rho > 0 and helix_angle_rad != 0.0
+    if elliptical:
+        try:
+            gamma = shaper._elliptical_tip_angle(rs0, rho, stretch, rb0, psi0, delta)
+        except ValueError:
+            raise ValueError("the cutter tip round does not fit on the cutter tooth (tooth too "
+                             "pointed); reduce the tip radius or the ring dedendum") from None
     s = rs0 * np.array([np.cos(gamma), np.sin(gamma)])
     od_dir = s / rs0
     # Normal of the protuberance flank at the tip-round centre: along the
@@ -235,6 +253,13 @@ def generate_internal_shaper_fillet(
     def arc_position(theta):
         w0 = kin.to_cutter_frame(theta, contact(theta)[1])
         return np.arctan2(_cross(od_dir, w0), np.dot(od_dir, w0))
+
+    tip_points = None
+    if elliptical:
+        contact, arc_position, arc_end = shaper._elliptical_envelope(
+            kin, s, rho, stretch, rb0, psi0, delta, mirror=True)
+        flip = np.array([-1.0, 1.0])
+        tip_points = shaper._ellipse(s * flip, rho, stretch, np.linspace(0.0, arc_end, 8))[0] * flip
 
     step = 1e-5
     direction = 1.0 if np.sign(arc_position(theta_deep + step)) == np.sign(arc_end) else -1.0
@@ -290,7 +315,7 @@ def generate_internal_shaper_fillet(
     if ring_tip_radius is not None:
         warnings = _generation_warnings(
             kin, N, n0, alpha_w, rb, rb0, ra0, rho, gamma, s, psi0, eta, float(ring_tip_radius),
-            soi_radius, m)
+            soi_radius, m, tip_points)
 
     return InternalShaperFilletResult(
         points=points,
@@ -312,7 +337,7 @@ def _to_complement_frame(local: np.ndarray, teeth: int) -> np.ndarray:
 
 
 def _generation_warnings(kin, N, n0, alpha_w, rb, rb0, ra0, rho, gamma, s, psi0, eta,
-                         ra2, soi_radius, m) -> List[str]:
+                         ra2, soi_radius, m, tip_points=None) -> List[str]:
     """Involute, trochoid and trimming interference of the cutter with the ring."""
     warnings: List[str] = []
     if ra2 <= rb:
@@ -336,7 +361,7 @@ def _generation_warnings(kin, N, n0, alpha_w, rb, rb0, ra0, rho, gamma, s, psi0,
     # Below r_limit the ring flank cannot be generated anyway (reported above),
     # so only the part from there to the fillet is checked.
     if _sweeps_into_ring_tooth(kin, N, n0, rb, rb0, ra0, rho, gamma, s, psi0, eta,
-                               max(ra2, r_limit), soi_radius, m):
+                               max(ra2, r_limit), soi_radius, m, tip_points):
         warnings.append(
             f"Cutter trochoid interference: the {n0}-tooth cutter cuts into the ring tooth tips "
             f"as it enters or leaves the tooth space, so the drawn tooth tips would be damaged. "
@@ -369,8 +394,12 @@ def trimming_margin(N: int, n0: int, alpha_w: float, rb: float, rb0: float, ra0:
     return float(theta1 + _inv(alpha_a0) - inv_w - N / n0 * (theta2 + _inv(alpha_a2) - inv_w))
 
 
-def _cutter_tooth_points(rb0, ra0, rho, gamma, s, psi0, count=24):
-    """Points of one cutter tooth side (+y) in the cutter frame: land, tip round, flank."""
+def _cutter_tooth_points(rb0, ra0, rho, gamma, s, psi0, count=24, tip_points=None):
+    """Points of one cutter tooth side (+y) in the cutter frame: land, tip round, flank.
+
+    ``tip_points`` replaces the circular tip round (an elliptical tip of a
+    helical cutter, ordered from the outside circle to the flank).
+    """
     pts = []
     # Top land from the axis to the tip round.
     for a in np.linspace(0.0, gamma, 4):
@@ -382,11 +411,15 @@ def _cutter_tooth_points(rb0, ra0, rho, gamma, s, psi0, count=24):
     flank_dir = (s - foot) / np.linalg.norm(s - foot)
     a0 = np.arctan2(s[1], s[0])
     a1 = np.arctan2(flank_dir[1], flank_dir[0])
-    if rho > 0:
-        for a in np.linspace(a0, a1, 8):
-            pts.append(s + rho * np.array([np.cos(a), np.sin(a)]))
+    if tip_points is not None:
+        pts.extend(np.asarray(tip_points))
+        r_top = float(np.linalg.norm(tip_points[-1]))
+    else:
+        if rho > 0:
+            for a in np.linspace(a0, a1, 8):
+                pts.append(s + rho * np.array([np.cos(a), np.sin(a)]))
+        r_top = float(np.linalg.norm(s + rho * flank_dir))
     # Nominal flank from the tip-round tangency down to the base circle.
-    r_top = float(np.linalg.norm(s + rho * flank_dir))
     for r in np.linspace(r_top, rb0 * (1 + 1e-9), count):
         pts.append(r * np.array([np.cos(psi0 - _inv(np.arccos(min(rb0 / r, 1.0)))),
                                  np.sin(psi0 - _inv(np.arccos(min(rb0 / r, 1.0))))]))
@@ -394,9 +427,9 @@ def _cutter_tooth_points(rb0, ra0, rho, gamma, s, psi0, count=24):
 
 
 def _sweeps_into_ring_tooth(kin, N, n0, rb, rb0, ra0, rho, gamma, s, psi0, eta, ra2,
-                            soi_radius, m) -> bool:
+                            soi_radius, m, tip_points=None) -> bool:
     """True when the swept cutter tooth enters a ring tooth between radius ``ra2`` and the SOI."""
-    half = _cutter_tooth_points(rb0, ra0, rho, gamma, s, psi0)
+    half = _cutter_tooth_points(rb0, ra0, rho, gamma, s, psi0, tip_points=tip_points)
     tooth = np.vstack([half, half * np.array([1.0, -1.0])]).T  # (2, K), cutter frame
     C = kin.C
     # The tooth reaches outside the ring tip circle only while
