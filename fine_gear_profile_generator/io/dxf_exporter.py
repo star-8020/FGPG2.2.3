@@ -15,6 +15,11 @@ from ..core.models import Arc, GearProfileGeometry, Spline, StructuredToothProfi
 
 DEFAULT_DXF_FILENAME = 'Result_Gear_Pair.dxf'
 
+# One layer per gear, so a CAD user can hide, lock or recolour each gear.  The
+# entities take the layer's colour (BYLAYER): 5 is blue, 1 red, 8 grey.
+GEAR_LAYERS = (('GEAR_1', 5), ('GEAR_2', 1))
+REFERENCE_LAYER = ('REFERENCE', 8)
+
 
 def rad2deg(rad: float) -> float:
     """Convert radians to degrees."""
@@ -24,7 +29,7 @@ def rad2deg(rad: float) -> float:
 def _render_tooth_profile(
     msp: Modelspace,
     profile: StructuredToothProfile,
-    color: int,
+    layer: str,
     rotation_angle: float,
     x_offset: float,
     y_offset: float,
@@ -41,7 +46,7 @@ def _render_tooth_profile(
 
             points = [Vec3(x, y, 0) for x, y in zip(x_final, y_final)]
             if len(points) > 1:
-                msp.add_spline(fit_points=points, dxfattribs={'color': color})
+                msp.add_spline(fit_points=points, dxfattribs={'layer': layer})
 
         elif isinstance(element, Arc):
             center_x, center_y = element.center
@@ -60,8 +65,28 @@ def _render_tooth_profile(
                 radius=element.radius,
                 start_angle=start_angle_deg,
                 end_angle=end_angle_deg,
-                dxfattribs={'color': color},
+                dxfattribs={'layer': layer},
             )
+
+
+def _render_reference(msp: Modelspace, teeth1: int, teeth2: int, center_dist: float,
+                      x_offset: float, y_offset: float) -> None:
+    """Operating pitch circles, gear centres and the line of centres on ``REFERENCE``.
+
+    The operating pitch circles roll on each other: ``r_w1 + r_w2 = a`` for an
+    external pair (``center_dist > 0``) and ``r_w2 - r_w1 = |a|`` for an internal
+    pair (``center_dist < 0``), with ``r_w2 / r_w1 = z2 / z1``.
+    """
+    attribs = {'layer': REFERENCE_LAYER[0]}
+    a = abs(float(center_dist))
+    sum_or_difference = abs(teeth2 + teeth1) if center_dist > 0 else abs(teeth2 - teeth1)
+    centre1 = (x_offset, y_offset)
+    centre2 = (x_offset + center_dist, y_offset)
+    msp.add_line(centre1, centre2, dxfattribs=attribs)
+    for centre, teeth in ((centre1, teeth1), (centre2, teeth2)):
+        msp.add_point(centre, dxfattribs=attribs)
+        if a > 0 and sum_or_difference > 0:
+            msp.add_circle(centre, radius=a * teeth / sum_or_difference, dxfattribs=attribs)
 
 
 def export_gear_pair_to_dxf(
@@ -72,8 +97,13 @@ def export_gear_pair_to_dxf(
     x_offset: float,
     y_offset: float,
     filename: str = DEFAULT_DXF_FILENAME,
+    include_reference: bool = False,
 ) -> str:
     """Export the supplied gear pair geometry to a DXF file (units: mm).
+
+    Gear 1 is drawn on layer ``GEAR_1`` (blue) and gear 2 on ``GEAR_2`` (red).
+    With ``include_reference`` a ``REFERENCE`` layer (grey) adds the operating
+    pitch circles, the two gear centres and the line of centres.
 
     Returns:
         The path of the written DXF file.
@@ -84,6 +114,8 @@ def export_gear_pair_to_dxf(
     doc = ezdxf.new('R2000')
     doc.units = units.MM
     msp = doc.modelspace()
+    for name, color in GEAR_LAYERS + ((REFERENCE_LAYER,) if include_reference else ()):
+        doc.layers.add(name, color=color)
 
     # Process Gear 1
     profile1 = gear1.profile
@@ -91,7 +123,8 @@ def export_gear_pair_to_dxf(
         for i in range(gear1.teeth):
             rotation = gear1.pitch_angle * i
             _render_tooth_profile(
-                msp, profile1, color=5, rotation_angle=rotation, x_offset=x_offset, y_offset=y_offset
+                msp, profile1, layer=GEAR_LAYERS[0][0], rotation_angle=rotation, x_offset=x_offset,
+                y_offset=y_offset,
             )
 
     # Process Gear 2
@@ -103,11 +136,14 @@ def export_gear_pair_to_dxf(
             _render_tooth_profile(
                 msp,
                 profile2,
-                color=1,
+                layer=GEAR_LAYERS[1][0],
                 rotation_angle=rotation,
                 x_offset=x_offset + center_dist,
                 y_offset=y_offset,
             )
+
+    if include_reference:
+        _render_reference(msp, gear1.teeth, gear2.teeth, center_dist, x_offset, y_offset)
 
     output_path = os.path.join(working_dir, filename)
     doc.saveas(output_path)
