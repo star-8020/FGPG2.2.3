@@ -549,15 +549,17 @@ def inspect_gear(
         roll = np.tan(phi) - dp * cos_bb / db if z > 0 else np.tan(phi) + dp * cos_bb / db
         pins = PinResult(dp, ideal, measurement, diameter_at(roll), z < 0, bool(helix))
         sec_spec = section.driver if gear_type == 'driver' else section.driven
-        zc, xc, _, _, dc, *_ = gear_math.handle_internal_gear_parameters(
+        zc, xc, bc, ac, dc, *_ = gear_math.handle_internal_gear_parameters(
             z, sec_spec.profile_shift, section.backlash_factor, section.addendum_factor,
             section.dedendum_factor, section.hob_edge_radius, section.tooth_edge_radius,
         )
+        xc, _, ac, dc = gear_math.apply_tool_infeed(z > 0, xc, bc, ac, dc,
+                                                    section.pressure_angle_deg)
         m_s = section.module
         root_calc = m_s * (zc / 2 - dc + xc)  # external root / ring tip (inner)
         tip_calc = geometry.profile.tip_radius  # external tip / ring root (outer)
         if tip_calc is None:
-            tip_calc = gear_math.tip_radius(m_s, zc, xc, section.addendum_factor)
+            tip_calc = gear_math.tip_radius(m_s, zc, xc, ac)
         if roll < 0 or not on_flank(roll):
             notes.append(f"Pin dp={dp:.4f}: it touches outside the involute flank "
                          f"(at d = {diameter_at(max(roll, 0.0)):.4f}); choose another pin size.")

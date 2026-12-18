@@ -478,6 +478,7 @@ def tip_root_clearance(
     tip_radius2: Optional[float] = None,
     root_radius1: Optional[float] = None,
     root_radius2: Optional[float] = None,
+    backlash_factor: float = 0.0,
 ) -> Tuple[Tuple[float, float], List[str]]:
     """Radial clearance between each tip and the mating root circle.
 
@@ -493,7 +494,9 @@ def tip_root_clearance(
     ``d1`` are the addendum and dedendum factors of both gears and the tip radii
     default to the nominal ones.  ``root_radius1`` / ``root_radius2`` are the
     radii of the bottom of the tooth space as drawn (external gears), when a
-    fillet raised it above the nominal root circle.
+    fillet raised it above the nominal root circle.  The nominal root circles
+    follow the generating profile shift (:func:`generating_shift`) of the
+    backlash factor ``backlash_factor``.
 
     Returns:
         ``((clearance at gear 2's root, clearance at gear 1's root), warnings)``
@@ -505,8 +508,9 @@ def tip_root_clearance(
     centre = abs(module * (z1 + z2) / 2 * np.cos(alpha) / np.cos(alpha_w))
     ra1 = tip_radius1 if tip_radius1 is not None else tip_radius(module, z1, x1, a1)
     ra2 = tip_radius2 if tip_radius2 is not None else tip_radius(module, z2, x2, a1)
-    rf1 = root_radius1 if root_radius1 is not None else root_radius(module, z1, x1, d1)
-    rf2 = root_radius2 if root_radius2 is not None else root_radius(module, z2, x2, d1)
+    xe1, xe2 = (generating_shift(x, backlash_factor, alpha_deg) for x in (x1, x2))
+    rf1 = root_radius1 if root_radius1 is not None else root_radius(module, z1, xe1, d1)
+    rf2 = root_radius2 if root_radius2 is not None else root_radius(module, z2, xe2, d1)
 
     def clearance(tip_teeth, ra, root_teeth, rf):
         if tip_teeth > 0 and root_teeth > 0:
@@ -622,9 +626,10 @@ def max_rack_tip_radius(pressure_angle_deg: float, backlash_factor: float,
     """Largest tip radius (in module units) that fits on the tip of the rack.
 
     The rack (hob) that cuts the root has the addendum ``d`` and a tooth that is
-    ``b`` thicker than nominal (backlash thinning of the gear).  Its tip round of
-    radius ``c`` touches the rack tip line and both flanks.  The two rounds of one
-    rack tooth meet on its centre line when
+    ``b`` thicker than nominal.  The geometry generator gives the backlash as tool
+    infeed (:func:`apply_tool_infeed`), so it calls this with the standard rack,
+    ``b = 0``.  The tip round of radius ``c`` touches the rack tip line and both
+    flanks.  The two rounds of one rack tooth meet on its centre line when
 
         c = (pi/2 * cos(alpha) - 2 d sin(alpha) + b) / (2 (1 - sin(alpha)))
 
@@ -692,6 +697,56 @@ def check_undercut(teeth: int, pressure_angle_deg: float, profile_shift: float, 
     if profile_shift < x_min:
         return f"Warning: Risk of undercut (x < {x_min:.3f})"
     return "OK"
+
+
+def tool_infeed(backlash_factor: float, pressure_angle_deg: float) -> float:
+    """Radial tool infeed (x m) that thins each flank by ``b m / 2`` normal to it.
+
+    ISO 21771-1 (9.5, 9.6, 10.1): the backlash comes from the generating tool
+    moving in by ``b m / (2 sin(alpha))``.  The tool is the standard basic rack,
+    so the flanks are the thinned ones and the root circle moves in by the same
+    amount; the tip circle stays where the profile shift ``x`` puts it.
+    """
+
+    return float(backlash_factor / (2 * np.sin(np.deg2rad(pressure_angle_deg))))
+
+
+def generating_shift(profile_shift: float, backlash_factor: float,
+                     pressure_angle_deg: float) -> float:
+    """Generating profile shift ``x_E`` (ISO 21771-1, 9.6) of a gear thinned by ``b``.
+
+    Signed convention: for an internal gear (``z < 0``, ``x`` as entered) the
+    same formula moves the ring's root circle outward.
+    """
+
+    return float(profile_shift - tool_infeed(backlash_factor, pressure_angle_deg))
+
+
+def apply_tool_infeed(
+    external: bool,
+    profile_shift: float,
+    backlash_factor: float,
+    addendum_factor: float,
+    dedendum_factor: float,
+    pressure_angle_deg: float,
+) -> Tuple[float, float, float, float]:
+    """Express the backlash as tool infeed in the calculation values of a tooth.
+
+    Arguments are the values returned by :func:`handle_internal_gear_parameters`
+    (for a ring gear: of its complement).  Returns ``(shift, backlash, addendum,
+    dedendum)`` with the generating profile shift, no backlash left on the rack
+    and the addendum (external) or dedendum (complement) changed so that the
+    tip circle (external) or the ring's tip circle stays where it was.  The
+    involute flank is unchanged; only the root circle and the rack fillet move.
+    """
+
+    delta = tool_infeed(backlash_factor, pressure_angle_deg)
+    shift = profile_shift - delta
+    if external:
+        addendum_factor += delta
+    else:
+        dedendum_factor -= delta
+    return float(shift), 0.0, float(addendum_factor), float(dedendum_factor)
 
 
 def handle_internal_gear_parameters(

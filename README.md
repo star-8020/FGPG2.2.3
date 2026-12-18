@@ -170,6 +170,15 @@ Without the option, the same tips can be had by entering an addendum factor of `
 `backlash_factor_b` thins every tooth of both gears by `b·m`, measured along the line of action
 (normal to the flanks), half on each flank. On the reference circle that is `b·m / cos α`.
 
+The thinning is made the way a gear is cut (ISO 21771-1, 9.5, 9.6, 10.1): the standard basic
+rack (or shaper cutter) moves in by `b·m / (2 sin α)`, the generating profile shift is
+`x_E = x − b / (2 sin α)`, and the root circle follows `x_E`. The tip circle stays where `x`
+puts it. So the involute flanks are the thinned ones, and the root circle, the rack fillet, the
+start of involute and `Y_F·Y_S` are those of the deeper cut. Example: α = 20°, b = 0.05 moves the
+root circle in by 0.073 m (root diameter 0.146 m smaller); for a ring gear the root circle moves
+out by the same amount. Earlier versions thickened the rack instead and kept the
+root circle at `x`.
+
 FGPG reports the centre distance of the tight mesh (no backlash). At that centre distance the
 pair therefore has a normal backlash of `2·b·m`, or `2·b·m / cos αw` measured along the operating
 pitch circle. Example: m = 1 mm, b = 0.05 gives teeth 0.05 mm thinner (normal) and a pair
@@ -227,15 +236,15 @@ transverse plane.
 
 As `n0 → ∞` the shaper cutter becomes a rack, so the fillet must converge to the rack
 fillet. Example: z = 18, x = 0.2, m = 1 mm, α = 20°, c = 0.2, b = 0.05. The rack SOI
-diameter is 16.9327 mm.
+diameter is 16.9183 mm.
 
 | Cutter teeth `n0` | Max fillet deviation from rack fillet [mm] | SOI diameter [mm] | SOI − rack SOI [µm] |
 |---|---|---|---|
-| 20 | 8.80e-02 | 17.0287 | +95.9 |
-| 50 | 4.04e-02 | 16.9735 | +40.8 |
-| 100 | 2.14e-02 | 16.9530 | +20.3 |
-| 1 000 | 2.26e-03 | 16.9347 | +1.9 |
-| 10 000 | 2.28e-04 | 16.9329 | +0.2 |
+| 20 | 9.94e-02 | 16.9985 | +80.2 |
+| 50 | 4.60e-02 | 16.9485 | +30.3 |
+| 100 | 2.44e-02 | 16.9318 | +13.6 |
+| 1 000 | 2.59e-03 | 16.9193 | +1.1 |
+| 10 000 | 2.61e-04 | 16.9184 | +0.1 |
 
 The deviation falls as `1/n0`. The tests also check four more properties:
 - The fillet starts exactly on the root circle and ends on the involute (to 1e-9 mm).
@@ -397,9 +406,9 @@ Default pair (m = 1, z = 18/36, x = 0.2/0, α = 20°, d = 1.25, c = 0.2, e = 0.1
 
 | | Rack fillet | Mating-optimised |
 |---|---|---|
-| Gear 1 `Y_F·Y_S` | 3.55 | 2.71 (−23%) |
+| Gear 1 `Y_F·Y_S` | 3.59 | 2.71 (−24%) |
 | Gear 1 fillet | trochoid | full root radius ρ_f = 0.584 mm, d_Ff = 17.014 mm |
-| Gear 1 root diameter | 15.900 mm | 16.011 mm |
+| Gear 1 root diameter | 15.754 mm | 16.011 mm |
 | Gear 2 `Y_F·Y_S` | 3.49 | 2.70 (−23%) |
 
 The involute above the start of active profile, the contact ratio and the inspection dimensions
@@ -420,10 +429,11 @@ Internal pair (m = 1, z = 28/−85, x = 0.4098/−0.6678, b = 0.065, Δa = 0.05,
 
 | | Rack fillet | Mating-optimised |
 |---|---|---|
-| Pinion `Y_F·Y_S` | 3.33 | 2.55 (−23%) |
-| Pinion fillet | trochoid | ρ_f = 0.495 mm, arc tangent to the root circle, d_Ff = 27.062 mm |
+| Pinion `Y_F·Y_S` | 3.32 | 2.49 (−25%) |
+| Pinion fillet | trochoid | full root radius ρ_f = 0.527 mm, d_Ff = 27.062 mm |
+| Pinion root diameter | 26.130 mm | 26.274 mm |
 | Ring fillet | trochoid | full root radius ρ_f = 0.497 mm, d_Ff = 88.065 mm |
-| Ring root diameter | 88.836 mm | 88.645 mm (shallower space) |
+| Ring root diameter | 89.026 mm | 88.645 mm (shallower space) |
 
 For an unshifted 20-tooth pinion against a 60-tooth ring no arc above the base circle clears
 the ring tip, so that pinion keeps the rack fillet with a note; the ring still gets its fillet.
@@ -444,8 +454,8 @@ Helical pair (as the default pair, `β = 20°`, all values normal):
 
 | | Rack fillet | Mating-optimised |
 |---|---|---|
-| Gear 1 `Y_F·Y_S` | 3.40 | 2.56 (−25%) |
-| Gear 2 `Y_F·Y_S` | 3.40 | 2.54 (−25%) |
+| Gear 1 `Y_F·Y_S` | 3.43 | 2.56 (−25%) |
+| Gear 2 `Y_F·Y_S` | 3.39 | 2.54 (−25%) |
 
 ---
 
@@ -459,6 +469,7 @@ transverse section that is drawn, so they hold for spur and helical pairs.
 | Value | Symbol | Clause |
 |---|---|---|
 | Reference, base, tip, root, working pitch diameter | `d`, `d_b`, `d_a`, `d_f`, `d_w` | 4.6, 5.3.5 |
+| Generating profile shift (root circle follows it, see "Backlash `b`") | `x_E` | 9.6 |
 | Tip and root form diameter (ends of the drawn involute) | `d_Fa`, `d_Ff` | 9.7 |
 | Active tip and root diameter, form over dimension | `d_Na`, `d_Nf`, `c_F = (d_Nf − d_Ff)/2` | 5.5.5, 5.5.6 |
 | Tooth thickness on the tip circle (transverse; normal for helical) | `s_at`, `s_an` | 9.10 |
@@ -485,7 +496,7 @@ Notes:
   shown as `inf`.
 
 Default pair (m = 1, z = 18/36, x = 0.2/0, b = 0.05): `d_w` = 18.1299/36.2598 mm,
-`c_F` = 0.0838/0.2615 mm, `s_a` = 0.536/0.697 m, `c` = 0.245 m, `j_bn` = 0.100 mm,
+`c_F` = 0.0910/0.2962 mm, `s_a` = 0.536/0.697 m, `c` = 0.318 m, `j_bn` = 0.100 mm,
 `ζ` at the root −2.395/−1.697. `tests/test_basic_data.py` checks the values against the closed
 formulas of the clauses above.
 
@@ -508,8 +519,8 @@ Default pair (as above; shaper cutter n0 = 50, tip radius = c):
 
 | | Rack fillet | Shaper-cutter fillet | Mating-optimised |
 |---|---|---|---|
-| Gear 1 `Y_F·Y_S` | 3.55 | 3.26 (−8%) | 2.71 (−23%) |
-| Gear 2 `Y_F·Y_S` | 3.49 | 3.15 (−10%) | 2.70 (−23%) |
+| Gear 1 `Y_F·Y_S` | 3.59 | 3.28 (−9%) | 2.71 (−24%) |
+| Gear 2 `Y_F·Y_S` | 3.49 | 3.14 (−10%) | 2.70 (−23%) |
 
 For the rack fillet, `s_Fn` and `ρ_F` agree with the closed ISO 6336-3 method B formulas for a
 rack-generated tooth, undercut teeth included (`tests/test_root_strength.py`); the shaper-cutter
@@ -533,7 +544,8 @@ which is what a 2D drawing and a wire-EDM or a CAD sweep use:
 - `m_t = m_n / cos β`, `tan α_t = tan α_n / cos β` (ISO 21771-1);
 - radial lengths stay the same (`x·m_n`, `a·m_n`, `d·m_n`), so the tip, root and reference
   diameters, the centre distance and the working pressure angle follow ISO 21771-1;
-- the backlash `b` thins each flank by `b·m_n/2` in the normal plane, as for a spur gear;
+- the backlash `b` thins each flank by `b·m_n/2` in the normal plane, as for a spur gear, by
+  moving the rack in by `b·m_n / (2 sin α_n)` (the same radial infeed in the transverse section);
 - the hob tip round of radius `c·m_n` becomes an **ellipse** in the transverse section (semi-axes
   `c·m_n` radially and `c·m_n / cos β` along the pitch line). The rack fillet is the envelope of
   this elliptical tip, so it is not a scaled spur fillet. Undercut is detected the same way as
@@ -574,8 +586,8 @@ Helical pair as the default pair (`β = 20°`, all values normal), cut with `n0 
 
 | Gear | Rack `Y_F·Y_S` | Shaper `Y_F·Y_S` |
 |---|---|---|
-| Gear 1 | 3.40 | 3.13 (−8 %) |
-| Gear 2 | 3.40 | 3.08 (−9 %) |
+| Gear 1 | 3.43 | 3.15 (−8 %) |
+| Gear 2 | 3.39 | 3.06 (−10 %) |
 
 **Internal helical pairs.** Give the ring a negative tooth number, as for a spur ring. A helical
 pinion and ring mesh in every transverse plane like a spur internal pair with the transverse
@@ -592,8 +604,8 @@ Internal pair `z = 28 / −85`, `x = 0.4098 / −0.6678`, `b = 0.065` (`m_n = 1`
 
 | | Rack fillet | Shaper (`n0 = 50`) | Mating-optimised |
 |---|---|---|---|
-| Spur | 3.33 | 2.92 | 2.55 |
-| Helical, `β = 20°` | 3.30 | 2.91 | 2.51 |
+| Spur | 3.32 | 2.90 | 2.49 |
+| Helical, `β = 20°` | 3.28 | 2.88 | 2.39 |
 
 No 3D model is made of a helical gear.
 

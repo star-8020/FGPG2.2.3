@@ -79,6 +79,7 @@ def generate_gear_pair(
         tip_radius2=profiles['driven'][0].tip_radius if p.driven.teeth > 0 else None,
         root_radius1=getattr(profiles['driver'][0], 'root_radius', None),
         root_radius2=getattr(profiles['driven'][0], 'root_radius', None),
+        backlash_factor=p.backlash_factor,
     )
     mesh_warnings = mesh_warnings + tip_warnings
     # Tip clearance over a mating-optimised root (ISO 21771-1, 5.3.8).

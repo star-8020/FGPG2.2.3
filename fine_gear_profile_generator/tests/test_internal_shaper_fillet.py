@@ -25,6 +25,8 @@ def _ring(teeth, shift, backlash=0.05, addendum=1.0, dedendum=1.25, hob_edge=0.2
     """Complement values of a ring with ``teeth`` (> 0) teeth, as the geometry generator uses them."""
     (z, x, b, a, d, c, e) = gear_math.handle_internal_gear_parameters(
         -teeth, shift, backlash, addendum, dedendum, hob_edge, tip_edge)
+    # The backlash as tool infeed (ISO 21771-1 9.6): the ring root moves out.
+    x, b, a, d = gear_math.apply_tool_infeed(False, x, b, a, d, ALPHA_DEG)
     base, _, psi, *_ = gear_math.calculate_gear_parameters(MODULE, z, ALPHA_DEG, x, b, a, d, c, e)
     return dict(z=z, alpha=base, psi=psi, rb=0.5 * MODULE * z * np.cos(base),
                 root=MODULE * (z / 2 + x + a), tip=MODULE * (z / 2 + x - d))

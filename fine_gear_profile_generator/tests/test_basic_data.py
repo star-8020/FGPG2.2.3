@@ -112,13 +112,41 @@ class DiameterTest(unittest.TestCase):
                                        abs(params.driven.teeth) / params.driver.teeth, places=10)
 
     def test_tip_clearance_of_unshifted_pair(self):
-        # 5.3.8 with x1 = x2 = 0: c = (d* - a*) m.
+        # 5.3.8 with x1 = x2 = 0: c = (d* - a*) m, plus the tool infeed
+        # b m / (2 sin alpha) of the backlash (9.6), which deepens the root.
+        c = (0.25 + 0.05 / (2 * np.sin(np.deg2rad(20.0)))) * 2.0
         for z2 in (40, -60):
             with self.subTest(z2=z2):
                 basic = gear_core.generate_gear_pair(
                     make_params(z1=20, x1=0.0, z2=z2, x2=0.0, module=2.0)).basic
-                self.assertAlmostEqual(basic.gear1.tip_clearance, 0.5, places=9)
-                self.assertAlmostEqual(basic.gear2.tip_clearance, 0.5, places=9)
+                self.assertAlmostEqual(basic.gear1.tip_clearance, c, places=9)
+                self.assertAlmostEqual(basic.gear2.tip_clearance, c, places=9)
+                zero = gear_core.generate_gear_pair(make_params(
+                    z1=20, x1=0.0, z2=z2, x2=0.0, module=2.0, backlash=0.0)).basic
+                self.assertAlmostEqual(zero.gear1.tip_clearance, 0.5, places=9)
+                self.assertAlmostEqual(zero.gear2.tip_clearance, 0.5, places=9)
+
+    def test_root_circle_follows_the_generating_shift(self):
+        # 9.6: x_E = x - b / (2 sin alpha); d_f = d - 2 m (d* - x_E), for a ring
+        # (outer circle, signed x) d_f = |d| + 2 m (d* - x_E).  The tip follows x.
+        for z2, x2, b in ((36, 0.0, 0.05), (36, 0.3, 0.1), (-60, 0.0, 0.05), (-60, -0.2, 0.0)):
+            with self.subTest(z2=z2, x2=x2, b=b):
+                basic = gear_core.generate_gear_pair(
+                    make_params(z1=18, x1=0.2, z2=z2, x2=x2, module=2.0, backlash=b)).basic
+                for gear, x in ((basic.gear1, 0.2), (basic.gear2, x2)):
+                    x_e = x - b / (2 * np.sin(np.deg2rad(20.0)))
+                    self.assertAlmostEqual(gear.generating_shift, x_e, places=12)
+                    if gear.teeth > 0:
+                        self.assertAlmostEqual(gear.root_diameter,
+                                               gear.reference_diameter - 2 * 2.0 * (1.25 - x_e),
+                                               places=9)
+                    else:
+                        self.assertAlmostEqual(gear.root_diameter,
+                                               gear.reference_diameter + 2 * 2.0 * (1.25 - x_e),
+                                               places=9)
+                        self.assertAlmostEqual(gear.tip_diameter,
+                                               gear.reference_diameter - 2 * 2.0 * (1.0 + x),
+                                               places=9)
 
     def test_ring_circles(self):
         basic = gear_core.generate_gear_pair(make_params(z1=20, x1=0.0, z2=-60, x2=0.0)).basic
