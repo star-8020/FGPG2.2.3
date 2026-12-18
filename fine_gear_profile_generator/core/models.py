@@ -510,6 +510,9 @@ class GearPairResult:
     # The spur-equivalent values of the transverse section that was drawn (the
     # input parameters themselves for spur gears).
     section: Optional["GearPairParameters"] = None
+    # Basic gear data in ISO 21771-1 terms (diameters, tip thickness,
+    # clearances, backlash, sliding); report only, see core/basic_data.py.
+    basic: Optional[object] = None
 
     def to_dict(self) -> Dict[str, Dict[str, object]]:
         """Expose the result as a dictionary for backward compatibility."""

@@ -131,6 +131,8 @@ def write_run_record(
     for key, gear in (("gear1_root_strength", result.gear1), ("gear2_root_strength", result.gear2)):
         if gear.root_strength is not None:
             record["results"][key] = gear.root_strength.to_dict()
+    if result.basic is not None:
+        record["results"]["basic_data"] = result.basic.to_dict()
     if inspection is not None:
         record["results"]["gear1_inspection"] = inspection[0].to_dict()
         record["results"]["gear2_inspection"] = inspection[1].to_dict()

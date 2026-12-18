@@ -186,6 +186,14 @@ def run_headless_mode(
         print(f"Warning (contact): {warning}")
     for warning in analysis.assembly_warnings:
         print(f"Warning (assembly): {warning}")
+    helical_pair = bool(params.helix_angle_deg)
+    for label, data in (("Gear 1", result.basic.gear1), ("Gear 2", result.basic.gear2)):
+        for line in data.lines(params.module, helical_pair):
+            print(f"Basic data ({label}): {line}")
+        for note in data.notes:
+            print(f"Warning ({label}): {note}")
+    for line in result.basic.mesh.lines():
+        print(f"Basic data (mesh): {line}")
     print(f"Gear 1 undercut : {result.gear1.undercut_status}")
     print(f"Gear 2 undercut : {result.gear2.undercut_status}")
     for label, gear in (("Gear 1", result.gear1), ("Gear 2", result.gear2)):
