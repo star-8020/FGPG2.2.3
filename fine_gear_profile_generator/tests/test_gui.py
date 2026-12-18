@@ -308,6 +308,48 @@ class TestGearAppGui(unittest.TestCase):
         self.assertEqual(len(self.errors), 1)
         self.assertIn('must be positive', self.errors[0])
 
+    def test_run_disables_button_and_shows_calculating(self):
+        seen = {}
+        original = self.fgpg_gui.gear_core.generate_gear_pair
+
+        def spy(params):
+            seen['status'] = self.app.status_var.get()
+            seen['disabled'] = self.app.run_button.instate(['disabled'])
+            return original(params)
+
+        with mock.patch.object(self.fgpg_gui.gear_core, 'generate_gear_pair', side_effect=spy):
+            self.app.run_calculation()
+        self.assertEqual(seen, {'status': 'Calculating...', 'disabled': True})
+        self.assertTrue(self.app.status_var.get().startswith("Run: OK"))
+        self.assertFalse(self.app.run_button.instate(['disabled']))
+
+    def test_run_button_comes_back_after_a_failure(self):
+        with mock.patch.object(self.fgpg_gui.gear_core, 'generate_gear_pair',
+                               side_effect=ValueError("boom")):
+            self.app.run_calculation()
+        self.assertEqual(len(self.errors), 1)
+        self.assertTrue(self.app.status_var.get().startswith("Run: Failed. boom"))
+        self.assertFalse(self.app.run_button.instate(['disabled']))
+
+    def test_input_panel_scrolls(self):
+        app = self.app
+        app.deiconify()
+        app.left_canvas.configure(height=200)
+        app.update()
+        region = [float(v) for v in str(app.left_canvas.cget('scrollregion')).split()]
+        self.assertGreaterEqual(region[3], app.left_frame.winfo_reqheight() - 1)
+        self.assertEqual(app.left_canvas.yview()[0], 0.0)
+        # X11 wheel down, then Windows / macOS style wheel up.
+        app._on_mousewheel(type('Event', (), {'num': 5, 'delta': 0})())
+        self.assertGreater(app.left_canvas.yview()[0], 0.0)
+        app._on_mousewheel(type('Event', (), {'num': None, 'delta': 120})())
+        self.assertEqual(app.left_canvas.yview()[0], 0.0)
+        # A panel that fits does not scroll.
+        app.left_canvas.configure(height=app.left_frame.winfo_reqheight() + 50)
+        app.update()
+        app._on_mousewheel(type('Event', (), {'num': 5, 'delta': 0})())
+        self.assertEqual(app.left_canvas.yview()[0], 0.0)
+
 
 if __name__ == '__main__':
     unittest.main()

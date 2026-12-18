@@ -115,6 +115,9 @@ In the GUI:
   the `config.json` defaults (as in a headless run with `--params`).
 - **Save** asks for a file name and suggests one from the gear data.
 - **Open Folder** shows the result folder.
+- **Run** reads "Calculating..." and is greyed out until the pair is drawn (a shaper or
+  mating-optimised fillet takes a few seconds).
+- The input panel scrolls (scroll bar or mouse wheel) when it is taller than the screen.
 
 A relative working directory is resolved against the repository root, for both GUI and
 headless runs.
