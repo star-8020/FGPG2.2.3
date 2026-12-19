@@ -29,13 +29,14 @@ from fine_gear_profile_generator.core.models import (
 
 
 def make_params(z1=18, x1=0.2, z2=36, x2=0.0, module=1.0, alpha=20.0, backlash=0.05,
-                beta=0.0, method="rack_trochoid", tooth_edge=0.1):
+                beta=0.0, method="rack_trochoid", tooth_edge=0.1, addendum=1.0, dedendum=1.25,
+                **extra):
     return GearPairParameters(
-        module=module, pressure_angle_deg=alpha, backlash_factor=backlash, addendum_factor=1.0,
-        dedendum_factor=1.25, hob_edge_radius=0.2, tooth_edge_radius=tooth_edge,
+        module=module, pressure_angle_deg=alpha, backlash_factor=backlash, addendum_factor=addendum,
+        dedendum_factor=dedendum, hob_edge_radius=0.2, tooth_edge_radius=tooth_edge,
         driver=GearSpec(z1, x1), driven=GearSpec(z2, x2),
         segmentation=SegmentationSettings(12, 8, 12), root_fillet_method=method,
-        helix_angle_deg=beta,
+        helix_angle_deg=beta, **extra,
     )
 
 
@@ -235,6 +236,185 @@ class PathOfContactAndSlidingTest(unittest.TestCase):
         self.assertAlmostEqual(result.basic.gear1.active_root_diameter, info.sap_diameter, places=6)
 
 
+def _beta_b(params):
+    beta = np.radians(params.helix_angle_deg)
+    return np.arcsin(np.sin(beta) * np.cos(np.radians(params.pressure_angle_deg)))
+
+
+class LineOfActionTest(unittest.TestCase):
+    """Points A to E (5.5.6), radii of curvature (5.5.7, 4.9, 7.4), depths (4.7, 5.3.7)."""
+
+    def test_points_and_paths(self):
+        for case in PAIRS:
+            params = make_params(**case)
+            with self.subTest(**case):
+                result = gear_core.generate_gear_pair(params)
+                b = result.basic
+                g1, g2 = b.gear1, b.gear2
+                a_wt = np.radians(b.mesh.working_pressure_angle_deg)
+                # 5.5.7: rho_C = d_w / 2 sin alpha_wt for both gears.
+                self.assertAlmostEqual(g1.curvature_points["C"], g1.working_diameter / 2 * np.sin(a_wt), places=10)
+                self.assertAlmostEqual(g2.curvature_points["C"], g2.working_diameter / 2 * np.sin(a_wt), places=10)
+                # 5.5.6 Formulas 96, 97: g_a1 = CE, g_f1 = AC, together g_alpha.
+                rho_na1 = np.sqrt((g1.active_tip_diameter / 2) ** 2 - (g1.base_diameter / 2) ** 2)
+                self.assertAlmostEqual(b.mesh.addendum_path, rho_na1 - g1.curvature_points["C"], places=10)
+                self.assertAlmostEqual(b.mesh.addendum_path + b.mesh.dedendum_path,
+                                       b.mesh.path_of_contact, places=10)
+                # E is the pinion tip, A the gear's tip.
+                self.assertAlmostEqual(g1.curvature_points["E"], rho_na1, places=10)
+                rho_na2 = np.sqrt((g2.active_tip_diameter / 2) ** 2 - (g2.base_diameter / 2) ** 2)
+                self.assertAlmostEqual(g2.curvature_points["A"], rho_na2, places=10)
+                p_bt = np.pi * result.section.module * np.cos(np.radians(result.section.pressure_angle_deg))
+                self.assertAlmostEqual(b.mesh.base_pitch, p_bt, places=12)
+                if g1.single_contact_low is not None:
+                    # B is one base pitch from E, D one from A.
+                    self.assertAlmostEqual(g1.curvature_points["E"] - g1.curvature_points["B"], p_bt, places=10)
+                    self.assertAlmostEqual(g1.curvature_points["D"] - g1.curvature_points["A"], p_bt, places=10)
+                    self.assertAlmostEqual(
+                        g1.single_contact_low,
+                        2 * np.hypot(g1.base_diameter / 2, g1.curvature_points["B"]), places=10)
+                    self.assertAlmostEqual(
+                        g2.single_contact_high,
+                        2 * np.hypot(g2.base_diameter / 2, g2.curvature_points["B"]), places=10)
+
+    def test_highest_point_of_single_contact_is_the_load_point(self):
+        # The Y_F load point (ISO 6336-3) is the outer point of single tooth contact.
+        for case in (dict(), dict(z1=14, x1=0.3, z2=50, x2=-0.1, module=2.5, alpha=25.0)):
+            with self.subTest(**case):
+                result = gear_core.generate_gear_pair(make_params(**case))
+                for basic, gear in ((result.basic.gear1, result.gear1), (result.basic.gear2, result.gear2)):
+                    self.assertAlmostEqual(basic.single_contact_high,
+                                           gear.root_strength.load_diameter, places=6)
+
+    def test_no_single_contact_range_outside_one_to_two(self):
+        result = gear_core.generate_gear_pair(make_params(
+            z1=40, x1=0.0, z2=80, alpha=14.5, addendum=1.3, dedendum=1.6))
+        self.assertGreater(result.analysis.contact_ratio_drawn, 2)
+        self.assertIsNone(result.basic.gear1.single_contact_low)
+        self.assertIsNone(result.basic.mesh.equivalent_curvature["B"])
+        self.assertIsNotNone(result.basic.mesh.equivalent_curvature["C"])
+
+    def test_equivalent_radius_of_curvature(self):
+        # 7.4 with 4.9: 1/rho_red = 1/rho_1n + 1/rho_2n, rho_n = rho_t / cos(beta_b); a
+        # ring flank is concave.
+        for case in PAIRS:
+            params = make_params(**case)
+            with self.subTest(**case):
+                b = gear_core.generate_gear_pair(params).basic
+                cos_bb = np.cos(_beta_b(params))
+                r1, r2 = b.gear1.curvature_points["C"], b.gear2.curvature_points["C"]
+                sign = -1 if params.driven.teeth < 0 else 1
+                expected = 1 / (1 / r1 + sign / r2) / cos_bb
+                self.assertAlmostEqual(b.mesh.equivalent_curvature["C"], expected, places=9)
+
+    def test_depths(self):
+        for case in PAIRS:
+            params = make_params(**case)
+            with self.subTest(**case):
+                result = gear_core.generate_gear_pair(params)
+                b = result.basic
+                for g in (b.gear1, b.gear2):
+                    self.assertAlmostEqual(g.addendum + g.dedendum, g.tooth_depth, places=12)
+                    self.assertAlmostEqual(g.tooth_depth, abs(g.tip_diameter - g.root_diameter) / 2, places=12)
+                # 5.3.7 Formula 73, signed (a ring's d_a and a_w are negative).
+                sign = -1 if params.driven.teeth < 0 else 1
+                h_w = (b.gear1.tip_diameter + sign * b.gear2.tip_diameter) / 2 \
+                    - sign * abs(result.analysis.center_distance)
+                self.assertAlmostEqual(b.mesh.working_depth, h_w, places=10)
+
+    def test_involute_length(self):
+        # 4.4.11 Formula 23: L_yt = r_b tan^2(alpha_yt) / 2 from the base circle.
+        b = gear_core.generate_gear_pair(make_params()).basic
+        g = b.gear1
+        rb = g.base_diameter / 2
+        tan_fa = np.sqrt((g.tip_form_diameter / g.base_diameter) ** 2 - 1)
+        tan_ff = np.sqrt((g.root_form_diameter / g.base_diameter) ** 2 - 1)
+        self.assertAlmostEqual(g.involute_length, rb * (tan_fa ** 2 - tan_ff ** 2) / 2, places=10)
+        self.assertAlmostEqual(g.roll_tip_form, rb * tan_fa, places=10)
+
+
+class AngularBacklashTest(unittest.TestCase):
+
+    def test_formula_128(self):
+        # 5.6.6: phi_j = 2 j_bn / (m_n z cos alpha_n).
+        for case in PAIRS:
+            params = make_params(**case)
+            with self.subTest(**case):
+                mesh = gear_core.generate_gear_pair(params).basic.mesh
+                for phi, spec in zip(mesh.angular_backlash_deg, (params.driver, params.driven)):
+                    expected = 2 * mesh.backlash_normal / (
+                        params.module * abs(spec.teeth) * np.cos(np.radians(params.pressure_angle_deg)))
+                    self.assertAlmostEqual(np.radians(phi), expected, places=12)
+
+
+class HelicalMeshTest(unittest.TestCase):
+    """beta_b, beta_w (5.3.6), pitches (4.5), lead (4.4.6), contact lines (5.5.10)."""
+
+    def test_spur_pair_has_no_helical_values(self):
+        b = gear_core.generate_gear_pair(make_params()).basic
+        self.assertIsNone(b.mesh.base_helix_angle_deg)
+        self.assertIsNone(b.gear1.lead)
+
+    def test_helix_values(self):
+        params = make_params(beta=20.0)
+        result = gear_core.generate_gear_pair(params)
+        b = result.basic
+        beta, alpha_t = np.radians(20.0), np.radians(result.section.pressure_angle_deg)
+        beta_b = np.arctan(np.tan(beta) * np.cos(alpha_t))
+        self.assertAlmostEqual(np.radians(b.mesh.base_helix_angle_deg), beta_b, places=12)
+        # Formula 71 against tan(beta_w) = tan(beta) d_w / d.
+        self.assertAlmostEqual(np.tan(np.radians(b.mesh.working_helix_angle_deg)),
+                               np.tan(beta) * b.gear1.working_diameter / b.gear1.reference_diameter,
+                               places=12)
+        self.assertAlmostEqual(b.mesh.normal_pitch, np.pi, places=12)
+        self.assertAlmostEqual(b.mesh.axial_pitch, np.pi / np.sin(beta), places=12)
+        self.assertAlmostEqual(b.gear1.lead, np.pi * b.gear1.reference_diameter / np.tan(beta), places=9)
+        self.assertIsNone(b.mesh.contact_lines_sum)  # no face width given
+
+    def test_contact_lines_against_a_sampled_mesh(self):
+        for width in (5.0, 10.0, 23.7):
+            params = make_params(beta=15.0, face_width=width)
+            with self.subTest(width=width):
+                mesh = gear_core.generate_gear_pair(params).basic.mesh
+                beta_b = _beta_b(params)
+                g, p_bt = mesh.path_of_contact, mesh.base_pitch
+                self.assertAlmostEqual(mesh.contact_line_max,
+                                       min(g / np.sin(beta_b), width / np.cos(beta_b)), places=10)
+                # Sample the zone of action: lines y -> u = c + y tan(beta_b) a base pitch apart.
+                ys = np.linspace(0, width, 4001)
+                dy = ys[1] - ys[0]
+                sums = []
+                for c in np.linspace(0, p_bt, 241, endpoint=False):
+                    total = 0.0
+                    for k in range(-20, 21):
+                        u = c + k * p_bt + ys * np.tan(beta_b)
+                        inside = (u >= 0) & (u <= g)
+                        total += inside.sum() * dy / np.cos(beta_b)
+                    sums.append(total)
+                lo, hi = mesh.contact_lines_sum
+                self.assertAlmostEqual(lo, min(sums), delta=0.02)
+                self.assertAlmostEqual(hi, max(sums), delta=0.02)
+                # The mean sum is eps_alpha b / cos(beta_b).
+                self.assertAlmostEqual(np.mean(sums), g / p_bt * width / np.cos(beta_b), delta=0.02)
+                self.assertAlmostEqual(mesh.overlap_roll_length,
+                                       width * np.tan(np.radians(mesh.working_helix_angle_deg)), places=10)
+
+
+class ChamferTipThicknessTest(unittest.TestCase):
+
+    def test_chamfered_tip_thickness_is_reported_and_checked(self):
+        # 9.10: the tip chamfer is counted in the minimum tip thickness.
+        plain = gear_core.generate_gear_pair(make_params(z1=12, x1=0.3, z2=30)).basic.gear1
+        chamfered = gear_core.generate_gear_pair(make_params(
+            z1=12, x1=0.3, z2=30, tip_chamfer_height=0.3, tip_chamfer_angle_deg=40.0)).basic.gear1
+        self.assertIsNone(plain.tip_thickness_chamfered)
+        self.assertLess(chamfered.tip_thickness_chamfered, 0.2)
+        self.assertGreater(plain.tip_thickness_normal, 0.2)
+        self.assertAlmostEqual(chamfered.tip_thickness, plain.tip_thickness, places=12)
+        self.assertFalse(any("Tip thickness" in n for n in plain.notes))
+        self.assertTrue(any("s_aK" in n for n in chamfered.notes))
+
+
 class OutputTest(unittest.TestCase):
 
     def test_headless_prints_and_records_the_basic_data(self):
@@ -251,6 +431,9 @@ class OutputTest(unittest.TestCase):
         basic = record["results"]["basic_data"]
         self.assertAlmostEqual(basic["gear1"]["reference_diameter_mm"], 18.0)
         self.assertAlmostEqual(basic["mesh"]["backlash_normal_j_bn_mm"], 0.1)
+        self.assertIn("single_tooth_contact_high_diameter_mm", basic["gear1"])
+        self.assertIn("equivalent_radius_of_curvature_normal_mm", basic["mesh"])
+        self.assertIn("Basic data (mesh): angular backlash", text)
 
 
 if __name__ == "__main__":

@@ -44,6 +44,9 @@ class StructuredToothProfile:
     # Root strength estimate (Y_F, Y_S) of the fillet as drawn, set for every
     # fillet method by :func:`gear_core.generate_gear_pair`.
     root_strength: Optional["RootStrengthReport"] = None
+    # Transverse tip thickness s_aK left by a tip chamfer (ISO 21771-1, 8.2.2),
+    # with a sharp chamfer corner; None without a chamfer.
+    tip_chamfer_thickness: Optional[float] = None
 
 
 @dataclass

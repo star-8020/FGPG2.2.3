@@ -339,6 +339,8 @@ def generate_tooth_profile(
                       float(base_radius * np.sqrt(1 + involute_theta_end ** 2)))
     structured_profile = StructuredToothProfile(elements=elements, notes=notes, tip_radius=float(tip_radius),
                                                 involute_radii=involute_radii)
+    if tooth.chamfer is not None:
+        structured_profile.tip_chamfer_thickness = float(tooth.chamfer.tip_thickness)
     if ring_mating is not None:
         if ring_mating.full_root_radius:
             structured_profile.root_radius = ring_mating.root_radius
