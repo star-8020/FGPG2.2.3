@@ -10,7 +10,7 @@ import numpy as np
 from ezdxf.layouts import Modelspace
 from ezdxf.math import Vec3
 
-from ..core import transformations
+from ..core import projection, transformations
 from ..core.models import Arc, GearProfileGeometry, Spline, StructuredToothProfile
 
 DEFAULT_DXF_FILENAME = 'Result_Gear_Pair.dxf'
@@ -145,6 +145,65 @@ def export_gear_pair_to_dxf(
     if include_reference:
         _render_reference(msp, gear1.teeth, gear2.teeth, center_dist, x_offset, y_offset)
 
+    output_path = os.path.join(working_dir, filename)
+    doc.saveas(output_path)
+    return output_path
+
+
+# Layers of the section file: transverse (grey), normal (cyan), axial (yellow).
+SECTION_LAYERS = (('TRANSVERSE', 8), ('NORMAL', 4), ('AXIAL', 2))
+
+
+def export_helical_sections_to_dxf(
+    working_dir: str,
+    gear1: GearProfileGeometry,
+    gear2: GearProfileGeometry,
+    reference_radii: tuple,
+    helix_angle_deg: float,
+    right_hand: tuple,
+    filename: str,
+) -> str:
+    """Transverse, normal and axial sections of one tooth space of each gear
+    (ISO 21771-1, Annex E) as a DXF file (units: mm).
+
+    For each gear the space that FGPG draws (with the half teeth beside it) is
+    carried along the helices into the normal plane to the reference helix and
+    into the axial plane, both through the space centre line (see
+    :mod:`core.projection`).  The three sections are drawn on top of each
+    other, the space centre line vertical (the vertical coordinate is about the
+    radius), on layers ``TRANSVERSE_n``, ``NORMAL_n`` and ``AXIAL_n`` for gear
+    ``n``; gear 2 is drawn to the right of gear 1.
+
+    Args:
+        reference_radii: Transverse reference radii ``(r_1, r_2)`` [mm].
+        right_hand: Hand of each gear's helix, ``(bool, bool)``.
+
+    Returns:
+        The path of the written DXF file.
+    """
+    doc = ezdxf.new('R2000')
+    doc.units = units.MM
+    msp = doc.modelspace()
+    shift = 0.0
+    for index, (gear, radius, right) in enumerate(zip((gear1, gear2), reference_radii, right_hand), 1):
+        if not isinstance(gear.profile, StructuredToothProfile):
+            continue
+        lead = projection.reduced_lead(radius, helix_angle_deg, right)
+        parts = projection.outline_parts(gear.profile)
+        sections = {
+            'TRANSVERSE': [projection.transverse_section(p) for p in parts],
+            'NORMAL': [projection.normal_section(p, lead, radius) for p in parts],
+            'AXIAL': [projection.axial_section(p, lead) for p in parts],
+        }
+        across = np.concatenate([p[:, 0] for group in sections.values() for p in group])
+        offset = shift - float(across.min()) if index > 1 else 0.0
+        for name, color in SECTION_LAYERS:
+            layer = f'{name}_{index}'
+            doc.layers.add(layer, color=color)
+            for pts in sections[name]:
+                points = [Vec3(float(x) + offset, float(y), 0) for x, y in pts]
+                msp.add_spline(fit_points=points, dxfattribs={'layer': layer})
+        shift = offset + float(across.max()) + 0.5 * float(np.ptp(across))
     output_path = os.path.join(working_dir, filename)
     doc.saveas(output_path)
     return output_path

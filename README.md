@@ -84,7 +84,8 @@ override the file: `--module`, `--z1`, `--z2`, `--x1`, `--x2`, `--center-distanc
 `--thickness-lower`, `--thickness-upper-2`, `--thickness-lower-2`, `--pressure-angle`,
 `--backlash`, `--addendum`, `--dedendum`, `--hob-edge`, `--tooth-edge`, `--mating-allowance`,
 `--fillet-method-2`, `--cutter-tip-radius`, `--cutter-protuberance`, `--cutter-shift`, `--fillet-method`,
-`--cutter-teeth`, `--tip-shortening`, `--pin-diameter`, `--pin-diameter-2`, `--dxf-reference`. A pin diameter
+`--cutter-teeth`, `--tip-shortening`, `--pin-diameter`, `--pin-diameter-2`, `--dxf-reference`,
+`--dxf-sections`, `--speed`, `--profile-slope`, `--profile-crowning`, `--profile-crowning-diameter` (and `-2`). A pin diameter
 saved in the file is used unless `--pin-diameter`/`--pin-diameter-2` is given, and headless
 run records now store the pin diameters too.
 
@@ -108,6 +109,19 @@ The DXF holds each gear on its own layer, so either can be hidden, locked or rec
 chain of splines and arcs (every entity end meets the next one within 1e-6 mm). Headless
 `--dxf-reference` adds a grey `REFERENCE` layer with the operating pitch circles, the two gear
 centres and the line of centres. `tests/test_dxf_layers.py` reads the files back with ezdxf.
+
+For a helical pair, headless `--dxf-sections` also writes `<name>_sections.dxf` with the
+transverse, normal and axial sections of one tooth space of each gear (ISO 21771-1, Annex E):
+every point of the drawn transverse outline is carried along its own helix (reduced lead
+`p_z2 = r / tan β`) into the axial plane (E.3: axial position `p_z2·φ`) and into the plane normal
+to the reference helix (E.14 to E.17), both through the space centre line. The three sections lie
+on top of each other with the space centre line vertical, on the layers `TRANSVERSE_n` (grey),
+`NORMAL_n` (cyan) and `AXIAL_n` (yellow) of gear `n`; gear 2 is to the right of gear 1. Use them to
+check a cutter, an EDM electrode or a measurement in those planes. The axial section is mirrored
+for a left-hand helix; the normal section does not depend on the hand. For a spur pair a note says
+that no section file is written. `tests/test_projection.py` checks that the normal section of an
+involute helicoid at the reference helix has the normal pressure angle `α_n` and that the axial
+space width is `e_t / tan β`.
 
 In the GUI:
 - **Load** opens a parameter file or any result `.json`, so a result's inputs can be
@@ -893,6 +907,7 @@ fine_gear_profile_generator/
     gear_core.py          orchestrates a gear pair
     inspection.py         span measurement W, measurement over/between pins M
     helical.py            helical gears: transverse section, rack fillet with an elliptical tip
+    projection.py         axial and normal sections of a helical tooth space (ISO 21771-1, Annex E)
   io/                     DXF (ezdxf) and PNG (matplotlib) export
   gui/fgpg_gui.py         Tkinter GUI
   utils/config_manager.py config.json and parameter files
