@@ -207,3 +207,27 @@ def export_helical_sections_to_dxf(
     output_path = os.path.join(working_dir, filename)
     doc.saveas(output_path)
     return output_path
+
+
+def export_pair_sections_to_dxf(working_dir: str, params, result, filename: str):
+    """Write the helical section file of a generated pair (see
+    :func:`export_helical_sections_to_dxf`).
+
+    Args:
+        params: The pair's :class:`GearPairParameters`.
+        result: The pair from ``gear_core.generate_gear_pair(params)``.
+
+    Returns:
+        The path of the written file, or ``None`` for spur gears (no file).
+    """
+    if not params.helix_angle_deg:
+        return None
+    right = params.helix_hand == 'right'
+    section = result.section
+    return export_helical_sections_to_dxf(
+        working_dir, result.gear1, result.gear2,
+        tuple(section.module * abs(g.teeth) / 2 for g in (section.driver, section.driven)),
+        params.helix_angle_deg,
+        (right, right if params.driven.teeth < 0 else not right),
+        filename=filename,
+    )

@@ -236,6 +236,130 @@ class TestGearAppGui(unittest.TestCase):
         self.assertIn('Gear 1: Tooth tip is pointed', warning)
         self.assertIn('Gear 2: Cutter trimming interference', warning)  # 50-tooth cutter in a 60-tooth ring
 
+    def test_report_panel_scrolls_and_colours_warnings(self):
+        self.app.vars['teeth_number_z'].set('10')
+        self.app.vars['offset_factor_x'].set('0.8')     # pointed pinion tip
+        self.app.run_calculation()
+        self.assertEqual(self.errors, [])
+        text = self.app.report_text
+        # The panel shows exactly the report in warning_var, read-only.
+        self.assertEqual(text.get('1.0', 'end-1c'), self.app.warning_var.get())
+        self.assertEqual(str(text.cget('state')), 'disabled')
+        self.assertEqual(int(text.cget('height')), self.fgpg_gui.REPORT_LINES)
+        lines = self.app.warning_var.get().splitlines()
+        self.assertGreater(len(lines), self.fgpg_gui.REPORT_LINES)  # more than fits: it scrolls
+        for number, line in enumerate(lines, 1):
+            tags = text.tag_names(f'{number}.1')
+            self.assertEqual('warning' in tags, line.startswith('\u26a0'), line)
+        self.assertTrue(any(line.startswith('\u26a0') for line in lines))
+        self.assertTrue(any(line.startswith('\u2139') for line in lines))
+        self.assertEqual(text.tag_cget('warning', 'foreground'), self.fgpg_gui.WARNING_COLOUR)
+        self.assertTrue(self.app.report_scrollbar.winfo_exists())
+        # A failed run clears the panel together with warning_var.
+        with mock.patch.object(self.fgpg_gui.gear_core, 'generate_gear_pair',
+                               side_effect=ValueError("boom")):
+            self.app.run_calculation()
+        self.assertEqual(text.get('1.0', 'end-1c'), '')
+
+    def test_dxf_reference_layer_checkbox(self):
+        import ezdxf
+        self.assertEqual(self.app.vars['dxf_reference'].get(), 'off')
+        for flag in ('off', 'on'):
+            with self.subTest(flag=flag):
+                self.app.vars['dxf_reference'].set(flag)
+                self.app.run_calculation()
+                self.assertEqual(self.errors, [])
+                path = os.path.join(self._tmp.name, self.app.last_output_base + '.dxf')
+                layers = {layer.dxf.name for layer in ezdxf.readfile(path).layers}
+                self.assertEqual('REFERENCE' in layers, flag == 'on')
+
+    def test_dxf_sections_checkbox(self):
+        import json
+        self.assertEqual(self.app.vars['dxf_sections'].get(), 'off')
+        self.app.vars['dxf_sections'].set('on')
+        # Spur: no section file, a note in the report.
+        self.app.run_calculation()
+        self.assertEqual(self.errors, [])
+        base = self.app.last_output_base
+        self.assertFalse(os.path.exists(os.path.join(self._tmp.name, base + '_sections.dxf')))
+        self.assertIn('helical gears only', self.app.warning_var.get())
+        # Helical: <base>_sections.dxf, named in the status and the run record.
+        self.app.vars['helix_angle_beta'].set('15')
+        self.app.run_calculation()
+        self.assertEqual(self.errors, [])
+        base = self.app.last_output_base
+        self.assertTrue(os.path.exists(os.path.join(self._tmp.name, base + '_sections.dxf')))
+        self.assertIn('_sections.dxf', self.app.status_var.get())
+        with open(os.path.join(self._tmp.name, base + '.json'), encoding='utf-8') as handle:
+            record = json.load(handle)
+        self.assertEqual(record['files']['dxf_sections'], base + '_sections.dxf')
+        self.assertEqual(record['inputs']['dxf_sections'], 'on')
+
+    def test_load_normalises_check_box_values(self):
+        # A hand-written parameter file may store JSON true/false (or "1", "yes"...)
+        # for a check box; the variable must hold the box's own 'on'/'off', or the
+        # box shows unchecked while the run uses the setting.
+        import json
+        path = os.path.join(self._tmp.name, 'flags.json')
+        for stored, shown in ((True, 'on'), (False, 'off'), ('1', 'on'), ('no', 'off')):
+            with self.subTest(stored=stored):
+                with open(path, 'w', encoding='utf-8') as handle:
+                    json.dump({'tip_shortening': stored, 'dxf_reference': stored,
+                               'dxf_sections': stored}, handle)
+                self.app.load_params_from_file(path)
+                self.assertEqual(self.errors, [])
+                for key in ('tip_shortening', 'dxf_reference', 'dxf_sections'):
+                    self.assertEqual(self.app.vars[key].get(), shown, key)
+        # The loaded setting is the one the run uses.
+        with open(path, 'w', encoding='utf-8') as handle:
+            json.dump({'teeth_number_z': '12', 'offset_factor_x': '0.6', 'teeth_number_z2': '24',
+                       'offset_factor_x2': '0.36', 'tip_shortening': True}, handle)
+        self.app.load_params_from_file(path)
+        self.app.run_calculation()
+        self.assertEqual(self.errors, [])
+        self.assertEqual(self.app.vars['tip_shortening_k'].get(), 'k = 0.1267 (x m)')
+        # A value that is not on/off is a load error, and nothing is changed.
+        with open(path, 'w', encoding='utf-8') as handle:
+            json.dump({'module_m': '3', 'tip_shortening': 'maybe'}, handle)
+        self.app.load_params_from_file(path)
+        self.assertEqual(len(self.errors), 1)
+        self.assertIn('tip_shortening', self.errors[0])
+        self.assertNotEqual(self.app.vars['module_m'].get(), '3')
+
+    def test_advanced_inputs_fold_and_open_on_load(self):
+        import json
+        sections = self.app.advanced_sections
+        self.assertEqual(len(sections), 2)
+        for section in sections:
+            self.assertFalse(section['open'])
+            self.assertFalse(any(w.winfo_manager() for w in section['widgets']))
+        self.assertIn('tip_relief_caa', sections[0]['keys'])
+        self.assertIn('tip_relief_caa2', sections[1]['keys'])
+        self.assertNotIn('helix_angle_beta', sections[0]['keys'])
+        # The button unfolds and folds a section.
+        sections[0]['button'].invoke()
+        self.assertTrue(sections[0]['open'])
+        self.assertTrue(all(w.winfo_manager() == 'grid' for w in sections[0]['widgets']))
+        sections[0]['button'].invoke()
+        self.assertFalse(sections[0]['open'])
+        # A file without modifications keeps both folded; one that uses gear 1's
+        # tip relief opens gear 1's section only.
+        path = os.path.join(self._tmp.name, 'mods.json')
+        with open(path, 'w', encoding='utf-8') as handle:
+            json.dump({'module_m': '2'}, handle)
+        self.app.load_params_from_file(path)
+        self.assertEqual([s['open'] for s in sections], [False, False])
+        with open(path, 'w', encoding='utf-8') as handle:
+            json.dump({'tip_relief_caa': '0.01', 'tip_relief_dca': '19.5'}, handle)
+        self.app.load_params_from_file(path)
+        self.assertEqual(self.errors, [])
+        self.assertEqual([s['open'] for s in sections], [True, False])
+        # Folded fields still take part in the run.
+        sections[0]['button'].invoke()
+        self.app.run_calculation()
+        self.assertEqual(self.errors, [])
+        self.assertEqual(self.app._ui_values()['tip_relief_caa'], '0.01')
+
     def test_radial_assembly_warning_is_shown(self):
         self.app.vars['teeth_number_z'].set('30')
         self.app.vars['offset_factor_x'].set('0')

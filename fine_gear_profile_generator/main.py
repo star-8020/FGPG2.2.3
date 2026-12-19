@@ -226,16 +226,9 @@ def run_headless_mode(
         )
         outputs = {'png': os.path.basename(image_path), 'dxf': os.path.basename(dxf_path)}
         if dxf_sections:
-            if params.helix_angle_deg:
-                right = params.helix_hand == 'right'
-                section = result.section
-                sections_path = dxf_exporter.export_helical_sections_to_dxf(
-                    working_dir, result.gear1, result.gear2,
-                    tuple(section.module * abs(g.teeth) / 2 for g in (section.driver, section.driven)),
-                    params.helix_angle_deg,
-                    (right, right if params.driven.teeth < 0 else not right),
-                    filename=base + '_sections.dxf',
-                )
+            sections_path = dxf_exporter.export_pair_sections_to_dxf(
+                working_dir, params, result, filename=base + '_sections.dxf')
+            if sections_path is not None:
                 outputs['dxf_sections'] = os.path.basename(sections_path)
                 print(f"Wrote {sections_path}")
             else:
