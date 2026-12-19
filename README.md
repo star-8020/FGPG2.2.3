@@ -173,7 +173,8 @@ stops the run with a message that names the field):
 - segment counts ≥ 2 (15 or more is recommended);
 - helix angle 0° ≤ β < 45° (`helix_angle_beta`, 0 = spur gear), hand `right` or `left`
   (`helix_hand`, the hand of gear 1; gear 2 has the opposite hand) and face width ≥ 0
-  (`face_width` in mm, used only for the overlap ratio; 0 = not given).
+  (`face_width` in mm, used for the overlap ratio and the contact lines; 0 = not given);
+- speed `speed_n1` ≥ 0 rpm (0 = not given), used only for the velocities in the basic data.
 
 ### Given centre distance
 
@@ -686,6 +687,7 @@ transverse section that is drawn, so they hold for spur and helical pairs.
 | Tip thickness with a tip chamfer | `s_aK` | 8.2.2, 9.10 |
 | Helical: base and working helix angle, normal and axial pitch, lead | `β_b`, `β_w`, `p_n`, `p_x`, `p_z` | 4.4.6, 4.4.7, 4.5, 5.3.6 |
 | Helical with a face width: overlap roll length, longest contact line, least and greatest sum of the contact lines | `g_β`, `l_max`, `Σl` | 5.5.9.4, 5.5.10 |
+| With a speed `n1` of gear 1: angular velocities, circumferential velocity (gear 1 on `d`, pair on `d_w`), normal velocity, sliding velocity at A and E, rolling velocities of both gears at A and E | `ω`, `v`, `v_w`, `v_n`, `v_g`, `v_r` | 5.7.1 to 5.7.5 |
 
 Notes:
 
@@ -717,6 +719,12 @@ Notes:
 - With a tip chamfer the thin-tip note uses `s_aK`, as 9.10 asks.
 - `Σl` changes as the teeth roll unless the overlap ratio is a whole number; its average is
   `ε_α·b / cos β_b`. It needs the face width (`face_width`).
+- The velocities need the rotational speed of gear 1, `speed_n1` in rpm (GUI *Speed, n1*,
+  headless `--speed`; 0, the default, gives none). They are in m/s, in the transverse plane:
+  `ω = π·n/30`, `v_w = ω·d_w/2000`, `v_n = ω·d_b/2000` (the same for both gears),
+  `v_r = ω·ρ/1000` and `v_g = |v_r1 − v_r2| = K_g·v_w`, largest at A and E and zero at C.
+  Example: the default pair at 1500 rpm gives `v_w` = 1.424 m/s and `v_g` = 0.473 / 0.556 m/s at
+  A / E.
 
 Default pair (m = 1, z = 18/36, x = 0.2/0, b = 0.05): `d_w` = 18.1299/36.2598 mm,
 `c_F` = 0.0910/0.2962 mm, `s_a` = 0.536/0.697 m, `c` = 0.318 m, `j_bn` = 0.100 mm,

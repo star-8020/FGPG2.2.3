@@ -167,6 +167,7 @@ def inputs_from_parameters(params: GearPairParameters) -> Dict[str, object]:
         'helix_angle_beta': params.helix_angle_deg,
         'helix_hand': params.helix_hand,
         'face_width': params.face_width,
+        'speed_n1': params.speed_n1,
         'center_distance_aw': '' if params.center_distance is None else params.center_distance,
         'addendum_factor_a2': _blank(params.driven_addendum_factor),
         'dedendum_factor_d2': _blank(params.driven_dedendum_factor),

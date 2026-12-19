@@ -349,6 +349,9 @@ class GearPairParameters:
     helix_angle_deg: float = 0.0
     helix_hand: str = "right"
     face_width: float = 0.0  # mm, for the overlap ratio; 0 = not given
+    # Rotational speed n1 of gear 1 in rpm (ISO 21771-1, 5.7.1), for the
+    # velocities of the mesh (report only); 0 = not given.
+    speed_n1: float = 0.0
     # Given centre distance a_w (mm, magnitude; ISO 21771-1, 5.3.4).  When set,
     # the profile shift of gear 2 is derived from it (the sum of the shifts
     # follows from a_w), and the gear 2 shift given above is not used.  ``None``
@@ -488,6 +491,8 @@ class GearPairParameters:
             raise ValueError(f"Helix hand must be one of {', '.join(HELIX_HANDS)} (got '{self.helix_hand}').")
         if not self.face_width >= 0:
             raise ValueError(f"Face width must not be negative (got {self.face_width:g}).")
+        if not self.speed_n1 >= 0:
+            raise ValueError(f"Speed n1 must not be negative (got {self.speed_n1:g}; 0 = not given).")
         if self.center_distance is not None and not self.center_distance > 0:
             raise ValueError(
                 f"Centre distance must be positive (got {self.center_distance:g}); "
@@ -654,6 +659,7 @@ class GearPairParameters:
             "HELIX_ANGLE": self.helix_angle_deg,
             "HELIX_HAND": self.helix_hand,
             "FACE_WIDTH": self.face_width,
+            "N1": self.speed_n1,
             "CENTER_DISTANCE": self.center_distance,
             "A2": self.driven_addendum_factor,
             "D2": self.driven_dedendum_factor,
@@ -721,6 +727,7 @@ class GearPairParameters:
             helix_angle_deg=float(params.get("HELIX_ANGLE", 0.0)),
             helix_hand=str(params.get("HELIX_HAND", "right")),
             face_width=float(params.get("FACE_WIDTH", 0.0)),
+            speed_n1=float(params.get("N1") or 0.0),
             center_distance=optional_float(params.get("CENTER_DISTANCE")),
             driven_addendum_factor=optional_float(params.get("A2")),
             driven_dedendum_factor=optional_float(params.get("D2")),

@@ -209,6 +209,16 @@ class MeshBasicData:
     overlap_roll_length: Optional[float] = None
     contact_line_max: Optional[float] = None
     contact_lines_sum: Optional[Tuple[float, float]] = None
+    # With a speed n1 of gear 1 (5.7): angular velocities (rad/s), circumferential
+    # velocity of gear 1 on its reference circle and of the pair on the working
+    # pitch circles, normal velocity (m/s), sliding velocity at A and E and the
+    # rolling velocities (gear 1, gear 2) at A and E (m/s).
+    angular_velocity: Optional[Tuple[float, float]] = None
+    reference_velocity: Optional[float] = None
+    pitch_line_velocity: Optional[float] = None
+    normal_velocity: Optional[float] = None
+    sliding_velocity: Optional[Tuple[float, float]] = None
+    rolling_velocity: Optional[Dict[str, Tuple[float, float]]] = None
 
     def lines(self) -> List[str]:
         def mm(value):
@@ -231,6 +241,15 @@ class MeshBasicData:
                           f"{self.contact_line_max:.4f}, sum of contact lines "
                           f"{self.contact_lines_sum[0]:.4f} to {self.contact_lines_sum[1]:.4f} mm")
             extra.append(helix)
+        if self.angular_velocity is not None:
+            roll_a, roll_e = self.rolling_velocity["A"], self.rolling_velocity["E"]
+            extra.append(
+                f"omega1 = {self.angular_velocity[0]:.3f}, omega2 = {self.angular_velocity[1]:.3f} "
+                f"rad/s; v (gear 1, d) = {self.reference_velocity:.4f}, v_w = "
+                f"{self.pitch_line_velocity:.4f}, v_n = {self.normal_velocity:.4f} m/s; sliding "
+                f"v_g = {self.sliding_velocity[0]:.4f} at A, {self.sliding_velocity[1]:.4f} at E; "
+                f"rolling v_r1/v_r2 = {roll_a[0]:.4f}/{roll_a[1]:.4f} at A, "
+                f"{roll_e[0]:.4f}/{roll_e[1]:.4f} at E m/s")
         return [
             f"alpha_wt = {self.working_pressure_angle_deg:.4f} deg, "
             f"path of contact g_alpha = {self.path_of_contact:.4f} mm",
@@ -265,6 +284,15 @@ class MeshBasicData:
             "contact_line_max_mm": self.contact_line_max,
             "contact_lines_sum_min_max_mm": (None if self.contact_lines_sum is None
                                              else list(self.contact_lines_sum)),
+            "angular_velocity_rad_s": (None if self.angular_velocity is None
+                                       else list(self.angular_velocity)),
+            "reference_velocity_gear1_m_s": self.reference_velocity,
+            "pitch_line_velocity_m_s": self.pitch_line_velocity,
+            "normal_velocity_m_s": self.normal_velocity,
+            "sliding_velocity_A_E_m_s": (None if self.sliding_velocity is None
+                                         else list(self.sliding_velocity)),
+            "rolling_velocity_m_s": (None if self.rolling_velocity is None
+                                     else {k: list(v) for k, v in self.rolling_velocity.items()}),
         }
 
 
@@ -465,6 +493,18 @@ def pair_basic_data(
     mesh.equivalent_curvature = {k: equivalent(points[k]) for k in "BCD"}
     for key, value in helix.items():
         setattr(mesh, key, value)
+    if given.speed_n1 > 0:
+        # 5.7: omega = pi n / 30; velocities in m/s (lengths in mm).
+        omega = [np.pi * given.speed_n1 / 30 * z[0] / abs(t) for t in z]
+        mesh.angular_velocity = (float(omega[0]), float(omega[1]))
+        mesh.reference_velocity = float(omega[0] * r_ref[0] / 1000)
+        mesh.pitch_line_velocity = float(omega[pi] * rw[pi] / 1000)
+        mesh.normal_velocity = float(omega[pi] * rb[pi] / 1000)
+        mesh.sliding_velocity = (float(sliding_factor(u_a) * mesh.pitch_line_velocity),
+                                 float(sliding_factor(u_e) * mesh.pitch_line_velocity))
+        mesh.rolling_velocity = {
+            key: tuple(float(omega[i] * rho_of(i, points[key]) / 1000) for i in range(2))
+            for key in ("A", "E")}
 
     m_n = given.module
     gears = []
