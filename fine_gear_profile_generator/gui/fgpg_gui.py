@@ -128,11 +128,22 @@ class GearApp(tk.Tk):
         self.columnconfigure(0, weight=1)
         self.rowconfigure(0, weight=1)
 
-        left_frame = ttk.Frame(main_frame, padding="10")
-        left_frame.grid(row=0, column=0, sticky="ns")
+        # The inputs scroll in a canvas, so the window fits a small screen.
+        self.left_canvas = tk.Canvas(main_frame, highlightthickness=0, borderwidth=0)
+        self.left_canvas.grid(row=0, column=0, sticky="ns")
+        self.left_scrollbar = ttk.Scrollbar(main_frame, orient="vertical", command=self.left_canvas.yview)
+        self.left_scrollbar.grid(row=0, column=1, sticky="ns")
+        self.left_canvas.configure(yscrollcommand=self.left_scrollbar.set)
+        left_frame = ttk.Frame(self.left_canvas, padding="10")
+        self.left_frame = left_frame
+        self.left_canvas.create_window((0, 0), window=left_frame, anchor="nw")
+        left_frame.bind("<Configure>", self._fit_left_canvas)
+        self.left_canvas.bind("<Enter>", self._bind_mousewheel)
+        self.left_canvas.bind("<Leave>", self._unbind_mousewheel)
         right_frame = ttk.Frame(main_frame, padding="10")
-        right_frame.grid(row=0, column=1, sticky="ns")
-        main_frame.grid_columnconfigure(1, weight=1)
+        right_frame.grid(row=0, column=2, sticky="ns")
+        main_frame.grid_columnconfigure(2, weight=1)
+        main_frame.grid_rowconfigure(0, weight=1)
 
         self.create_spec_widgets(left_frame)
         self.create_shaper_cutter_widgets(left_frame) # New frame for shaper params
@@ -145,10 +156,43 @@ class GearApp(tk.Tk):
 
         # Set initial visibility of the shaper frame
         self._toggle_shaper_widgets()
+        # Show all inputs if the screen is tall enough, otherwise scroll.
+        self.update_idletasks()
+        self.left_canvas.configure(
+            height=min(left_frame.winfo_reqheight(), max(self.winfo_screenheight() - 160, 300)))
         # The inputs as first shown (config.json defaults).  Load starts from
         # these, so a file that lacks a key gets the default, as in a headless
         # run with --params, not the value that was typed before.
         self._default_inputs = self._ui_values()
+
+    def _fit_left_canvas(self, event=None) -> None:
+        """Keep the scroll region and the canvas width on the input panel."""
+        self.left_canvas.configure(scrollregion=self.left_canvas.bbox("all"),
+                                   width=self.left_frame.winfo_reqwidth())
+
+    def _bind_mousewheel(self, event=None) -> None:
+        self.bind_all("<MouseWheel>", self._on_mousewheel)   # Windows, macOS
+        self.bind_all("<Button-4>", self._on_mousewheel)     # X11 wheel up
+        self.bind_all("<Button-5>", self._on_mousewheel)     # X11 wheel down
+
+    def _unbind_mousewheel(self, event=None) -> None:
+        for sequence in ("<MouseWheel>", "<Button-4>", "<Button-5>"):
+            self.unbind_all(sequence)
+
+    def _on_mousewheel(self, event) -> str:
+        """Scroll the input panel with the wheel, when it does not fit."""
+        if self.left_frame.winfo_reqheight() <= self.left_canvas.winfo_height():
+            return "break"
+        if getattr(event, "num", None) == 4:
+            step = -1
+        elif getattr(event, "num", None) == 5:
+            step = 1
+        else:
+            delta = getattr(event, "delta", 0)
+            # Windows reports multiples of 120, macOS small values.
+            step = -int(delta / 120) if abs(delta) >= 120 else (-1 if delta > 0 else 1)
+        self.left_canvas.yview_scroll(step, "units")
+        return "break"
 
     def create_entry(
         self,
@@ -337,7 +381,8 @@ class GearApp(tk.Tk):
         btn_frame = ttk.Frame(parent)
         btn_frame.grid(row=1, column=0, sticky="ew", pady=(0, 5))
         ttk.Button(btn_frame, text="Load", command=self.load_params_from_file).pack(side="left", padx=5)
-        ttk.Button(btn_frame, text="Run", command=self.run_calculation).pack(side="left", padx=5)
+        self.run_button = ttk.Button(btn_frame, text="Run", command=self.run_calculation)
+        self.run_button.pack(side="left", padx=5)
         ttk.Button(btn_frame, text="Save", command=self.save_params_to_file).pack(side="left", padx=5)
         ttk.Button(btn_frame, text="Open Folder", command=self.open_working_directory).pack(side="left", padx=5)
         ttk.Button(btn_frame, text="Exit", command=self.quit).pack(side="left", padx=5)
@@ -461,11 +506,29 @@ class GearApp(tk.Tk):
             return None
 
     def run_calculation(self) -> None:
-        """Execute the gear generation engine with the current inputs."""
+        """Execute the gear generation engine with the current inputs.
+
+        The Run button is disabled and the status reads "Calculating..." while
+        the pair is generated (a shaper or mating-optimised fillet takes a few
+        seconds), so a second click is not queued.
+        """
 
         params = self._params_from_ui()
         if not params:
             return
+        self.run_button.state(["disabled"])
+        self.status_var.set("Calculating...")
+        self.warning_var.set("")
+        self.configure(cursor="watch")
+        self.update_idletasks()
+        try:
+            self._run(params)
+        finally:
+            self.configure(cursor="")
+            self.run_button.state(["!disabled"])
+
+    def _run(self, params: GearPairParameters) -> None:
+        """Generate, export and show the pair for ``params``."""
 
         working_dir = self._working_dir()
 
