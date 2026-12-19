@@ -912,6 +912,7 @@ fine_gear_profile_generator/
     outline.py            the outline as an oriented chain with roles, flank sides and tangents (for 3D)
     model3d.py            3D model inputs and frames: datum face, face widths, helix, bore, rim
   io/                     DXF (ezdxf) and PNG (matplotlib) export
+  cad/                    optional CAD layer (OCP): outline as edges and faces, shape checks, STEP
   gui/fgpg_gui.py         Tkinter GUI
   utils/config_manager.py config.json and parameter files
   utils/output_naming.py  unique result file names and run records
@@ -975,6 +976,25 @@ conventions.
   4.2.8.2 seen from the datum face; `both` gives both. The 2D section is not changed: these values
   are for the 3D model, and `FlankLineModification.amount()` gives the modification at any point
   of the flank.
+
+### Optional CAD layer
+
+The solid model will use OpenCASCADE through OCP, as an optional install:
+`pip install -e ".[cad]"` (pins `cadquery-ocp` 7.9.3.1.1, the release the other BIMM projects
+use; OCP has wheels for Python 3.12 to 3.14 only, so nothing is installed on 3.15). Without it
+FGPG works as before; nothing outside `fine_gear_profile_generator/cad/` imports OCP, and a test
+checks that.
+
+- `cad/occ_outline.py` turns the outline chain into edges: arcs exactly, splines interpolated
+  with the chain's end tangents, so tangent joins stay tangent; then wires and the section face
+  with its bore or rim.
+- `cad/validation.py` checks a shape (BRepCheck validity, solid and face counts, volume, area,
+  bounds) and round-trips it through a STEP file written in millimetres.
+- `tests/test_cad.py` (marker `step`) builds the face I section of spur, internal, undercut,
+  relieved, chamfered and bored gears, compares its area with a dense polygon (within 0.02 %),
+  checks the edge tangents, and extrudes prisms that must be valid single solids whose STEP copy
+  keeps volume, bounds and the mm unit. CI runs the whole suite without the layer, then installs
+  it on Python 3.12 to 3.14 and runs these tests, which must not skip there.
 
 ## Tooth tip, internal gears and warnings
 

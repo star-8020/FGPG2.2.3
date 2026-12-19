@@ -25,6 +25,16 @@ jobs:
       - run: xvfb-run -a python -m pytest -q -rs
       - run: fgpg --headless --fillet-method shaper_trochoid --output-dir out
       - run: python -m fine_gear_profile_generator.main --headless --fillet-method mating_optimized --output-dir out
+      # The suite above ran without the optional CAD layer; now install it (OCP has
+      # wheels up to Python 3.14) and run the solid and STEP tests, which must not skip.
+      - name: CAD layer (OCP) and STEP tests
+        if: matrix.python-version != '3.15'
+        env:
+          FGPG_REQUIRE_CAD: "1"
+        run: |
+          pip install -e ".[dev,cad]"
+          python -c "import fine_gear_profile_generator.cad as c; assert c.available(), c.INSTALL_HINT"
+          python -m pytest -q -rs -m step
 
   windows-installer:
     runs-on: windows-latest
