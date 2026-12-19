@@ -26,6 +26,56 @@ class Spline:
 
 
 @dataclass
+class ProfileSegment:
+    """One curve of the tooth outline as a chain, in the order and direction of travel.
+
+    Built by :mod:`.outline` for 3D work: the outline is the same as
+    :attr:`StructuredToothProfile.elements`, but the root fillet and the flank are
+    separate curves, every curve runs head to tail and has its end tangents.
+
+    Attributes:
+        role: What the curve is on the gear (ISO 21771-1 terms): ``bottom_land``,
+            ``root_fillet``, ``flank``, ``tip_chamfer``, ``tip_round``,
+            ``top_land`` (``rim`` for the outer circle of a ring).  For an internal
+            gear the role is the ring's, not the drawn complement's.
+        side: ``'left'`` or ``'right'`` flank side (ISO 21771-1, 4.2.8.2, seen
+            from the datum face on +z), ``None`` for a land that spans both.
+        curve: The geometry; a spline's vertices are in the direction of travel.
+        start_tangent, end_tangent: Unit tangents in the direction of travel.
+        reverse: Arc only: travel from ``end_angle`` to ``start_angle`` (clockwise).
+        smooth: The curve is tangent-continuous (G1) with the previous one.
+    """
+
+    role: str
+    side: Optional[str]
+    curve: Union[Arc, Spline]
+    start_tangent: Tuple[float, float]
+    end_tangent: Tuple[float, float]
+    reverse: bool = False
+    smooth: bool = False
+
+    def points(self, arc_points: int = 24) -> np.ndarray:
+        """The curve as an ``(n, 2)`` array in the direction of travel."""
+
+        if isinstance(self.curve, Spline):
+            return np.asarray(self.curve.vertices, dtype=float)
+        arc = self.curve
+        t = np.linspace(arc.start_angle, arc.end_angle, max(int(arc_points), 2))
+        if self.reverse:
+            t = t[::-1]
+        return np.column_stack([arc.center[0] + arc.radius * np.cos(t),
+                                arc.center[1] + arc.radius * np.sin(t)])
+
+    @property
+    def start(self) -> np.ndarray:
+        return self.points(2)[0]
+
+    @property
+    def end(self) -> np.ndarray:
+        return self.points(2)[-1]
+
+
+@dataclass
 class StructuredToothProfile:
     """A structured representation of a single tooth profile using geometric primitives."""
 
@@ -50,6 +100,11 @@ class StructuredToothProfile:
     # Profile modification of the flank (core.profile_relief.ProfileRelief:
     # relief, slope, crowning), None without one.
     flank_modification: Optional[object] = None
+    # The outline of one pitch as an oriented chain of curves with roles, sides
+    # and end tangents (see core.outline); the DXF still draws ``elements``.
+    segments: List["ProfileSegment"] = field(default_factory=list)
+    # True for an internal gear: the outline drawn is the complement of the ring.
+    internal: bool = False
 
 
 @dataclass
