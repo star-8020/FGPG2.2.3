@@ -1,0 +1,371 @@
+# FGPG: Gear data, helical gears, checks and inspection
+
+Part of the FGPG documentation; start with the [README](../README.md).
+
+## Basic gear data (ISO 21771-1)
+
+Every run also reports the basic data of both gears and the mesh, in ISO 21771-1:2024 terms
+(GUI notes, headless `Basic data (...)` lines, run record `basic_data`). These values are a
+report only; they do not change the drawing or any other result. All values are taken in the
+transverse section that is drawn, so they hold for spur and helical pairs.
+
+| Value | Symbol | Clause |
+|---|---|---|
+| Reference, base, tip, root, working pitch diameter | `d`, `d_b`, `d_a`, `d_f`, `d_w` | 4.6, 5.3.5 |
+| Generating profile shift (root circle follows it, see [Backlash `b`](inputs.md#backlash-b)) | `x_E` | 9.6 |
+| Tip and root form diameter (ends of the drawn involute) | `d_Fa`, `d_Ff` | 9.7 |
+| Active tip and root diameter, form over dimension | `d_Na`, `d_Nf`, `c_F = (d_Nf − d_Ff)/2` | 5.5.5, 5.5.6 |
+| Tooth thickness on the tip circle (transverse; normal for helical) | `s_at`, `s_an` | 9.10 |
+| Tip clearance of each tip over the mating root circle | `c` | 5.3.8 |
+| Working transverse pressure angle, length of path of contact | `α_wt`, `g_α` | 5.3.4, 5.5.6 |
+| Backlash: normal, transverse, circumferential, radial | `j_bn`, `j_bt`, `j_wt`, `j_r` | 5.6 |
+| Sliding factor at the ends of the path of contact | `K_g` (A, E) | 5.7.6 |
+| Specific sliding at the active root and tip of each gear | `ζ` | 5.7.7 |
+| Tooth depth, addendum, dedendum of the drawn tooth; working depth | `h`, `h_a`, `h_f`; `h_w` | 4.7, 5.3.7 |
+| Lowest and highest point of single tooth contact (points B and D) | `d` at B, D | 5.5.6 |
+| Addendum and dedendum path of contact of the pinion | `g_a1` (C to E), `g_f1` (A to C) | 5.5.6 |
+| Transverse radius of curvature (= length of roll) at A, B, C, D, E | `ρ_t` | 4.4.10, 5.5.7 |
+| Length of roll at `d_Ff` and `d_Fa`, length of the drawn involute | `L_Ff`, `L_Fa`, `L_yt` | 4.4.10, 4.4.11 |
+| Equivalent radius of curvature at B, C, D in the normal plane | `ρ_red` | 4.9, 7.4 |
+| Transverse pitch and transverse base pitch | `p_t`, `p_bt` | 4.5 |
+| Angular backlash of each gear | `φ_j` | 5.6.6 |
+| Tip thickness with a tip chamfer | `s_aK` | 8.2.2, 9.10 |
+| Helical: base and working helix angle, normal and axial pitch, lead | `β_b`, `β_w`, `p_n`, `p_x`, `p_z` | 4.4.6, 4.4.7, 4.5, 5.3.6 |
+| Helical with a face width: overlap roll length, longest contact line, least and greatest sum of the contact lines | `g_β`, `l_max`, `Σl` | 5.5.9.4, 5.5.10 |
+| With a speed `n1` of gear 1: angular velocities, circumferential velocity (gear 1 on `d`, pair on `d_w`), normal velocity, sliding velocity at A and E, rolling velocities of both gears at A and E | `ω`, `v`, `v_w`, `v_n`, `v_g`, `v_r` | 5.7.1 to 5.7.5 |
+
+Notes:
+
+- `d_a` and `d_f` are the circles as drawn (after tip shortening, a fitted pointed tip or a
+  mating-optimised root). For a ring gear the tip circle is the inner and the root circle the
+  outer circle, and `c_F = (d_Ff − d_Nf)/2`.
+- The active tip diameter `d_Na` is taken as the tip form diameter `d_Fa`, where the tip round
+  starts. The contact cautions use the tip circle itself, so a caution can appear while `c_F` is
+  still positive. `g_α` divided by the transverse base pitch is the contact ratio over the drawn
+  flanks.
+- The backlash follows from the tooth thicknesses on the working pitch circles at the reported
+  centre distance, so it is `j_bn = 2·b·m_n` (see [Backlash `b`](inputs.md#backlash-b)).
+- ISO 21771-1 leaves the minimum tip thickness to the material and heat treatment. FGPG adds a
+  note when `s_an < 0.2·m_n` (a common guideline; 0.4·m_n is usual for case-hardened teeth).
+- `ζ` is negative at the root and positive at the tip. At the base circle it is infinite and
+  shown as `inf`.
+- The points A to E lie on the path of contact over the drawn flanks: A where the gear's active
+  tip meets the line of action, E at the pinion's active tip (the pinion is the external gear),
+  B one transverse base pitch from E and D one from A. B and D are given only when the contact
+  ratio over the drawn flanks lies between 1 and 2; otherwise they are shown as `-`. The highest
+  point of single tooth contact is the load point of `Y_F·Y_S`. When the pitch point C lies
+  outside the path of contact, `g_f1` (or `g_a1`) is negative.
+- The radius of curvature of each flank is the transverse length of roll at that point. Its
+  normal value is `ρ_t / cos β_b` (4.9), and the equivalent radius
+  `1/ρ_red = 1/ρ_1n + 1/ρ_2n` (a ring flank is concave, so its term is negative) is the radius
+  Hertzian contact stress is worked out with.
+- The angular backlash is `φ_j = 2·j_wt / d_w` (shown in arc minutes), the same as
+  `2·j_bn / (m_n·z·cos α_n)`.
+- With a tip chamfer the thin-tip note uses `s_aK`, as 9.10 asks.
+- `Σl` changes as the teeth roll unless the overlap ratio is a whole number; its average is
+  `ε_α·b / cos β_b`. It needs the face width (`face_width`).
+- The velocities need the rotational speed of gear 1, `speed_n1` in rpm (GUI *Speed, n1*,
+  headless `--speed`; 0, the default, gives none). They are in m/s, in the transverse plane:
+  `ω = π·n/30`, `v_w = ω·d_w/2000`, `v_n = ω·d_b/2000` (the same for both gears),
+  `v_r = ω·ρ/1000` and `v_g = |v_r1 − v_r2| = K_g·v_w`, largest at A and E and zero at C.
+  Example: the default pair at 1500 rpm gives `v_w` = 1.424 m/s and `v_g` = 0.473 / 0.556 m/s at
+  A / E.
+
+Default pair (m = 1, z = 18/36, x = 0.2/0, b = 0.05): `d_w` = 18.1299/36.2598 mm,
+`c_F` = 0.0910/0.2962 mm, `s_a` = 0.536/0.697 m, `c` = 0.318 m, `j_bn` = 0.100 mm,
+`ζ` at the root −2.395/−1.697, single tooth contact from `d` = 17.737 to 18.893 mm on gear 1,
+`ρ_red` at C 2.176 mm, `φ_j` = 40.6′/20.3′. `tests/test_basic_data.py` checks the values against
+the closed formulas of the clauses above, and `Σl` against a sampled zone of action.
+
+---
+
+## Helical gears
+
+Set the helix angle `β` (GUI *Helix Angle β*, `--helix-angle`, `helix_angle_beta` in
+`config.json`). All gear inputs stay in the **normal plane**, as on the hob: module `m_n`,
+pressure angle `α_n`, profile shift, backlash, addendum, dedendum and the hob tip radius `c`
+are normal values. FGPG draws the **transverse section** (the plane perpendicular to the axis),
+which is what a 2D drawing and a wire-EDM or a CAD sweep use:
+
+- `m_t = m_n / cos β`, `tan α_t = tan α_n / cos β` (ISO 21771-1);
+- radial lengths stay the same (`x·m_n`, `a·m_n`, `d·m_n`), so the tip, root and reference
+  diameters, the centre distance and the working pressure angle follow ISO 21771-1;
+- the backlash `b` thins each flank by `b·m_n/2` in the normal plane, as for a spur gear, by
+  moving the rack in by `b·m_n / (2 sin α_n)` (the same radial infeed in the transverse section);
+- the hob tip round of radius `c·m_n` becomes an **ellipse** in the transverse section (semi-axes
+  `c·m_n` radially and `c·m_n / cos β` along the pitch line). The rack fillet is the envelope of
+  this elliptical tip, so it is not a scaled spur fillet. Undercut is detected the same way as
+  for spur gears, so a pinion that would undercut as a spur gear may be free of undercut as a
+  helical gear (virtual number of teeth `z / cos³ β`).
+
+The output also gives the transverse module and pressure angle, and, when the face width is
+given, the overlap ratio `ε_β = b·sin β / (π·m_n)` and the total contact ratio `ε_γ = ε_α + ε_β`.
+The transverse contact ratio `ε_α` is computed as for a spur gear, in the transverse section. The
+hand of the helix (`helix_hand`, gear 1; gear 2 has the opposite hand) is recorded in the output
+and file name but does not change the section.
+
+The inspection dimensions of a helical gear are the normal tooth thickness, the span `W`
+measured normal to the teeth and the measurement over two balls (see [Inspection dimensions](#inspection-dimensions)).
+
+`Y_F·Y_S` of a helical gear is estimated on its **virtual spur gear** (ISO 6336-3 method B):
+`z_n = z / (cos² β_b · cos β)` teeth of the normal module, cut by the hob in the normal plane,
+with the tip at the same height above the reference circle as the drawn tooth. The load acts at
+the virtual gear's outer point of single tooth contact, one virtual contact ratio
+`ε_αn = ε_α / cos² β_b` below its tip, where `ε_α` is the transverse contact ratio over the drawn
+flanks. The output notes `z_n`; the load diameter given is the virtual gear's.
+
+The mating-optimised fillet is available for helical pairs (see [Mating-optimised fillet](fillets.md#mating-optimised-fillet-mating_optimized)).
+
+**Shaper-cutter fillet.** A helical gear is cut by a helical shaper cutter (normal module and
+pressure angle, `n0` teeth, the same helix angle). In the transverse section the cutter acts as
+a spur cutter with transverse values, and its tip round of normal radius `ρ` becomes an
+**ellipse**: `ρ` radially and `ρ / cos β_s` across, with `tan β_s = tan β · r_s0 / r_0` at the
+radius of the round's centre. The fillet is the envelope of this ellipse through the generating
+mesh. All cutter inputs stay normal: the tip radius factor (default: the hob tip `c`), the
+protuberance (normal; its transverse offset is `δ_n / cos β_b`) and the cutter profile shift.
+`Y_F·Y_S` is again estimated on the virtual spur gear: the transverse fillet is taken to the
+normal section approximately (heights above the reference circle kept, tooth thickness ×
+`cos β` at each radius), and the result is the hob value scaled by the ratio of the two fillets.
+The output notes this.
+
+Helical pair as the default pair (`β = 20°`, all values normal), cut with `n0 = 50`:
+
+| Gear | Rack `Y_F·Y_S` | Shaper `Y_F·Y_S` |
+|---|---|---|
+| Gear 1 | 3.43 | 3.15 (−8 %) |
+| Gear 2 | 3.39 | 3.06 (−10 %) |
+
+**Internal helical pairs.** Give the ring a negative tooth number, as for a spur ring. A helical
+pinion and ring mesh in every transverse plane like a spur internal pair with the transverse
+values, so the pair is drawn, checked (mesh, tip clearance, interference, contact ratio) and
+optimised in the transverse section, and the ring is drawn through its complement as for a spur
+ring. With the default rack model the ring's root round is a circular arc of radius `c·m_n` and
+its tip is rounded like the hob-cut tip of an external helical gear. A shaper-cut ring is
+generated by a helical cutter inside the ring with the elliptical tip described above; the
+mating-optimised method works for both gears. `Y_F·Y_S` is given for the pinion (on its virtual
+spur gear, the path of contact starting where the ring's drawn involute ends) and, as for spur
+rings, not for the ring. The ring is measured between two balls.
+
+Internal pair `z = 28 / −85`, `x = 0.4098 / −0.6678`, `b = 0.065` (`m_n = 1`), pinion `Y_F·Y_S`:
+
+| | Rack fillet | Shaper (`n0 = 50`) | Mating-optimised |
+|---|---|---|---|
+| Spur | 3.32 | 2.90 | 2.49 |
+| Helical, `β = 20°` | 3.28 | 2.88 | 2.39 |
+
+No 3D model is made of a helical gear.
+
+Checked by `fine_gear_profile_generator/tests/test_helical.py`:
+
+- with `β = 0` the elliptical-tip generator reproduces the spur rack fillet within 2 µm, with and
+  without undercut;
+- KHK *Gear Technical Reference*, table 4.8 (normal system, profile-shifted helical pair
+  `m_n = 3`, `β = 30°`, `z = 12/60`): centre distance 125.000 mm, `α_t` 22.79588°, reference,
+  root and tip diameters to 0.001 mm;
+- every drawn flank point (fillet and involute) touches an independently built helical rack
+  during the generating motion and never lies inside it (within 2 µm, including an undercut
+  pinion and a sharp hob tip);
+- the contact, overlap and total contact ratios against their formulas.
+
+`tests/test_helical_root_strength.py` checks `Y_F·Y_S`: the critical section (`s_Fn`, `ρ_F`)
+against the closed ISO 6336-3 formulas for the virtual gear, the load diameter against the
+ISO virtual-gear `d_en`, and that a larger helix angle lowers `Y_F` for the same normal tooth.
+`tests/test_helical_mating_fillet.py` rolls the drawn transverse outlines of a mating-optimised
+helical pair: at `a_w − Δa/2` they first touch on the involutes, at `a_w − 1.5 Δa` the mate
+reaches a fillet; it also checks the normal-section reading against the hob-cut virtual flank.
+`tests/test_helical_shaper_fillet.py` checks the elliptical cutter tip: a vanishing helix angle
+reproduces the spur shaper fillet (with and without undercut), every envelope point lies on the
+moving ellipse, the fillet of a 2 000-tooth cutter lies within 2 µm of the helical rack fillet
+and its `Y_F·Y_S` within 0.6 % for three gears (up to `β = 40°`), and the normal cutter inputs
+are converted to the transverse section consistently.
+`tests/test_helical_internal.py` checks internal helical pairs: a vanishing helix angle gives the
+spur internal pair for all three fillet methods (outline within 0.5 µm, pinion `Y_F·Y_S` within
+0.2 %); the centre distance follows ISO 21771-1; the drawn transverse outlines, rolled together,
+first touch on both involutes; the mating-optimised pair clears at `a_w + Δa/2` and reaches a
+fillet at `a_w + 1.5 Δa`; the pinion's load point matches the ISO virtual-gear `d_en`; and the
+elliptical ring cutter reduces to the spur one and its fillet lies on the moving ellipse.
+
+## Tooth tip, internal gears and warnings
+
+- **Tip round:** the tip round (`e·m`) is exported as a true ARC, tangent to the involute and
+  the tip circle.
+- **Narrow or pointed tips** are corrected automatically, and the change is reported as a
+  warning (orange text in the GUI, `Warning:` lines in headless mode, `gearN_notes` in the
+  run record):
+  - If the tip round does not fit on a narrow tip, its radius is reduced until the two rounds
+    meet on the tooth centre line.
+  - If the flanks cross before the tip circle (a pointed tooth), the tip circle is reduced to
+    the point where they meet, and the tip round is removed. The contact ratio then uses the
+    reduced tip.
+- **Hob edge radius too large:** the rack (hob) tip round `c·m` must fit on the rack tooth tip,
+  `c ≤ (π/2·cos α − 2·d·sin α + b) / (2·(1 − sin α))`, independent of `z` and `x` (0.510 for the
+  defaults, 0.361 at α = 25°). A larger `c` is reduced to this value with a warning; the two root
+  fillets then meet on the space centre line (full round root). For a ring gear the same check
+  applies to the ring's tip round `e`. If the rack would be pointed even with a sharp tip (for
+  example α = 35° with d = 1.25), FGPG stops with an error asking for a smaller dedendum or
+  pressure angle.
+- **Very small gears:** if the root circle diameter `d_f` is not above zero, or the root fillet
+  loops past the tooth centre line (so the outline would overlap the next tooth, as with
+  z = 3 to 6 and a negative profile shift), FGPG stops with an error asking for more teeth or a
+  larger profile shift. A loop of up to 0.01·m is accepted, because it does not show in the
+  drawing (z = 3 at x = 0 crosses by 0.6 µm). `tests/test_robustness.py` sweeps z = 3 to 12 and
+  x = −0.8 to 0.6 for the rack and shaper fillets.
+- **Internal gears** use a negative tooth number for the ring gear, with the signed
+  convention of ISO 21771. The ring tip radius is `m·(|z|/2 − a − x)`.
+  - The contact ratio uses the internal-pair path of contact. Example: z1 = 18 with
+    z2 = −60 at x = 0 gives 1.9361 nominal and 1.6597 over the drawn flanks (see below).
+  - The centre distance is shown as a positive value marked "internal".
+  - Profile-shift combinations that cannot mesh raise a clear error.
+  - The mesh is checked for interference (involute interference, including a ring tip circle
+    inside the ring base circle, and trochoid interference). Any finding sets the mesh status to
+    "Interference" and is reported as a warning (GUI status line, `Warning (mesh):` lines in
+    headless mode, `mesh_warnings` in the run record). The standard pair z1 = 18 with z2 = −60
+    above is flagged: its ring tip reaches just below the pinion base circle, so the nominal
+    contact ratio 1.9361 is too high. A ring shift of x2 = −0.3 (larger ring tip circle) or a
+    24-tooth pinion clears the interference warning, but see the contact ratio over the drawn
+    flanks below.
+  - The pair is also checked for **trimming interference**, which stops the pinion from being
+    put into or taken out of the ring gear in the radial direction. The condition is eq. 5-9
+    and 5-10 of SDP/SI, *Elements of Metric Gear Technology* (KHK's article on internal ring
+    gears gives the same condition):
+    `θ1 + inv αa1 − inv αw − (z2/z1)·(θ2 + inv αa2 − inv αw) ≥ 0`, with
+    `θ1 = asin √((1 − (cos αa1/cos αa2)²) / (1 − (z1/z2)²))`,
+    `θ2 = asin √(((cos αa2/cos αa1)² − 1) / ((z2/z1)² − 1))`, `z1` the pinion and `z2` the
+    ring tooth number (both positive) and `αa1`, `αa2` the pressure angles at the tip circles.
+    When it fails, the pair has to be assembled axially. The running mesh is not affected, so
+    the mesh status stays as it is and a caution is shown instead (GUI warning text
+    `Assembly:`, headless `Warning (assembly):`, `assembly_warnings` in the run record). The
+    caution names the smallest ring tooth number that allows radial assembly with the same
+    profile shifts. Example: a 30-tooth pinion needs at least 47 ring teeth (x = 0), so
+    z = 30 / −45 is flagged and z = 30 / −47 is not. `tests/test_external_references.py`
+    reproduces SDP/SI tables 5-3a and 5-3b (smallest internal gear for a pinion cutter with
+    and without profile shift) with this condition.
+
+## Tip-to-root clearance
+
+Every pair is checked for the radial clearance between each tip and the mating root circle at the
+operating centre distance. Without profile shift it is `(d − a)·m` (0.25·m for the defaults); profile
+shift reduces it by `k·m` with `k = x1 + x2 − y` (see *Tip shortening*). When a tip reaches past the
+mating root circle, the mesh status is "Interference" and a `Tip interference` warning suggests tip
+shortening, a smaller addendum or profile shift, or a larger dedendum. Example: z = 12 / 24 with
+x = 0.8 / 0.8 (k = 0.292) is flagged; with tip shortening on it is not. Internal pairs are checked the
+same way (pinion tip against the ring root, ring tip against the pinion root).
+
+## Contact ratio: nominal and over the drawn flanks
+
+Two contact ratios are shown for every pair (GUI analysis panel, headless output, run record):
+
+- **Nominal** (`contact_ratio`): the usual value from the path of contact between the two tip
+  circles. It assumes involute contact over the whole path.
+- **Over the drawn flanks** (`contact_ratio_drawn_flanks` in the run record; GUI
+  *Contact Ratio (drawn flanks)*): each gear only takes part where its involute is actually
+  drawn, from the start of the involute (SOI, where the root fillet ends) to the tangent point
+  of the tip round. The value is the overlap of the two parts on the line of action divided by
+  the base pitch, so it is never higher than the nominal value. The tip rounds alone make it a
+  little lower, for example 1.4784 instead of 1.5471 for the default pair.
+
+When a tip meets the mating gear outside its drawn involute (below its SOI, or past the base
+circle; for a ring gear past the end of its flank), that part of the path is not involute
+contact and a caution is shown (GUI warning text `Contact:`, headless `Warning (contact):`,
+`contact_warnings` in the run record). The caution does not change the mesh status.
+
+A contact ratio below 1 also gives a caution: the nominal one (for example z = 5 / 30 with x1 = 1.0,
+0.929), or, if only that one is below 1, the one over the drawn flanks (for example an undercut
+pinion z = 8 / 30, x = 0, 0.860).
+
+| Pair (m = 1, defaults) | Nominal | Drawn flanks | Caution |
+|---|---|---|---|
+| z = 18 (x = 0.2) / 36 (x = 0), default | 1.5471 | 1.4784 | no |
+| z = 18 / −60, x = 0 | 1.9361 | 1.6597 | ring tip past the pinion base circle |
+| z = 18 / −60, x2 = −0.3 | 1.8057 | 1.6327 | ring tip below the pinion SOI |
+| z = 24 / −60, x = 0 | 1.9722 | 1.6912 | ring tip below the pinion SOI |
+| z = 12 / 24, x = 0 | 1.5111 | 1.2062 | gear 2 tip past the pinion base circle (undercut pinion) |
+| KHK table 4.3, m = 3, z = 12 / 24, x = 0.6 / 0.36 | 1.3478 | 1.3008 | no |
+
+## Inspection dimensions
+
+Every run also gives the dimensions used to check tooth thickness on a drawing, for the
+tooth thickness FGPG draws (profile shift `x` and backlash factor `b`):
+
+- **Span measurement `W` over `k` teeth** (base tangent length), external gears only.
+  `k` is chosen with KHK's rule `k = z·K(x/z) + 0.5` (halves rounded down, as in the usual
+  tables). If the anvils would then touch the root fillet or the tip round, another `k` is
+  chosen; if none fits, a note says to use the pin measurement. `b` reduces `W` by `b·m`.
+  Span measurement does not apply to an internal gear; the result says so.
+- **Measurement over pins `M`** (external gear) or **between pins** (internal gear). For a
+  spur gear, balls of the same diameter give the same `M`. Odd tooth numbers use the usual
+  `cos(90°/z)` factor. By default the ideal pin is used: it touches the flanks on the circle
+  `d + 2·x·m`. Enter a real pin size to get `M` for that pin. FGPG checks that the pin
+  touches the involute flank, does not sit on the root, and stands out past the tip circle so
+  it can be measured; otherwise a note explains what to change.
+
+Where to find them: the **Inspection Dimensions** panel in the GUI (pin diameters for gear 1
+and gear 2, blank = ideal pin), `span W` and `M` lines in headless mode
+(`--pin-diameter`, `--pin-diameter-2` set the pins), and `gear1_inspection` /
+`gear2_inspection` in the run record. Internal gears use FGPG's signed convention, so a ring
+shift of `+x` in KHK is `-x` here.
+
+**Helical gears.** All inputs are normal-plane values, and:
+
+- the tooth thickness is the normal circular thickness on the reference circle;
+- `W = m_n·cos α_n·(π·(k − 0.5) + z·inv α_t) + 2·x_n·m_n·sin α_n − b·m_n`, measured normal to
+  the teeth (the transverse span of the drawn section times `cos β_b`). The anvils touch where
+  the transverse roll length is `W / (2·cos β_b)`, and `k` is chosen so that this is near the
+  circle `d + 2·x_n·m_n`. With a face width given, a note warns when it is shorter than
+  `W·sin β_b`, the length the anvils need along the teeth;
+- `M` is measured over two **balls** (a pin does not fit a helical space):
+  `inv φ = inv α_t + d_p / (z·m_n·cos α_n) − e_t/d`, `M = d_b / cos φ + d_p` (times
+  `cos(90°/z)` for odd `z`), with the transverse base diameter `d_b`. The ball touches the flank
+  at the transverse roll `tan φ − d_p·cos β_b / d_b`; the ideal ball touches on `d + 2·x_n·m_n`
+  (KHK sizes it from the virtual tooth number instead, which gives a slightly different ball);
+- an internal helical gear is measured **between two balls**:
+  `inv φ = inv α_t + e_t/d − d_p / (|z|·m_n·cos α_n)`, `M = d_b / cos φ − d_p` (times
+  `cos(90°/|z|)` for odd `z`), contact at the transverse roll `tan φ + d_p·cos β_b / d_b`. As for
+  a spur ring, no span `W` is given.
+
+`tests/test_helical_inspection.py` checks the ball measurement in 3D: the flank is built as an
+involute helicoid and the distance from the ball centre to it equals the ball radius (1e-9 mm),
+at the reported contact point, for external gears and for rings (between balls). It also checks `W` against the spur formula on the transverse
+section and the choice of `k`.
+
+`tests/test_inspection.py` checks the formulas against KHK's worked examples (span over 4 teeth
+of z = 24, x = +0.4; ideal pin and over-pin measurement of z = 20; ideal pin and between-pin
+measurement of an internal z = 40). No published example with an odd tooth number, a shifted
+pin case or backlash thinning was found, so those cases are checked by placing the pins on the
+outline FGPG draws and comparing with the formula.
+
+### Tooth thickness limits
+
+Give the upper and lower limit deviations `E_sns` and `E_sni` of the normal tooth thickness on
+the reference cylinder (ISO 21771-1, 9.4), in mm, to get the inspection dimensions at both
+limits (GUI: *Thickness Dev., E_sns* / *E_sni* under each gear; `config.json`:
+`thickness_upper_esns`, `thickness_lower_esni` and `..._esns2`, `..._esni2` for gear 2;
+headless: `--thickness-upper`, `--thickness-lower`, `--thickness-upper-2`,
+`--thickness-lower-2`). Give both limits of a gear or neither; blank (the default) gives no
+range, so nothing else changes.
+
+- The deviations are measured from the nominal thickness `s_n = m_n (π/2 + 2 x tan α_n)`
+  (no backlash): `s_ns = s_n + E_sns`, `s_ni = s_n + E_sni`. They are usually negative.
+- `W` at a limit is `W(b = 0) + E·cos α_n`, over the same `k`; `M` uses the same pin or ball.
+  A deviation acts like the backlash factor `b = −E·cos α_n / m_n`.
+- The generating profile shifts `x_Es = x + E_sns / (2 m_n tan α_n)` and `x_Ei` (9.5) are in the
+  run record.
+- The tooth is still drawn with the backlash factor `b`, which is the deviation
+  `E_sn = −b·m_n / cos α_n`. When that lies outside the limits, a note gives the range of `b`
+  that draws the tooth inside them.
+
+The results are the `span W limits` and `M limits` lines (upper limit first) and
+`thickness_limits` in `gear1_inspection` / `gear2_inspection` of the run record. For a ring,
+a thicker tooth makes `M` between pins smaller.
+
+## Checks against published examples
+
+`fine_gear_profile_generator/tests/test_external_references.py` compares FGPG with worked examples from KHK's Gear
+Technical Reference (tables 4.3, 4.6 and 4.7) and AGMA 918-A93 (tables 2B and 8B): operating
+pressure angle, centre distance, working pitch, tip and root diameters, contact ratio and tooth
+thickness. KHK and AGMA give the profile shift of an internal gear with the opposite sign to
+FGPG. An AGMA tooth thinning Δsn corresponds to a backlash factor b = Δsn·cos α.
+
+KHK shortens the tips of a profile-shifted pair to keep the clearance at 0.25·m. FGPG matches its
+tip diameters (44.840 and 79.400 mm in table 4.3) when tip shortening is switched on, and gives the
+nominal tips (45.600 and 80.160 mm) when it is off, which is the default.

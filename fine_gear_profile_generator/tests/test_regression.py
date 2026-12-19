@@ -46,14 +46,14 @@ DIGITS = 13
 def _pair(z1, x1, z2, x2, module=1.0, alpha=20.0, backlash=0.05, addendum=1.0, dedendum=1.25,
           hob_edge=0.2, tooth_edge=0.1, method="rack_trochoid", method2=None,
           tip_shortening=False, allowance=0.05, seg=(12, 8, 12), helix_angle=0.0,
-          helix_hand="right", face_width=0.0) -> GearPairParameters:
+          helix_hand="right", face_width=0.0, **extra) -> GearPairParameters:
     return GearPairParameters(
         module=module, pressure_angle_deg=alpha, backlash_factor=backlash,
         addendum_factor=addendum, dedendum_factor=dedendum, hob_edge_radius=hob_edge,
         tooth_edge_radius=tooth_edge, driver=GearSpec(z1, x1), driven=GearSpec(z2, x2),
         segmentation=SegmentationSettings(*seg), root_fillet_method=method,
         driven_fillet_method=method2, tip_shortening=tip_shortening, mating_allowance=allowance,
-        helix_angle_deg=helix_angle, helix_hand=helix_hand, face_width=face_width,
+        helix_angle_deg=helix_angle, helix_hand=helix_hand, face_width=face_width, **extra,
     )
 
 
@@ -91,6 +91,19 @@ CASES: Dict[str, GearPairParameters] = {
     "helical_internal_mixed": _pair(28, 0.4098, -85, -0.6678, backlash=0.065,
                                     method="mating_optimized", method2="shaper_trochoid",
                                     helix_angle=20.0, helix_hand="left", face_width=20.0),
+    # Transverse profile modifications (ISO 21771-1, 8.2.2, 8.3.2 to 8.3.4): gear 1 with
+    # tip and root relief, profile slope and crowning; gear 2 with a tip chamfer, root
+    # relief and a negative slope (a chamfer cannot be combined with a tip relief,
+    # a positive slope or crowning).
+    "spur_profile_modifications": _pair(
+        18, 0.2, 36, 0.0,
+        tip_relief=0.01, tip_relief_diameter=19.8, root_relief=0.008, root_relief_diameter=17.6,
+        profile_slope=-0.005, profile_crowning=0.004,
+        driven_tip_chamfer_height=0.15, driven_tip_chamfer_angle_deg=35.0,
+        driven_root_relief=0.006, driven_root_relief_diameter=34.8, driven_profile_slope=-0.005),
+    # Protuberance hob (ISO 21771-1, 8.2.1): pr, alpha_pr and grinding allowance q.
+    "spur_protuberance_hob": _pair(24, 0.2, 48, 0.0, module=2.0, hob_protuberance=0.12,
+                                   hob_protuberance_angle_deg=10.0, hob_allowance=0.08),
 }
 
 
@@ -290,6 +303,16 @@ class RegressionBaselineTest(unittest.TestCase):
         ring = b["internal_shaper"]["gear2"]
         self.assertEqual(ring["root_strength"]["fillet_method"], "shaper_trochoid")
         self.assertTrue(ring["notes"][0].startswith("Cutter trimming interference"), ring["notes"])
+        # The modification cases really carry their modifications.
+        mods = b["spur_profile_modifications"]
+        notes1, notes2 = " ".join(mods["gear1"]["notes"]), " ".join(mods["gear2"]["notes"])
+        for text in ("tip relief", "root relief", "profile slope", "profile crowning"):
+            self.assertIn(text, notes1)
+        for text in ("tip chamfer", "root relief", "profile slope"):
+            self.assertIn(text, notes2)
+        for gear in ("gear1", "gear2"):
+            hob = b["spur_protuberance_hob"][gear]
+            self.assertIn("protuberance hob undercut", " ".join(hob["notes"]))
 
 
 def write_baseline() -> None:
