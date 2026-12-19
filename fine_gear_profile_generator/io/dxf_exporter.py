@@ -10,7 +10,7 @@ import numpy as np
 from ezdxf.layouts import Modelspace
 from ezdxf.math import Vec3
 
-from ..core import projection, transformations
+from ..core import model3d, projection, transformations
 from ..core.models import Arc, GearProfileGeometry, Spline, StructuredToothProfile
 
 DEFAULT_DXF_FILENAME = 'Result_Gear_Pair.dxf'
@@ -222,12 +222,11 @@ def export_pair_sections_to_dxf(working_dir: str, params, result, filename: str)
     """
     if not params.helix_angle_deg:
         return None
-    right = params.helix_hand == 'right'
     section = result.section
     return export_helical_sections_to_dxf(
         working_dir, result.gear1, result.gear2,
         tuple(section.module * abs(g.teeth) / 2 for g in (section.driver, section.driven)),
         params.helix_angle_deg,
-        (right, right if params.driven.teeth < 0 else not right),
+        tuple(model3d.helix_hand(params, g) == 'right' for g in ('driver', 'driven')),
         filename=filename,
     )

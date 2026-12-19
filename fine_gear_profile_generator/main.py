@@ -69,6 +69,11 @@ FIELD_OVERRIDES = (
     ('helix_angle_deg', 'helix_angle'),
     ('helix_hand', 'helix_hand'),
     ('face_width', 'face_width'),
+    ('driven_face_width', 'face_width2'),
+    ('axial_offset', 'axial_offset'),
+    ('driver_bore_diameter', 'bore'),
+    ('driven_bore_diameter', 'bore2'),
+    ('rim_diameter', 'rim_diameter'),
     ('speed_n1', 'speed_n1'),
     ('center_distance', 'center_distance'),
     ('driven_addendum_factor', 'a2'),
@@ -394,6 +399,17 @@ def main(argv: Optional[list[str]] = None) -> None:
         for suffix, gear in (('', 'gear 1'), ('-2', 'gear 2')):
             parser.add_argument(flag + suffix, dest=key + suffix[1:], type=float,
                                 help=f'Headless: {what} of {gear}. ISO 21771-1.')
+    parser.add_argument('--face-width-2', dest='face_width2', type=float,
+                        help='Headless: face width of gear 2 [mm] (default: that of gear 1).')
+    parser.add_argument('--axial-offset', type=float,
+                        help='Headless: axial offset [mm] of the datum face of gear 2 from that of '
+                             'gear 1, towards face II (3D model).')
+    parser.add_argument('--bore', type=float, help='Headless: bore diameter of gear 1 [mm] (0 = none).')
+    parser.add_argument('--bore-2', dest='bore2', type=float,
+                        help='Headless: bore diameter of gear 2 [mm] (0 = none).')
+    parser.add_argument('--rim-diameter', type=float,
+                        help='Headless: outer (rim) diameter of an internal gear [mm] '
+                             '(default: root diameter + 6 m).')
     parser.add_argument('--pressure-angle', type=float,
                         help='Headless: pressure angle alpha [deg] (normal for helical gears).')
     parser.add_argument('--backlash', type=float, help='Headless: backlash factor b.')
@@ -442,6 +458,8 @@ def main(argv: Optional[list[str]] = None) -> None:
         overrides = {'module': args.module, 'z1': args.z1, 'z2': args.z2,
                      'x1': args.x1, 'x2': args.x2, 'helix_angle': args.helix_angle,
                      'helix_hand': args.helix_hand, 'face_width': args.face_width,
+                     'face_width2': args.face_width2, 'axial_offset': args.axial_offset,
+                     'bore': args.bore, 'bore2': args.bore2, 'rim_diameter': args.rim_diameter,
                      'speed_n1': args.speed_n1,
                      'center_distance': args.center_distance,
                      'a2': args.a2, 'd2': args.d2, 'c2': args.c2, 'e2': args.e2,

@@ -30,7 +30,7 @@ from typing import Dict, List, Optional, Tuple
 
 import numpy as np
 
-from . import gear_math
+from . import gear_math, model3d
 from .models import GearPairParameters, StructuredToothProfile
 
 # Rule-of-thumb lower limit of the tooth thickness at the tip, as a factor of
@@ -474,7 +474,7 @@ def pair_basic_data(
                      working_helix_angle_deg=float(np.rad2deg(beta_w)),
                      normal_pitch=float(np.pi * given.module),
                      axial_pitch=float(np.pi * given.module / np.sin(beta)))
-        width = given.face_width or 0.0
+        width = model3d.common_face_width(given)
         if width > 0:
             helix.update(overlap_roll_length=float(width * np.tan(beta_w)),
                          contact_line_max=float(min((u_e - u_a) / np.sin(beta_b),

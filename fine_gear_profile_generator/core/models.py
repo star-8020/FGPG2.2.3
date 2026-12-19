@@ -371,6 +371,168 @@ class ShaperCutterParameters:
             raise ValueError("Shaper cutter protuberance factor must be non-negative.")
 
 
+FLANK_SIDES = ("left", "right")
+
+
+@dataclass
+class FlankLineModification:
+    """Flank line (helix) modifications and twist of one flank (ISO 21771-1, 8.4, 8.5.3).
+
+    Amounts in mm, normal to the involute; lengths along the facewidth in mm
+    from the datum face I (4.3.1).  They belong to the 3D model: the 2D
+    transverse section is the one at the datum face and is not changed by them.
+
+    Attributes:
+        helix_slope: Helix angle modification ``C_H_beta`` (8.4.2), linear over
+            the facewidth: 0 at face I, ``C_H_beta`` at face II (positive takes
+            material off towards face II, negative towards face I; FGPG's sign).
+        crowning: Flank line crowning ``C_beta`` (8.4.3), parabolic from its
+            centre, ``C_beta`` at the farther face.
+        crowning_centre: Distance of the crowning centre from face I; ``None``
+            is the middle of the facewidth.
+        end_relief_I, end_relief_length_I: End relief ``C_beta_I`` over the
+            length ``L_C_beta_I`` from face I (8.4.1), linear.
+        end_relief_II, end_relief_length_II: The same at face II.
+        profile_twist: Twist of the transverse profile ``S_alpha = C_H_alpha_I -
+            C_H_alpha_II`` (8.5.3): the profile slope changes linearly over the
+            facewidth, by ``+S_alpha/2`` at face I and ``-S_alpha/2`` at face II
+            around the profile slope of the gear (ISO leaves the sign open).
+        flank_line_twist: Twist around a flank line ``S_beta = C_H_beta_Na -
+            C_H_beta_Nf`` (8.5.3): the helix slope changes linearly from the root
+            form to the tip form diameter, by ``-S_beta/2`` and ``+S_beta/2``.
+    """
+
+    helix_slope: float = 0.0
+    crowning: float = 0.0
+    crowning_centre: Optional[float] = None
+    end_relief_I: float = 0.0
+    end_relief_length_I: float = 0.0
+    end_relief_II: float = 0.0
+    end_relief_length_II: float = 0.0
+    profile_twist: float = 0.0
+    flank_line_twist: float = 0.0
+
+    # Keys of the parameter files (ISO symbols).
+    KEYS = (("helix_slope", "C_H_beta"), ("crowning", "C_beta"),
+            ("crowning_centre", "b_C_beta"), ("end_relief_I", "C_beta_I"),
+            ("end_relief_length_I", "L_C_beta_I"), ("end_relief_II", "C_beta_II"),
+            ("end_relief_length_II", "L_C_beta_II"), ("profile_twist", "S_alpha"),
+            ("flank_line_twist", "S_beta"))
+
+    @property
+    def is_zero(self) -> bool:
+        return not any((self.helix_slope, self.crowning, self.end_relief_I, self.end_relief_II,
+                        self.profile_twist, self.flank_line_twist))
+
+    def check(self, face_width: float, label: str) -> None:
+        """Raise ``ValueError`` when the values do not fit a facewidth ``face_width`` (mm)."""
+
+        for name, value in (("crowning C_beta", self.crowning),
+                            ("end relief C_beta_I", self.end_relief_I),
+                            ("end relief C_beta_II", self.end_relief_II),
+                            ("end relief length L_C_beta_I", self.end_relief_length_I),
+                            ("end relief length L_C_beta_II", self.end_relief_length_II)):
+            if not value >= 0:
+                raise ValueError(f"{label}: flank line {name} must not be negative (got {value:g}).")
+        for amount, length, face in ((self.end_relief_I, self.end_relief_length_I, "I"),
+                                     (self.end_relief_II, self.end_relief_length_II, "II")):
+            if amount > 0 and not length > 0:
+                raise ValueError(f"{label}: give the length L_C_beta_{face} of the end relief "
+                                 f"C_beta_{face}.")
+        if self.is_zero:
+            return
+        if not face_width > 0:
+            raise ValueError(f"{label}: flank line modifications need the face width.")
+        if self.end_relief_length_I + self.end_relief_length_II > face_width + 1e-12:
+            raise ValueError(f"{label}: the end relief lengths L_C_beta_I + L_C_beta_II "
+                             f"({self.end_relief_length_I + self.end_relief_length_II:g} mm) "
+                             f"exceed the face width {face_width:g} mm.")
+        if self.crowning_centre is not None and not 0 <= self.crowning_centre <= face_width:
+            raise ValueError(f"{label}: the flank line crowning centre ({self.crowning_centre:g} mm "
+                             f"from face I) must lie on the face width 0 to {face_width:g} mm.")
+
+    def amount(self, y, face_width: float, u=0.5):
+        """Modification (mm, normal to the involute, material off) at the distance
+        ``y`` (mm) from face I and the profile position ``u`` (0 at the root form,
+        1 at the tip form diameter, along the length of roll)."""
+
+        y = np.asarray(y, dtype=float)
+        u = np.asarray(u, dtype=float)
+        b = float(face_width)
+        if not b > 0:
+            return np.zeros(np.broadcast(y, u).shape)
+        out = self.helix_slope * y / b
+        if self.crowning:
+            centre = 0.5 * b if self.crowning_centre is None else self.crowning_centre
+            half = max(centre, b - centre)
+            out = out + self.crowning * ((y - centre) / half) ** 2
+        if self.end_relief_I:
+            length = self.end_relief_length_I
+            out = out + self.end_relief_I * np.clip(1 - y / length, 0, None)
+        if self.end_relief_II:
+            length = self.end_relief_length_II
+            out = out + self.end_relief_II * np.clip(1 - (b - y) / length, 0, None)
+        # Twists: a profile slope changing over the facewidth (S_alpha) and a
+        # helix slope changing over the profile (S_beta).
+        out = out + self.profile_twist * (0.5 - y / b) * u
+        out = out + self.flank_line_twist * (u - 0.5) * y / b
+        return out
+
+    def to_dict(self) -> Dict[str, float]:
+        """The values that are set, under their ISO keys."""
+
+        return {key: getattr(self, name) for name, key in self.KEYS
+                if getattr(self, name) not in (None, 0, 0.0)}
+
+    @classmethod
+    def from_dict(cls, values: Dict[str, object]) -> "FlankLineModification":
+        known = dict(cls.KEYS)
+        names = {key: name for name, key in cls.KEYS}
+        out = {}
+        for key, value in (values or {}).items():
+            name = names.get(key, key if key in known else None)
+            if name is None:
+                raise ValueError(f"Unknown flank line modification '{key}'; expected one of "
+                                 f"{', '.join(k for _, k in cls.KEYS)}.")
+            if value is None or (isinstance(value, str) and not value.strip()):
+                continue
+            out[name] = float(value)
+        return cls(**out)
+
+
+def parse_flank_lines(values: object) -> Dict[str, Dict[str, "FlankLineModification"]]:
+    """Flank line modifications from a parameter file.
+
+    ``values`` maps ``gear1`` / ``gear2`` to a mapping of ``left`` / ``right`` /
+    ``both`` to the values of one flank (ISO keys, see
+    :attr:`FlankLineModification.KEYS`); ``both`` applies to the two flanks, and a
+    side given as well replaces ``both`` for that side.
+    """
+
+    out: Dict[str, Dict[str, FlankLineModification]] = {}
+    if not values:
+        return out
+    if not isinstance(values, dict):
+        raise ValueError("Flank line modifications must be a mapping of gear1/gear2 to flanks.")
+    for gear, sides in values.items():
+        if gear not in ("gear1", "gear2"):
+            raise ValueError(f"Flank line modifications: unknown gear '{gear}' (gear1 or gear2).")
+        if not isinstance(sides, dict):
+            raise ValueError(f"Flank line modifications of {gear} must map left/right/both to values.")
+        both = sides.get("both")
+        flanks = {}
+        for side in FLANK_SIDES:
+            given = sides.get(side, both)
+            if given:
+                flanks[side] = FlankLineModification.from_dict(given)
+        unknown = set(sides) - set(FLANK_SIDES) - {"both"}
+        if unknown:
+            raise ValueError(f"Flank line modifications of {gear}: unknown flank "
+                             f"{', '.join(sorted(unknown))} (left, right or both).")
+        out[gear] = flanks
+    return out
+
+
 @dataclass
 class GearPairParameters:
     """Aggregate configuration required to generate a meshing gear pair."""
@@ -403,7 +565,19 @@ class GearPairParameters:
     # normal-plane values, and FGPG draws the transverse section.
     helix_angle_deg: float = 0.0
     helix_hand: str = "right"
-    face_width: float = 0.0  # mm, for the overlap ratio; 0 = not given
+    face_width: float = 0.0  # mm, of gear 1 (and the overlap ratio); 0 = not given
+    # 3D model (see core.model3d).  Face width b2 of gear 2 (None = b1); the
+    # axial offset (mm) of gear 2's datum face from gear 1's, towards face II
+    # (ISO 21771-1, 4.3.1; both datum faces face the same way); bore diameters
+    # (0 = solid); outer (rim) diameter of an internal gear (None = default).
+    driven_face_width: Optional[float] = None
+    axial_offset: float = 0.0
+    driver_bore_diameter: float = 0.0
+    driven_bore_diameter: float = 0.0
+    rim_diameter: Optional[float] = None
+    # Flank line modifications and twist of each flank (ISO 21771-1, 8.4, 8.5.3),
+    # {'gear1' | 'gear2': {'left' | 'right': FlankLineModification}}; for the 3D model.
+    flank_lines: Dict[str, Dict[str, FlankLineModification]] = field(default_factory=dict)
     # Rotational speed n1 of gear 1 in rpm (ISO 21771-1, 5.7.1), for the
     # velocities of the mesh (report only); 0 = not given.
     speed_n1: float = 0.0
@@ -546,6 +720,23 @@ class GearPairParameters:
             raise ValueError(f"Helix hand must be one of {', '.join(HELIX_HANDS)} (got '{self.helix_hand}').")
         if not self.face_width >= 0:
             raise ValueError(f"Face width must not be negative (got {self.face_width:g}).")
+        if self.driven_face_width is not None and not self.driven_face_width >= 0:
+            raise ValueError(f"Face width of gear 2 must not be negative (got {self.driven_face_width:g}); "
+                             "leave it blank to use the face width of gear 1.")
+        for gear, bore in (("gear 1", self.driver_bore_diameter), ("gear 2", self.driven_bore_diameter)):
+            if not bore >= 0:
+                raise ValueError(f"Bore diameter of {gear} must not be negative (got {bore:g}; 0 = none).")
+        if self.rim_diameter is not None and not self.rim_diameter > 0:
+            raise ValueError(f"Rim diameter must be positive (got {self.rim_diameter:g}); "
+                             "leave it blank for the default.")
+        if isinstance(self.flank_lines, dict) and self.flank_lines and not all(
+                isinstance(f, FlankLineModification)
+                for sides in self.flank_lines.values() for f in sides.values()):
+            self.flank_lines = parse_flank_lines(self.flank_lines)
+        for gear_type, label in (("driver", "Gear 1"), ("driven", "Gear 2")):
+            for side in FLANK_SIDES:
+                self.flank_line(gear_type, side).check(self.gear_face_width(gear_type),
+                                                       f"{label} {side} flank")
         if not self.speed_n1 >= 0:
             raise ValueError(f"Speed n1 must not be negative (got {self.speed_n1:g}; 0 = not given).")
         if self.center_distance is not None and not self.center_distance > 0:
@@ -563,6 +754,34 @@ class GearPairParameters:
                 f"Unknown root fillet method '{self.root_fillet_method}'. "
                 f"Expected one of {', '.join(FILLET_METHODS)}."
             )
+
+    def gear_face_width(self, gear_type: str) -> float:
+        """Face width (mm) of ``'driver'`` or ``'driven'``; 0 = not given."""
+
+        if gear_type == 'driven' and self.driven_face_width is not None:
+            return float(self.driven_face_width)
+        return float(self.face_width)
+
+    def bore_diameter(self, gear_type: str) -> float:
+        """Bore diameter (mm) of ``'driver'`` or ``'driven'``; 0 = solid."""
+
+        return float(self.driven_bore_diameter if gear_type == 'driven' else self.driver_bore_diameter)
+
+    def flank_line(self, gear_type: str, side: str) -> FlankLineModification:
+        """Flank line modifications of the ``side`` (``'left'``/``'right'``) flank of a gear."""
+
+        gear = 'gear2' if gear_type == 'driven' else 'gear1'
+        return self.flank_lines.get(gear, {}).get(side) or FlankLineModification()
+
+    def flank_lines_dict(self) -> Dict[str, Dict[str, Dict[str, float]]]:
+        """Flank line modifications as plain values (for parameter files)."""
+
+        out = {}
+        for gear, sides in self.flank_lines.items():
+            flanks = {side: f.to_dict() for side, f in sides.items() if f.to_dict()}
+            if flanks:
+                out[gear] = flanks
+        return out
 
     def rack_factors(self, gear_type: str) -> Tuple[float, float, float, float]:
         """Basic rack ``(a, d, c, e)`` of ``'driver'`` (gear 1) or ``'driven'`` (gear 2).
@@ -714,6 +933,12 @@ class GearPairParameters:
             "HELIX_ANGLE": self.helix_angle_deg,
             "HELIX_HAND": self.helix_hand,
             "FACE_WIDTH": self.face_width,
+            "FACE_WIDTH2": self.driven_face_width,
+            "AXIAL_OFFSET": self.axial_offset,
+            "BORE": self.driver_bore_diameter,
+            "BORE2": self.driven_bore_diameter,
+            "RIM_DIAMETER": self.rim_diameter,
+            "FLANK_LINES": self.flank_lines_dict(),
             "N1": self.speed_n1,
             "CENTER_DISTANCE": self.center_distance,
             "A2": self.driven_addendum_factor,
@@ -782,6 +1007,12 @@ class GearPairParameters:
             helix_angle_deg=float(params.get("HELIX_ANGLE", 0.0)),
             helix_hand=str(params.get("HELIX_HAND", "right")),
             face_width=float(params.get("FACE_WIDTH", 0.0)),
+            driven_face_width=optional_float(params.get("FACE_WIDTH2")),
+            axial_offset=float(params.get("AXIAL_OFFSET") or 0.0),
+            driver_bore_diameter=float(params.get("BORE") or 0.0),
+            driven_bore_diameter=float(params.get("BORE2") or 0.0),
+            rim_diameter=optional_float(params.get("RIM_DIAMETER")),
+            flank_lines=parse_flank_lines(params.get("FLANK_LINES")),
             speed_n1=float(params.get("N1") or 0.0),
             center_distance=optional_float(params.get("CENTER_DISTANCE")),
             driven_addendum_factor=optional_float(params.get("A2")),
