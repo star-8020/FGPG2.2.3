@@ -104,10 +104,12 @@ class ResolvedTooth:
     # involute_theta_end is the tip form circle and edge_angle where the tip
     # circle starts after the chamfer (and its tip round).
     chamfer: Optional[tip_chamfer_generator.TipChamfer] = None
-    # Tip and root relief (ISO 21771-1, 8.3.2) as given, (C_alpha_a, d_Ca,
-    # C_alpha_f, d_Cf) in mm; None without one.  Resolved on the flank by
-    # generate_tooth_profile(), where the root form diameter is known.
-    relief: Optional[Tuple[float, float, float, float]] = None
+    # Tip and root relief (ISO 21771-1, 8.3.2), profile slope (8.3.3) and
+    # profile crowning (8.3.4) as given, (C_alpha_a, d_Ca, C_alpha_f, d_Cf,
+    # C_H_alpha, C_alpha, crowning centre diameter) in mm; None without any.
+    # Resolved on the flank by generate_tooth_profile(), where the root form
+    # diameter is known.
+    relief: Optional[Tuple[float, ...]] = None
 
 
 def resolve_tooth(params: GearPairParameters, gear_type: str) -> ResolvedTooth:
@@ -231,40 +233,45 @@ def _tip_chamfer(params: GearPairParameters, gear_type: str, given_teeth: int, t
 
 def _relief_inputs(params: GearPairParameters, gear_type: str, given_teeth: int,
                    chamfer: Optional[tip_chamfer_generator.TipChamfer],
-                   notes: List[str]) -> Optional[Tuple[float, float, float, float]]:
-    """Tip and root relief of this gear as given (ISO 21771-1, 8.3.2), or ``None``."""
+                   notes: List[str]) -> Optional[Tuple[float, ...]]:
+    """Profile modifications of this gear as given (ISO 21771-1, 8.3.2 to 8.3.4), or ``None``."""
 
     relief = params.profile_relief(gear_type)
-    if relief[0] <= 0 and relief[2] <= 0:
+    slope, crowning, centre = params.profile_modification(gear_type)
+    has_relief = relief[0] > 0 or relief[2] > 0
+    has_mod = slope != 0 or crowning > 0
+    if not has_relief and not has_mod:
         return None
     label = "Gear 1" if gear_type == 'driver' else "Gear 2"
     if given_teeth < 0:
-        notes.append(f"{label}: the tip and root relief are not used for an internal gear.")
+        notes.append(f"{label}: the profile modifications (relief, slope, crowning) are not "
+                     "used for an internal gear.")
         return None
     if 'mating_optimized' in (params.fillet_method_for('driver'),
                               params.fillet_method_for('driven')):
-        raise ValueError("A tip or root relief cannot be combined with the mating-optimised "
-                         "fillet yet: use the rack or shaper-cutter fillet.")
-    if relief[0] > 0 and chamfer is not None:
-        raise ValueError(f"{label}: a tip relief cannot be combined with a tip chamfer yet: "
-                         "use one of them.")
-    return relief
+        raise ValueError("A profile modification (relief, slope or crowning) cannot be combined "
+                         "with the mating-optimised fillet yet: use the rack or shaper-cutter "
+                         "fillet.")
+    if chamfer is not None and (relief[0] > 0 or slope > 0 or crowning > 0):
+        raise ValueError(f"{label}: a tip relief, a positive profile slope or a profile crowning "
+                         "cannot be combined with a tip chamfer yet: use one of them.")
+    return tuple(relief) + (slope, crowning, centre)
 
 
 def _profile_relief(tooth: ResolvedTooth, base_radius: float, roll_start: float,
                     roll_end: float, label: str,
                     notes: List[str]) -> profile_relief_generator.ProfileRelief:
-    """Resolve the relief of a flank from ``roll_start`` to ``roll_end`` (rolls ``tan alpha``)."""
+    """Resolve the modifications of a flank from ``roll_start`` to ``roll_end`` (rolls ``tan alpha``)."""
 
-    tip, d_ca, root, d_cf = tooth.relief
+    tip, d_ca, root, d_cf, slope, crowning, d_crown = tooth.relief
     rb = base_radius
     rho_ff, rho_fa = rb * roll_start, rb * roll_end
     d_ff, d_fa = 2 * rb * np.hypot(1.0, roll_start), 2 * rb * np.hypot(1.0, roll_end)
 
-    def roll(diameter, symbol):
+    def roll(diameter, symbol, what="relief start diameter"):
         if not d_ff < diameter < d_fa:
             raise ValueError(
-                f"{label}: the relief start diameter {symbol} = {diameter:g} mm must lie on the "
+                f"{label}: the {what} {symbol} = {diameter:g} mm must lie on the "
                 f"involute flank, between d_Ff = {d_ff:.4f} mm and d_Fa = {d_fa:.4f} mm.")
         return float(np.sqrt((0.5 * diameter) ** 2 - rb * rb))
 
@@ -273,6 +280,12 @@ def _profile_relief(tooth: ResolvedTooth, base_radius: float, roll_start: float,
     if tip > 0 and root > 0 and rho_cf > rho_ca:
         raise ValueError(f"{label}: the root relief (from d_Cf = {d_cf:g} mm) and the tip relief "
                          f"(from d_Ca = {d_ca:g} mm) overlap: d_Cf must not be above d_Ca.")
+    rho_c = 0.5 * (rho_ff + rho_fa)
+    half = 0.5 * (rho_fa - rho_ff)
+    if crowning > 0:
+        if d_crown > 0:
+            rho_c = roll(d_crown, "d", "profile crowning centre diameter")
+        half = max(rho_c - rho_ff, rho_fa - rho_c)
     parts = []
     if tip > 0:
         parts.append(f"tip relief C_alpha_a = {tip:.4f} mm from d_Ca = {d_ca:.4f} mm "
@@ -280,12 +293,27 @@ def _profile_relief(tooth: ResolvedTooth, base_radius: float, roll_start: float,
     if root > 0:
         parts.append(f"root relief C_alpha_f = {root:.4f} mm from d_Cf = {d_cf:.4f} mm "
                      f"(L_Cf = {rho_cf - rho_ff:.4f} mm to d_Ff = {d_ff:.4f} mm)")
-    notes.append(f"{label}: " + ", ".join(parts) + ", linear along the line of action, "
-                 "transverse (ISO 21771-1, 8.3.2).")
+    if tip > 0 or root > 0:
+        notes.append(f"{label}: " + ", ".join(parts) + ", linear along the line of action, "
+                     "transverse (ISO 21771-1, 8.3.2).")
+    parts = []
+    if slope != 0:
+        towards = "tip" if slope > 0 else "root"
+        parts.append(f"profile slope C_H_alpha = {slope:+.4f} mm (material off towards the "
+                     f"{towards}, linear from d_Ff = {d_ff:.4f} to d_Fa = {d_fa:.4f} mm, 8.3.3)")
+    if crowning > 0:
+        d_c = 2 * float(np.hypot(rb, rho_c))
+        parts.append(f"profile crowning C_alpha = {crowning:.4f} mm (parabolic from d = "
+                     f"{d_c:.4f} mm, C_alpha reached {half:.4f} mm of roll away, 8.3.4)")
+    if parts:
+        notes.append(f"{label}: " + ", ".join(parts) + "; transverse, normal to the involute "
+                     "(ISO 21771-1).")
     return profile_relief_generator.ProfileRelief(
         base_radius=float(rb), start_angle=float(tooth.involute_start_angle),
         tip_amount=float(tip), tip_start=rho_ca, tip_end=rho_fa,
-        root_amount=float(root), root_start=rho_cf, root_end=rho_ff)
+        root_amount=float(root), root_start=rho_cf, root_end=rho_ff,
+        slope_amount=float(slope), crowning_amount=float(crowning),
+        crowning_centre=float(rho_c), crowning_half=float(half))
 
 
 def _protuberance(params: GearPairParameters, gear_type: str, teeth: int, method: str,

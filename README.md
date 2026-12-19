@@ -348,8 +348,41 @@ stays 1.478 and `Y_F·Y_S` of gear 1 goes from 3.589 to 3.611.
 The relief applies to external gears, spur or helical, with the rack, protuberance or shaper
 fillet. It is not used for an internal gear (a note says so). For now it is refused with the
 mating-optimised fillet on either gear, and a tip relief is refused together with a tip chamfer
-(a root relief can be combined with one). Profile crowning and slope modification (8.3.3, 8.3.4)
-are not drawn yet.
+(a root relief can be combined with one). Profile slope and crowning are in the next section.
+
+### Profile slope and profile crowning
+
+A profile slope modification `C_Hα` (ISO 21771-1, 8.3.3) and a profile crowning `C_α` (8.3.4) change
+the whole drawn involute flank, from the root form diameter `d_Ff` to the tip form diameter `d_Fa`.
+Like the relief, the amounts are normal to the involute in the transverse plane and are taken as a
+function of the length of roll; they add to a tip or root relief.
+
+| Key (GUI field, headless flag) | Meaning |
+|---|---|
+| `profile_slope_cha` (*Profile Slope, C_H_alpha*, `--profile-slope`) | `C_Hα` in mm (0 = none, the default). Positive takes material off towards the tip (0 at `d_Ff`, `C_Hα` at `d_Fa`), negative towards the root (`|C_Hα|` at `d_Ff`, 0 at `d_Fa`), linear along the line of action. |
+| `profile_crowning_ca` (*Profile Crowning, C_alpha*, `--profile-crowning`) | `C_α` in mm (0 = none, the default): a parabola in the length of roll from its centre. |
+| `profile_crowning_dca` (*Crowning Centre, d*, `--profile-crowning-diameter`) | Diameter of the crowning centre in mm; 0 (the default) is the middle of the flank's length of roll. `C_α` is reached at the farther end of the flank. |
+
+Gear 2 has its own three values (`profile_slope_cha2`, `profile_crowning_ca2`,
+`profile_crowning_dca2`, flags ending in `-2`). Both modifications only take material off, so the
+tooth gets thinner where they act; the root fillet is turned with the amount at `d_Ff` (as for a
+root relief), so it still meets the flank, and `Y_F·Y_S` is estimated on this drawn root. The tip
+round is drawn tangent to the modified flank. A note gives the amounts and, for the crowning, its
+centre diameter.
+
+The span and pin measurements are taken on the modified flank, since no part of it is left
+unmodified: for a spur gear the anvils and pins are placed on it exactly; for a helical gear the
+modification at the contact point is taken off to first order (the error grows with the square of
+the modification's slope; about 1 µm for `C_Hα = 0.03` mm). A note gives how much smaller `W` and
+`M` are than for the unmodified involute, and the values at the thickness limits move by the same
+amounts. The contact ratio over the drawn flanks still counts the whole flank.
+
+Example: the default pair with `C_α = 0.01` mm and `C_Hα = −0.005` mm on gear 1 gives
+`W` = 7.7136 mm (7.7192 unmodified), `M` = 21.1132 mm (21.1238) and `Y_F·Y_S` 3.648 (3.589).
+
+The same limits as for the relief apply: not for an internal gear (a note says so), refused with
+the mating-optimised fillet, and refused together with a tip chamfer unless the modification is zero
+at `d_Fa` (a negative slope can be combined with a chamfer).
 
 `shaper_cutter_defaults` is used when `root_fillet_method` is `shaper_trochoid`:
 

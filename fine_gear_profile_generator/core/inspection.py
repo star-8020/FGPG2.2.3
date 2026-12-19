@@ -47,8 +47,7 @@ from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Tuple
 
 import numpy as np
-
-from scipy.optimize import brentq
+from scipy.optimize import brentq, minimize_scalar
 
 from . import gear_math, geometry_generator, helical
 from .gear_core import resolve_center_distance
@@ -530,7 +529,26 @@ def inspect_gear(
         notes.append(HELICAL_NOTE if z > 0 else INTERNAL_HELICAL_NOTE)
 
     thickness = tooth_thickness(m, z, alpha_deg, x, b)
-    roll_lo, roll_hi = _involute_roll_range(geometry, section, gear_type)
+    # A profile slope or crowning (ISO 21771-1, 8.3.3, 8.3.4) changes the whole
+    # flank: the anvils and pins touch the modified flank, so W and M take the
+    # modification at the contact point off (to first order in its slope).
+    modification = getattr(geometry.profile, "flank_modification", None)
+    if modification is not None and not modification.whole_flank:
+        modification = None
+    if modification is not None:
+        r0, r1 = geometry.profile.involute_radii
+        roll_lo = float(np.sqrt(max((r0 / rb) ** 2 - 1, 0.0)))
+        roll_hi = float(np.sqrt(max((r1 / rb) ** 2 - 1, 0.0)))
+    else:
+        roll_lo, roll_hi = _involute_roll_range(geometry, section, gear_type)
+
+    def modified(roll: float) -> float:
+        """Profile modification [mm, transverse, normal to the flank] at ``roll``."""
+        if modification is None:
+            return 0.0
+        return float(modification.amount(roll * rb))
+
+    exact = modification is not None and not helix and z > 0
 
     def on_flank(roll: float) -> bool:
         return roll_lo - 1e-9 <= roll <= roll_hi + 1e-9
@@ -544,7 +562,10 @@ def inspect_gear(
         def span_for(k: int) -> Tuple[float, float]:
             w = span_measurement(m, z, alpha_deg, x, b, k, helix)
             # The anvils touch where the transverse roll length is W/(2 cos(beta_b)).
-            return w, w / (db * cos_bb)
+            roll = w / (db * cos_bb)
+            if exact:
+                return _modified_span(modification, z, k, roll_lo * rb, roll_hi * rb)
+            return w - 2 * modified(roll) * cos_bb, roll
 
         if teeth_spanned is not None:
             k = int(teeth_spanned)
@@ -601,6 +622,22 @@ def inspect_gear(
     else:
         centre_r = rb / np.cos(phi)
         roll = np.tan(phi) - dp * cos_bb / db if z > 0 else np.tan(phi) + dp * cos_bb / db
+        pin_shift = 0.0
+        factor = np.cos(np.pi / (2 * zabs)) if zabs % 2 else 1.0
+        if exact:
+            # Spur gear: place the pin on the modified flank.
+            centre, rho = _modified_pin_centre(modification, dp, centre_r, roll_lo * rb,
+                                               roll_hi * rb)
+            pin_shift = centre_r - centre
+            roll = rho / rb
+            measurement = measurement - 2 * pin_shift * factor
+            centre_r = centre
+        elif modification is not None:
+            # Helical: the flanks move by delta along their normals, so the ball centre
+            # moves in by delta / sin(phi) (phi: transverse pressure angle at its centre).
+            pin_shift = modified(roll) / np.sin(phi)
+            measurement = measurement - 2 * pin_shift * factor
+            centre_r = centre_r - pin_shift
         pins = PinResult(dp, ideal, measurement, diameter_at(roll), z < 0, bool(helix))
         sec_spec = section.driver if gear_type == 'driver' else section.driven
         zc, xc, bc, ac, dc, *_ = gear_math.handle_internal_gear_parameters(
@@ -632,8 +669,25 @@ def inspect_gear(
 
     limits = None
     deviations = params.thickness_deviations(gear_type)
+    span_change = 0.0 if span is None else (
+        span_measurement(m, z, alpha_deg, x, b, span.teeth_spanned, helix) - span.span)
+    pin_change = 0.0 if pins is None else (
+        pins.measurement - pin_measurement(m, z, alpha_deg, x, b, pins.pin_diameter, helix))
     if deviations is not None:
-        limits = _thickness_limits(m, z, alpha_deg, x, b, helix, deviations, span, pins, notes)
+        limits = _thickness_limits(m, z, alpha_deg, x, b, helix, deviations, span, pins, notes,
+                                   span_change=span_change, pin_change=pin_change)
+    if modification is not None:
+        parts = []
+        if span is not None:
+            parts.append(f"W by {span_change:.4f} mm")
+        if pins is not None:
+            parts.append(f"M by {-pin_change:.4f} mm")
+        if parts:
+            how = ("measured on the modified flank" if exact else
+                   "first order in the modification's slope")
+            notes.append("With the profile slope / crowning, "
+                         + " and ".join(parts) + " smaller than for the unmodified involute ("
+                         + how + ").")
 
     return InspectionDimensions(teeth=z, tooth_thickness=thickness, span=span, pins=pins,
                                 notes=notes, limits=limits)
@@ -641,7 +695,8 @@ def inspect_gear(
 
 def _thickness_limits(m: float, z: int, alpha_deg: float, x: float, b: float, helix: float,
                       deviations: Tuple[float, float], span: Optional[SpanResult],
-                      pins: Optional[PinResult], notes: List[str]) -> ThicknessLimits:
+                      pins: Optional[PinResult], notes: List[str], span_change: float = 0.0,
+                      pin_change: float = 0.0) -> ThicknessLimits:
     """Inspection dimensions at the limit deviations ``(E_sns, E_sni)`` (ISO 21771-1, 9.4).
 
     A deviation ``E`` of the normal tooth thickness acts like the backlash
@@ -662,11 +717,11 @@ def _thickness_limits(m: float, z: int, alpha_deg: float, x: float, b: float, he
         values[f"shift_{key}"] = float(x + e / (2 * m * np.tan(alpha)))
         if span is not None:
             values[f"span_{key}"] = span_measurement(m, z, alpha_deg, x, backlash(e),
-                                                     span.teeth_spanned, helix)
+                                                     span.teeth_spanned, helix) - span_change
         if pins is not None:
             try:
                 values[f"pin_{key}"] = pin_measurement(m, z, alpha_deg, x, backlash(e),
-                                                       pins.pin_diameter, helix)
+                                                       pins.pin_diameter, helix) + pin_change
             except ValueError as exc:
                 notes.append(f"Pin measurement at E_s{key[0]}: {exc}")
     if values["thickness_lower"] <= 0:
@@ -679,6 +734,65 @@ def _thickness_limits(m: float, z: int, alpha_deg: float, x: float, b: float, he
                      f"factor between {backlash(upper):.4f} and {backlash(lower):.4f} draws it "
                      f"inside them.")
     return ThicknessLimits(upper=upper, lower=lower, drawn=drawn, **values)
+
+
+def _modified_span(modification, z: int, k: int, rho_lo: float,
+                   rho_hi: float) -> Tuple[float, float]:
+    """Span ``W`` over ``k`` teeth of a spur gear with a modified flank, and the
+    contact roll ``tan(alpha_y)``.
+
+    The two outer flanks are symmetric about the line at ``k*pi/z``, and the
+    anvils are parallel to it, so ``W/2`` is the largest distance of the flank
+    from that line (tooth space centred on the x axis, flank at positive angles).
+    """
+
+    half = k * np.pi / z
+
+    def distance(rho):
+        radius, angle = modification.polar(rho)
+        return float(radius * np.sin(half - angle))
+
+    found = minimize_scalar(lambda rho: -distance(rho), bounds=(rho_lo, rho_hi),
+                            method="bounded", options={"xatol": 1e-12})
+    best = max([(distance(rho_lo), rho_lo), (distance(rho_hi), rho_hi),
+                (-found.fun, float(found.x))])
+    rho = best[1]
+    tol = 1e-7 * (rho_hi - rho_lo)
+    if rho <= rho_lo + tol:
+        rho = rho_lo - 10 * tol  # the anvil would sit on the end of the flank, not on it
+    elif rho >= rho_hi - tol:
+        rho = rho_hi + 10 * tol
+    return 2 * best[0], rho / modification.base_radius
+
+
+def _modified_pin_centre(modification, dp: float, guess: float, rho_lo: float,
+                         rho_hi: float) -> Tuple[float, float]:
+    """Radius of the centre of a pin of diameter ``dp`` that touches the modified
+    flank of a spur gear (tooth space centred on the x axis), and the contact
+    roll length ``rho`` [mm]."""
+
+    span = rho_hi - rho_lo
+
+    def nearest(centre):
+        def gap(rho):
+            radius, angle = modification.polar(rho)
+            return float(np.hypot(radius * np.cos(angle) - centre, radius * np.sin(angle)))
+        lo, hi = rho_lo - 0.5 * span, rho_hi + 0.5 * span
+        found = minimize_scalar(gap, bounds=(max(lo, 0.0), hi), method="bounded",
+                                options={"xatol": 1e-13})
+        return float(found.fun), float(found.x)
+
+    def miss(centre):
+        return nearest(centre)[0] - dp / 2
+
+    step = 0.05 * dp
+    lo, hi = guess - step, guess + step
+    while miss(lo) > 0:
+        lo -= step
+    while miss(hi) < 0:
+        hi += step
+    centre = float(brentq(miss, lo, hi, xtol=1e-13))
+    return centre, nearest(centre)[1]
 
 
 def inspect_gear_pair(

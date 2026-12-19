@@ -47,6 +47,9 @@ class StructuredToothProfile:
     # Transverse tip thickness s_aK left by a tip chamfer (ISO 21771-1, 8.2.2),
     # with a sharp chamfer corner; None without a chamfer.
     tip_chamfer_thickness: Optional[float] = None
+    # Profile modification of the flank (core.profile_relief.ProfileRelief:
+    # relief, slope, crowning), None without one.
+    flank_modification: Optional[object] = None
 
 
 @dataclass
@@ -398,6 +401,19 @@ class GearPairParameters:
     driven_tip_relief_diameter: float = 0.0
     driven_root_relief: float = 0.0
     driven_root_relief_diameter: float = 0.0
+    # Profile slope modification C_H_alpha (ISO 21771-1, 8.3.3) and profile crowning
+    # C_alpha (8.3.4), mm, normal to the involute in the transverse plane, over the
+    # whole drawn flank.  Slope: positive takes material off towards the tip (0 at
+    # d_Ff, C_H_alpha at d_Fa), negative towards the root.  Crowning: parabolic in
+    # the length of roll from its centre d_C_alpha (0 = middle of the flank's roll
+    # length), C_alpha at the farther end.  0 (the default): no modification.  Each
+    # gear has its own values.
+    profile_slope: float = 0.0
+    profile_crowning: float = 0.0
+    profile_crowning_diameter: float = 0.0
+    driven_profile_slope: float = 0.0
+    driven_profile_crowning: float = 0.0
+    driven_profile_crowning_diameter: float = 0.0
     # Set by helical.transverse_parameters(): the values above are the
     # transverse section's (spur-equivalent) values.  Not an input.
     transverse: bool = False
@@ -451,6 +467,14 @@ class GearPairParameters:
             self._check_chamfer("gear 2", *self.tip_chamfer('driven'))
         self._check_relief("gear 1", *self.profile_relief('driver'))
         self._check_relief("gear 2", *self.profile_relief('driven'))
+        for gear, (_, crowning, centre) in (("gear 1", self.profile_modification('driver')),
+                                            ("gear 2", self.profile_modification('driven'))):
+            if not crowning >= 0:
+                raise ValueError(f"Profile crowning C_alpha of {gear} must not be negative "
+                                 f"(got {crowning:g}).")
+            if not centre >= 0:
+                raise ValueError(f"Profile crowning centre diameter of {gear} must not be "
+                                 f"negative (got {centre:g}; 0 = middle of the flank).")
         if not self.mating_allowance >= 0:
             raise ValueError(
                 f"Mating fillet allowance must not be negative (got {self.mating_allowance:g})."
@@ -541,6 +565,16 @@ class GearPairParameters:
         else:
             values = (self.tip_relief, self.tip_relief_diameter, self.root_relief,
                       self.root_relief_diameter)
+        return tuple(float(v) for v in values)
+
+    def profile_modification(self, gear_type: str) -> Tuple[float, float, float]:
+        """``(C_H_alpha, C_alpha, d_C_alpha)`` in mm of ``'driver'`` or ``'driven'`` (8.3.3, 8.3.4)."""
+
+        if gear_type == 'driven':
+            values = (self.driven_profile_slope, self.driven_profile_crowning,
+                      self.driven_profile_crowning_diameter)
+        else:
+            values = (self.profile_slope, self.profile_crowning, self.profile_crowning_diameter)
         return tuple(float(v) for v in values)
 
     def tip_chamfer(self, gear_type: str) -> Tuple[float, float]:
@@ -647,6 +681,12 @@ class GearPairParameters:
             "DCA2": self.driven_tip_relief_diameter,
             "CAF2": self.driven_root_relief,
             "DCF2": self.driven_root_relief_diameter,
+            "CHA": self.profile_slope,
+            "CALPHA": self.profile_crowning,
+            "DCALPHA": self.profile_crowning_diameter,
+            "CHA2": self.driven_profile_slope,
+            "CALPHA2": self.driven_profile_crowning,
+            "DCALPHA2": self.driven_profile_crowning_diameter,
         }
 
     @classmethod
@@ -709,6 +749,12 @@ class GearPairParameters:
             driven_tip_relief_diameter=float(params.get("DCA2") or 0.0),
             driven_root_relief=float(params.get("CAF2") or 0.0),
             driven_root_relief_diameter=float(params.get("DCF2") or 0.0),
+            profile_slope=float(params.get("CHA") or 0.0),
+            profile_crowning=float(params.get("CALPHA") or 0.0),
+            profile_crowning_diameter=float(params.get("DCALPHA") or 0.0),
+            driven_profile_slope=float(params.get("CHA2") or 0.0),
+            driven_profile_crowning=float(params.get("CALPHA2") or 0.0),
+            driven_profile_crowning_diameter=float(params.get("DCALPHA2") or 0.0),
         )
 
 

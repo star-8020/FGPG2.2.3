@@ -1,4 +1,5 @@
-"""Tip and root relief of an involute flank (ISO 21771-1, 8.3.2).
+"""Tip and root relief, profile slope and profile crowning of an involute flank
+(ISO 21771-1, 8.3.2 to 8.3.4).
 
 A relief is a continuously increasing removal of material from the transverse
 profile, from a start diameter towards the tip (tip relief ``C_alpha_a``, from
@@ -7,6 +8,13 @@ it grows linearly along the line of action (the roll length
 ``rho = sqrt(r**2 - r_b**2)``) and reaches its amount where the involute flank
 ends: at the tip form diameter ``d_Fa`` for the tip relief and at the root form
 diameter ``d_Ff`` for the root relief.
+
+Profile slope modification ``C_H_alpha`` (8.3.3) runs over the whole flank,
+linear along the line of action: positive takes material off towards the tip
+(0 at ``d_Ff``, ``C_H_alpha`` at ``d_Fa``), negative towards the root.  Profile
+crowning ``C_alpha`` (8.3.4) is a parabola in the length of roll from its
+centre (by default the middle of the flank's roll length), reaching
+``C_alpha`` at the farther end of the flank.  All modifications add up.
 
 The amount is measured normal to the involute, in the transverse plane.  Turning
 an involute about the gear axis by ``delta / r_b`` moves it by ``delta`` along
@@ -39,6 +47,16 @@ class ProfileRelief:
     root_amount: float     # C_alpha_f [mm]
     root_start: float      # roll length of d_Cf [mm]
     root_end: float        # roll length of d_Ff, where C_alpha_f is reached [mm]
+    slope_amount: float = 0.0     # C_H_alpha [mm], signed (8.3.3)
+    crowning_amount: float = 0.0  # C_alpha [mm] (8.3.4)
+    crowning_centre: float = 0.0  # roll length of the crowning centre [mm]
+    crowning_half: float = 1.0    # roll distance at which C_alpha is reached [mm]
+
+    @property
+    def whole_flank(self) -> bool:
+        """True when a slope or crowning changes the whole flank (no unmodified part)."""
+
+        return self.slope_amount != 0 or self.crowning_amount > 0
 
     def amount(self, rho):
         """Relief at roll length ``rho`` [mm], normal to the involute."""
@@ -51,6 +69,13 @@ class ProfileRelief:
         if self.root_amount > 0:
             out = out + np.where(rho < self.root_start, self.root_amount * (self.root_start - rho)
                                  / (self.root_start - self.root_end), 0.0)
+        length = self.tip_end - self.root_end
+        if self.slope_amount > 0:
+            out = out + self.slope_amount * (rho - self.root_end) / length
+        elif self.slope_amount < 0:
+            out = out - self.slope_amount * (self.tip_end - rho) / length
+        if self.crowning_amount > 0:
+            out = out + self.crowning_amount * ((rho - self.crowning_centre) / self.crowning_half) ** 2
         return out
 
     def slope(self, rho):
@@ -64,6 +89,10 @@ class ProfileRelief:
         if self.root_amount > 0:
             out = out - np.where(rho < self.root_start,
                                  self.root_amount / (self.root_start - self.root_end), 0.0)
+        if self.slope_amount != 0:
+            out = out + self.slope_amount / (self.tip_end - self.root_end)
+        if self.crowning_amount > 0:
+            out = out + 2 * self.crowning_amount * (rho - self.crowning_centre) / self.crowning_half ** 2
         return out
 
     def polar(self, rho) -> Tuple[np.ndarray, np.ndarray]:

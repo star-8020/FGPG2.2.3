@@ -44,6 +44,9 @@ SPEC_FIELDS = [
     ("tip_relief_dca", "Tip Relief Start, d_Ca", "[mm] diameter"),
     ("root_relief_caf", "Root Relief, C_alpha_f", "[mm] (0 = none)"),
     ("root_relief_dcf", "Root Relief Start, d_Cf", "[mm] diameter"),
+    ("profile_slope_cha", "Profile Slope, C_H_alpha", "[mm] (+ = tip, 0 = none)"),
+    ("profile_crowning_ca", "Profile Crowning, C_alpha", "[mm] (0 = none)"),
+    ("profile_crowning_dca", "Crowning Centre, d", "[mm] (0 = middle)"),
 ]
 
 HELIX_HAND_LABEL = "Helix Hand (gear 1) ="
@@ -68,6 +71,9 @@ MATING_FIELDS = [
     ("tip_relief_dca2", "Tip Relief Start, d_Ca2", "[mm] diameter"),
     ("root_relief_caf2", "Root Relief, C_alpha_f2", "[mm] (0 = none)"),
     ("root_relief_dcf2", "Root Relief Start, d_Cf2", "[mm] diameter"),
+    ("profile_slope_cha2", "Profile Slope, C_H_alpha2", "[mm] (+ = tip, 0 = none)"),
+    ("profile_crowning_ca2", "Profile Crowning, C_alpha2", "[mm] (0 = none)"),
+    ("profile_crowning_dca2", "Crowning Centre 2, d", "[mm] (0 = middle)"),
 ]
 
 SHAPER_FIELDS = [
@@ -499,6 +505,13 @@ class GearApp(tk.Tk):
                 driven_tip_relief_diameter=float(self.vars['tip_relief_dca2'].get() or 0),
                 driven_root_relief=float(self.vars['root_relief_caf2'].get() or 0),
                 driven_root_relief_diameter=float(self.vars['root_relief_dcf2'].get() or 0),
+                profile_slope=float(self.vars['profile_slope_cha'].get() or 0),
+                profile_crowning=float(self.vars['profile_crowning_ca'].get() or 0),
+                profile_crowning_diameter=float(self.vars['profile_crowning_dca'].get() or 0),
+                driven_profile_slope=float(self.vars['profile_slope_cha2'].get() or 0),
+                driven_profile_crowning=float(self.vars['profile_crowning_ca2'].get() or 0),
+                driven_profile_crowning_diameter=float(
+                    self.vars['profile_crowning_dca2'].get() or 0),
             )
             return params
         except (ValueError, KeyError) as error:

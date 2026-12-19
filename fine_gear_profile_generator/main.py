@@ -96,6 +96,12 @@ FIELD_OVERRIDES = (
     ('driven_tip_relief_diameter', 'tip_relief_d2'),
     ('driven_root_relief', 'root_relief2'),
     ('driven_root_relief_diameter', 'root_relief_d2'),
+    ('profile_slope', 'profile_slope'),
+    ('profile_crowning', 'profile_crowning'),
+    ('profile_crowning_diameter', 'profile_crowning_d'),
+    ('driven_profile_slope', 'profile_slope2'),
+    ('driven_profile_crowning', 'profile_crowning2'),
+    ('driven_profile_crowning_diameter', 'profile_crowning_d2'),
     ('driven_fillet_method', 'fillet_method_2'),
     ('mating_allowance', 'mating_allowance'),
 )
@@ -361,6 +367,16 @@ def main(argv: Optional[list[str]] = None) -> None:
         for suffix, gear in (('', 'gear 1'), ('-2', 'gear 2')):
             parser.add_argument(flag + suffix, dest=key + suffix[1:], type=float,
                                 help=f'Headless: {what} of {gear}. ISO 21771-1, 8.3.2.')
+    for flag, key, what in (('--profile-slope', 'profile_slope',
+                             'profile slope modification C_H_alpha [mm] (+ = less material '
+                             'towards the tip, 8.3.3)'),
+                            ('--profile-crowning', 'profile_crowning',
+                             'profile crowning C_alpha [mm] (8.3.4)'),
+                            ('--profile-crowning-diameter', 'profile_crowning_d',
+                             'diameter of the crowning centre [mm] (0 = middle of the flank)')):
+        for suffix, gear in (('', 'gear 1'), ('-2', 'gear 2')):
+            parser.add_argument(flag + suffix, dest=key + suffix[1:], type=float,
+                                help=f'Headless: {what} of {gear}. ISO 21771-1.')
     parser.add_argument('--pressure-angle', type=float,
                         help='Headless: pressure angle alpha [deg] (normal for helical gears).')
     parser.add_argument('--backlash', type=float, help='Headless: backlash factor b.')
@@ -423,6 +439,12 @@ def main(argv: Optional[list[str]] = None) -> None:
                      'tip_relief_d2': args.tip_relief_d2,
                      'root_relief2': args.root_relief2,
                      'root_relief_d2': args.root_relief_d2,
+                     'profile_slope': args.profile_slope,
+                     'profile_crowning': args.profile_crowning,
+                     'profile_crowning_d': args.profile_crowning_d,
+                     'profile_slope2': args.profile_slope2,
+                     'profile_crowning2': args.profile_crowning2,
+                     'profile_crowning_d2': args.profile_crowning_d2,
                      'pressure_angle': args.pressure_angle,
                      'backlash': args.backlash, 'a': args.a, 'd': args.d, 'c': args.c,
                      'e': args.e, 'mating_allowance': args.mating_allowance,
