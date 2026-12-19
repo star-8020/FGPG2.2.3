@@ -76,6 +76,15 @@ FALLBACK_DEFAULTS = {
     'tip_relief_dca2': 0.0,
     'root_relief_caf2': 0.0,
     'root_relief_dcf2': 0.0,
+    # Profile slope C_H_alpha and profile crowning C_alpha (ISO 21771-1, 8.3.3,
+    # 8.3.4) in mm, crowning centre diameter in mm (0 = middle of the flank); each
+    # gear has its own values.
+    'profile_slope_cha': 0.0,
+    'profile_crowning_ca': 0.0,
+    'profile_crowning_dca': 0.0,
+    'profile_slope_cha2': 0.0,
+    'profile_crowning_ca2': 0.0,
+    'profile_crowning_dca2': 0.0,
     'working_directory': './result/',
 }
 
@@ -231,6 +240,12 @@ def get_default_gear_pair_parameters(config_data: Dict[str, object] | None = Non
         driven_tip_relief_diameter=float(defaults.get('tip_relief_dca2') or 0.0),
         driven_root_relief=float(defaults.get('root_relief_caf2') or 0.0),
         driven_root_relief_diameter=float(defaults.get('root_relief_dcf2') or 0.0),
+        profile_slope=float(defaults.get('profile_slope_cha') or 0.0),
+        profile_crowning=float(defaults.get('profile_crowning_ca') or 0.0),
+        profile_crowning_diameter=float(defaults.get('profile_crowning_dca') or 0.0),
+        driven_profile_slope=float(defaults.get('profile_slope_cha2') or 0.0),
+        driven_profile_crowning=float(defaults.get('profile_crowning_ca2') or 0.0),
+        driven_profile_crowning_diameter=float(defaults.get('profile_crowning_dca2') or 0.0),
         center_x=float(defaults.get('x_0', FALLBACK_DEFAULTS['x_0'])),
         center_y=float(defaults.get('y_0', FALLBACK_DEFAULTS['y_0'])),
     )

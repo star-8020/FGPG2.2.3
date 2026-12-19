@@ -201,26 +201,30 @@ def generate_tooth_profile(
         label = "Gear 1" if gear_type == 'driver' else "Gear 2"
         relief = _profile_relief(tooth, base_radius, involute_theta_start, involute_theta_end,
                                  label, notes)
-        if relief.root_amount > 0:
+        root_turn = float(relief.amount(relief.root_end))
+        if root_turn > 0:
             # The tool that relieves the root generates the fillet turned with it, so
             # the fillet still meets the relieved flank.
-            turn = relief.root_amount / base_radius
+            turn = root_turn / base_radius
             cos_t, sin_t = np.cos(turn), np.sin(turn)
             root1_vertices = [(float(cos_t * x - sin_t * y), float(sin_t * x + cos_t * y))
                               for x, y in root1_vertices]
             root_end_angle = float(root_end_angle + turn)
-        if relief.tip_amount > 0:
+        if relief.tip_amount > 0 or relief.whole_flank:
             if edge_radius > 0:
-                # The tip round is tangent to the relieved flank and the tip circle.
-                rho, centre = relief.tip_round(relief.tip_start * (1 + 1e-9), tip_radius,
-                                               edge_radius)
+                # The tip round is tangent to the modified flank and the tip circle.
+                low = relief.tip_start if relief.tip_amount > 0 else 0.5 * (
+                    relief.root_end + relief.tip_end)
+                rho, centre = relief.tip_round(low * (1 + 1e-9), tip_radius, edge_radius)
                 flank_end = rho / base_radius
                 edge_angle = float(np.arctan2(centre[1], centre[0]))
             else:
-                edge_angle = float(edge_angle + relief.tip_amount / base_radius)
+                edge_angle = float(edge_angle + relief.amount(relief.tip_end) / base_radius)
             if edge_angle > mid_angle:
+                what = (f"tip relief C_alpha_a = {relief.tip_amount:g} mm" if relief.tip_amount > 0
+                        else "profile modification")
                 raise ValueError(
-                    f"{label}: the tip relief C_alpha_a = {relief.tip_amount:g} mm makes the "
+                    f"{label}: the {what} makes the "
                     "tooth tip pointed: make it smaller or the tip round smaller.")
         flank1_vertices = relief.flank(base_radius * involute_theta_start,
                                        base_radius * flank_end, params.segmentation.involute)
@@ -341,6 +345,7 @@ def generate_tooth_profile(
                                                 involute_radii=involute_radii)
     if tooth.chamfer is not None:
         structured_profile.tip_chamfer_thickness = float(tooth.chamfer.tip_thickness)
+    structured_profile.flank_modification = relief
     if ring_mating is not None:
         if ring_mating.full_root_radius:
             structured_profile.root_radius = ring_mating.root_radius
