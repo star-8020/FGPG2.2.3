@@ -642,6 +642,17 @@ transverse section that is drawn, so they hold for spur and helical pairs.
 | Backlash: normal, transverse, circumferential, radial | `j_bn`, `j_bt`, `j_wt`, `j_r` | 5.6 |
 | Sliding factor at the ends of the path of contact | `K_g` (A, E) | 5.7.6 |
 | Specific sliding at the active root and tip of each gear | `ζ` | 5.7.7 |
+| Tooth depth, addendum, dedendum of the drawn tooth; working depth | `h`, `h_a`, `h_f`; `h_w` | 4.7, 5.3.7 |
+| Lowest and highest point of single tooth contact (points B and D) | `d` at B, D | 5.5.6 |
+| Addendum and dedendum path of contact of the pinion | `g_a1` (C to E), `g_f1` (A to C) | 5.5.6 |
+| Transverse radius of curvature (= length of roll) at A, B, C, D, E | `ρ_t` | 4.4.10, 5.5.7 |
+| Length of roll at `d_Ff` and `d_Fa`, length of the drawn involute | `L_Ff`, `L_Fa`, `L_yt` | 4.4.10, 4.4.11 |
+| Equivalent radius of curvature at B, C, D in the normal plane | `ρ_red` | 4.9, 7.4 |
+| Transverse pitch and transverse base pitch | `p_t`, `p_bt` | 4.5 |
+| Angular backlash of each gear | `φ_j` | 5.6.6 |
+| Tip thickness with a tip chamfer | `s_aK` | 8.2.2, 9.10 |
+| Helical: base and working helix angle, normal and axial pitch, lead | `β_b`, `β_w`, `p_n`, `p_x`, `p_z` | 4.4.6, 4.4.7, 4.5, 5.3.6 |
+| Helical with a face width: overlap roll length, longest contact line, least and greatest sum of the contact lines | `g_β`, `l_max`, `Σl` | 5.5.9.4, 5.5.10 |
 
 Notes:
 
@@ -658,11 +669,27 @@ Notes:
   note when `s_an < 0.2·m_n` (a common guideline; 0.4·m_n is usual for case-hardened teeth).
 - `ζ` is negative at the root and positive at the tip. At the base circle it is infinite and
   shown as `inf`.
+- The points A to E lie on the path of contact over the drawn flanks: A where the gear's active
+  tip meets the line of action, E at the pinion's active tip (the pinion is the external gear),
+  B one transverse base pitch from E and D one from A. B and D are given only when the contact
+  ratio over the drawn flanks lies between 1 and 2; otherwise they are shown as `-`. The highest
+  point of single tooth contact is the load point of `Y_F·Y_S`. When the pitch point C lies
+  outside the path of contact, `g_f1` (or `g_a1`) is negative.
+- The radius of curvature of each flank is the transverse length of roll at that point. Its
+  normal value is `ρ_t / cos β_b` (4.9), and the equivalent radius
+  `1/ρ_red = 1/ρ_1n + 1/ρ_2n` (a ring flank is concave, so its term is negative) is the radius
+  Hertzian contact stress is worked out with.
+- The angular backlash is `φ_j = 2·j_wt / d_w` (shown in arc minutes), the same as
+  `2·j_bn / (m_n·z·cos α_n)`.
+- With a tip chamfer the thin-tip note uses `s_aK`, as 9.10 asks.
+- `Σl` changes as the teeth roll unless the overlap ratio is a whole number; its average is
+  `ε_α·b / cos β_b`. It needs the face width (`face_width`).
 
 Default pair (m = 1, z = 18/36, x = 0.2/0, b = 0.05): `d_w` = 18.1299/36.2598 mm,
 `c_F` = 0.0910/0.2962 mm, `s_a` = 0.536/0.697 m, `c` = 0.318 m, `j_bn` = 0.100 mm,
-`ζ` at the root −2.395/−1.697. `tests/test_basic_data.py` checks the values against the closed
-formulas of the clauses above.
+`ζ` at the root −2.395/−1.697, single tooth contact from `d` = 17.737 to 18.893 mm on gear 1,
+`ρ_red` at C 2.176 mm, `φ_j` = 40.6′/20.3′. `tests/test_basic_data.py` checks the values against
+the closed formulas of the clauses above, and `Σl` against a sampled zone of action.
 
 ---
 

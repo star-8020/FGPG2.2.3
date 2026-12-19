@@ -14,7 +14,13 @@ circle is the inner and the root circle the outer circle.
 ISO 21771-1:2024 clauses: 4.6 (diameters), 5.3.5 (working pitch diameters),
 5.3.8 (tip clearance), 5.5.5 (form over dimension), 5.5.6 (path of contact),
 5.6 (backlash), 5.7.6 (sliding factor), 5.7.7 (specific sliding), 9.7 (tip and
-root form diameters), 9.10 (tooth thickness at the tip).
+root form diameters), 9.10 (tooth thickness at the tip); and 4.4.6 to 4.4.11
+(lead, base helix angle, length of roll, length of the involute), 4.5
+(pitches), 4.7 (tooth depth), 5.3.6 (working helix angle), 5.3.7 (working
+depth), 5.5.6 (points A to E of the path of contact, addendum and dedendum
+paths), 5.5.7 and 4.9 (radii of curvature), 7.4 (equivalent radius of
+curvature), 5.5.9.4 (overlap roll length), 5.5.10 (contact lines) and 5.6.6
+(angular backlash).
 """
 
 from __future__ import annotations
@@ -57,6 +63,25 @@ class GearBasicData:
     notes: List[str] = field(default_factory=list)
     # x_E = x - b / (2 sin alpha_n) (ISO 21771-1, 9.6): the tool infeed of the backlash.
     generating_shift: float = 0.0
+    # s_aK: transverse tip thickness left by a tip chamfer (8.2.2), None without one.
+    tip_thickness_chamfered: Optional[float] = None
+    # Tooth depth h, addendum h_a, dedendum h_f of the drawn tooth (4.7).
+    tooth_depth: float = 0.0
+    addendum: float = 0.0
+    dedendum: float = 0.0
+    # Diameters of the lowest and highest point of single tooth contact (5.5.6:
+    # B and D); None unless 1 <= contact ratio over the active flanks < 2.
+    single_contact_low: Optional[float] = None
+    single_contact_high: Optional[float] = None
+    # Transverse radius of curvature (= length of roll, 4.4.10, 5.5.7) at the
+    # points A, B, C, D, E of the path of contact (B and D may be None).
+    curvature_points: Dict[str, Optional[float]] = field(default_factory=dict)
+    # Length of roll at d_Ff and d_Fa and the length of the drawn involute (4.4.10, 4.4.11).
+    roll_root_form: float = 0.0
+    roll_tip_form: float = 0.0
+    involute_length: float = 0.0
+    # Lead p_z of a helical gear (4.4.6), None for a spur gear.
+    lead: Optional[float] = None
 
     @property
     def is_internal(self) -> bool:
@@ -95,8 +120,24 @@ class GearBasicData:
         if helical:
             thickness = (f"s_at = {self.tip_thickness:.4f} mm, "
                          f"s_an = {self.tip_thickness_normal:.4f} mm")
+        if self.tip_thickness_chamfered is not None:
+            thickness += f" (s_aK = {self.tip_thickness_chamfered:.4f} mm with the tip chamfer)"
         out.append(f"{thickness} ({self.tip_thickness_normal / module:.3f} m), "
                    f"tip clearance c = {self.tip_clearance:.4f} mm ({self.tip_clearance / module:.3f} m)")
+        single = "no single tooth contact range (contact ratio not between 1 and 2)"
+        if self.single_contact_low is not None:
+            single = (f"single tooth contact: lowest point d = {self.single_contact_low:.4f}, "
+                      f"highest point d = {self.single_contact_high:.4f} mm")
+        out.append(f"h = {self.tooth_depth:.4f}, h_a = {self.addendum:.4f}, "
+                   f"h_f = {self.dedendum:.4f} mm, {single}")
+
+        def mm(value):
+            return "-" if value is None else f"{value:.4f}"
+        rho = "/".join(mm(self.curvature_points.get(k)) for k in "ABCDE")
+        out.append(f"radius of curvature rho_t at A/B/C/D/E = {rho} mm; involute L_Ff = "
+                   f"{self.roll_root_form:.4f}, L_Fa = {self.roll_tip_form:.4f} mm (roll), "
+                   f"length L_yt = {self.involute_length:.4f} mm"
+                   + ("" if self.lead is None else f"; lead p_z = {self.lead:.4f} mm"))
 
         def zeta(value):
             return "inf (base circle)" if value is None else f"{value:.3f}"
@@ -122,6 +163,17 @@ class GearBasicData:
             "tip_clearance_mm": self.tip_clearance,
             "specific_sliding_root": self.specific_sliding_root,
             "specific_sliding_tip": self.specific_sliding_tip,
+            "tip_thickness_chamfered_s_aK_mm": self.tip_thickness_chamfered,
+            "tooth_depth_h_mm": self.tooth_depth,
+            "addendum_h_a_mm": self.addendum,
+            "dedendum_h_f_mm": self.dedendum,
+            "single_tooth_contact_low_diameter_mm": self.single_contact_low,
+            "single_tooth_contact_high_diameter_mm": self.single_contact_high,
+            "radius_of_curvature_transverse_mm": dict(self.curvature_points),
+            "roll_length_at_root_form_mm": self.roll_root_form,
+            "roll_length_at_tip_form_mm": self.roll_tip_form,
+            "involute_length_L_yt_mm": self.involute_length,
+            "lead_p_z_mm": self.lead,
             "notes": list(self.notes),
         }
 
@@ -138,8 +190,47 @@ class MeshBasicData:
     backlash_radial: float  # j_r
     sliding_factor_a: float  # K_g at A (pinion root)
     sliding_factor_e: float  # K_g at E (pinion tip)
+    addendum_path: float = 0.0  # g_a1 = CE (pinion addendum path, gear dedendum path)
+    dedendum_path: float = 0.0  # g_f1 = AC
+    transverse_pitch: float = 0.0  # p_t on the reference circle
+    base_pitch: float = 0.0  # p_bt
+    working_depth: float = 0.0  # h_w
+    angular_backlash_deg: Tuple[float, float] = (0.0, 0.0)  # phi_j1, phi_j2
+    # Equivalent radius of curvature in the normal plane at B, C, D (7.4;
+    # transverse for a spur gear); B and D None without single tooth contact.
+    equivalent_curvature: Dict[str, Optional[float]] = field(default_factory=dict)
+    # Helical pairs only (None for spur gears).
+    base_helix_angle_deg: Optional[float] = None  # beta_b
+    working_helix_angle_deg: Optional[float] = None  # beta_w (pinion)
+    normal_pitch: Optional[float] = None  # p_n
+    axial_pitch: Optional[float] = None  # p_x
+    # With a face width: overlap roll length g_beta, longest single contact
+    # line l_max, and the least and greatest sum of the contact lines.
+    overlap_roll_length: Optional[float] = None
+    contact_line_max: Optional[float] = None
+    contact_lines_sum: Optional[Tuple[float, float]] = None
 
     def lines(self) -> List[str]:
+        def mm(value):
+            return "-" if value is None else f"{value:.4f}"
+        rho = "/".join(mm(self.equivalent_curvature.get(k)) for k in "BCD")
+        extra = [
+            f"addendum path of the pinion (external gear) g_a1 (C to E) = {self.addendum_path:.4f}, dedendum path "
+            f"g_f1 (A to C) = {self.dedendum_path:.4f} mm; p_t = {self.transverse_pitch:.4f}, "
+            f"p_bt = {self.base_pitch:.4f} mm; working depth h_w = {self.working_depth:.4f} mm",
+            f"angular backlash phi_j1 = {self.angular_backlash_deg[0] * 60:.3f}', "
+            f"phi_j2 = {self.angular_backlash_deg[1] * 60:.3f}' (arc minutes); "
+            f"equivalent radius of curvature rho_red at B/C/D = {rho} mm (normal plane)",
+        ]
+        if self.base_helix_angle_deg is not None:
+            helix = (f"beta_b = {self.base_helix_angle_deg:.4f} deg, beta_w = "
+                     f"{self.working_helix_angle_deg:.4f} deg, p_n = {self.normal_pitch:.4f}, "
+                     f"p_x = {self.axial_pitch:.4f} mm")
+            if self.contact_lines_sum is not None:
+                helix += (f"; g_beta = {self.overlap_roll_length:.4f}, l_max = "
+                          f"{self.contact_line_max:.4f}, sum of contact lines "
+                          f"{self.contact_lines_sum[0]:.4f} to {self.contact_lines_sum[1]:.4f} mm")
+            extra.append(helix)
         return [
             f"alpha_wt = {self.working_pressure_angle_deg:.4f} deg, "
             f"path of contact g_alpha = {self.path_of_contact:.4f} mm",
@@ -147,7 +238,7 @@ class MeshBasicData:
             f"j_wt = {self.backlash_circumferential:.4f}, j_r = {self.backlash_radial:.4f} mm "
             f"(from the backlash factor, at a_w)",
             f"sliding factor K_g = {self.sliding_factor_a:.3f} at A, {self.sliding_factor_e:.3f} at E",
-        ]
+        ] + extra
 
     def to_dict(self) -> Dict[str, object]:
         return {
@@ -159,6 +250,21 @@ class MeshBasicData:
             "backlash_radial_j_r_mm": self.backlash_radial,
             "sliding_factor_at_A": self.sliding_factor_a,
             "sliding_factor_at_E": self.sliding_factor_e,
+            "addendum_path_g_a1_mm": self.addendum_path,
+            "dedendum_path_g_f1_mm": self.dedendum_path,
+            "transverse_pitch_p_t_mm": self.transverse_pitch,
+            "transverse_base_pitch_p_bt_mm": self.base_pitch,
+            "working_depth_h_w_mm": self.working_depth,
+            "angular_backlash_deg": list(self.angular_backlash_deg),
+            "equivalent_radius_of_curvature_normal_mm": dict(self.equivalent_curvature),
+            "base_helix_angle_deg": self.base_helix_angle_deg,
+            "working_helix_angle_deg": self.working_helix_angle_deg,
+            "normal_pitch_p_n_mm": self.normal_pitch,
+            "axial_pitch_p_x_mm": self.axial_pitch,
+            "overlap_roll_length_g_beta_mm": self.overlap_roll_length,
+            "contact_line_max_mm": self.contact_line_max,
+            "contact_lines_sum_min_max_mm": (None if self.contact_lines_sum is None
+                                             else list(self.contact_lines_sum)),
         }
 
 
@@ -305,6 +411,61 @@ def pair_basic_data(
         sliding_factor_e=sliding_factor(u_e),
     )
 
+    # Points of the path of contact (5.5.6) as positions u on the line of action.
+    p_bt = float(np.pi * m * np.cos(alpha))
+    u_c = float(rb[pi] * np.tan(alpha_w))
+    ratio_active = (u_e - u_a) / p_bt
+    single = 1 - 1e-12 <= ratio_active < 2
+    points = {"A": u_a, "B": u_e - p_bt if single else None, "C": u_c,
+              "D": u_a + p_bt if single else None, "E": u_e}
+
+    def rho_of(i, u):  # transverse radius of curvature of gear i at u (= its length of roll)
+        if u is None:
+            return None
+        return float(u) if i == pi else float(mate_rho(u))
+
+    def diameter_at(i, u):
+        return 2 * float(np.hypot(rb[i], rho_of(i, u)))
+
+    def equivalent(u):  # 7.4: 1/rho_red = 1/rho_1 + 1/rho_2 (ring concave), normal plane
+        if u is None:
+            return None
+        r1, r2 = u, mate_rho(u)
+        if r1 <= 1e-12 or r2 <= 1e-12:
+            return None
+        inv_rho = 1 / r1 + (-1 / r2 if internal else 1 / r2)
+        return float(1 / inv_rho / cos_beta_b) if inv_rho > 0 else None
+
+    alpha_n = np.deg2rad(given.pressure_angle_deg)
+    helical = bool(given.helix_angle_deg)
+    beta_b = float(np.arcsin(np.sin(beta) * np.cos(alpha_n)))
+    helix = {}
+    if helical:
+        beta_w = float(np.arctan(np.tan(beta_b) * rw[pi] / rb[pi]))
+        helix = dict(base_helix_angle_deg=float(np.rad2deg(beta_b)),
+                     working_helix_angle_deg=float(np.rad2deg(beta_w)),
+                     normal_pitch=float(np.pi * given.module),
+                     axial_pitch=float(np.pi * given.module / np.sin(beta)))
+        width = given.face_width or 0.0
+        if width > 0:
+            helix.update(overlap_roll_length=float(width * np.tan(beta_w)),
+                         contact_line_max=float(min((u_e - u_a) / np.sin(beta_b),
+                                                    width / np.cos(beta_b))),
+                         contact_lines_sum=contact_line_sum_range(u_e - u_a, width, beta_b, p_bt))
+    if internal:
+        working_depth = tips[pi] - tips[gi] + a_w
+    else:
+        working_depth = tips[0] + tips[1] - a_w
+    mesh.addendum_path = float(u_e - u_c)
+    mesh.dedendum_path = float(u_c - u_a)
+    mesh.transverse_pitch = float(np.pi * m)
+    mesh.base_pitch = p_bt
+    mesh.working_depth = float(working_depth)
+    mesh.angular_backlash_deg = tuple(float(np.rad2deg(2 * j_wt / (2 * rw[i]))) for i in range(2))
+    mesh.equivalent_curvature = {k: equivalent(points[k]) for k in "BCD"}
+    for key, value in helix.items():
+        setattr(mesh, key, value)
+
     m_n = given.module
     gears = []
     for i in range(2):
@@ -312,10 +473,15 @@ def pair_basic_data(
         s_at = 2 * tips[i] * halves_at(z[i], x[i], b, alpha, tips[i] / m)
         tan_beta_a = np.tan(beta) * tips[i] / r_ref[i]
         s_an = s_at * np.cos(np.arctan(tan_beta_a))
+        # A tip chamfer leaves a thinner tip (8.2.2); 9.10 asks for it to be counted.
+        s_ak = getattr(profiles[i], 'tip_chamfer_thickness', None) if z[i] > 0 else None
+        s_check = s_an if s_ak is None else min(s_an, s_ak * np.cos(np.arctan(tan_beta_a)))
         notes = []
-        if s_an < TIP_THICKNESS_GUIDE * m_n - 1e-9:
+        if s_check < TIP_THICKNESS_GUIDE * m_n - 1e-9:
+            label = "s_a" if s_ak is None else "s_aK (with the tip chamfer)"
+            s_an_note = s_check
             notes.append(
-                f"Tip thickness s_a = {s_an:.4f} mm ({s_an / m_n:.3f} m) is below "
+                f"Tip thickness {label} = {s_an_note:.4f} mm ({s_an_note / m_n:.3f} m) is below "
                 f"{TIP_THICKNESS_GUIDE:g} m; ISO 21771-1 (9.10) leaves the limit to the material "
                 f"and heat treatment ({TIP_THICKNESS_GUIDE:g} m is a common guideline, "
                 f"{TIP_THICKNESS_GUIDE_HARDENED:g} m for case-hardened teeth).")
@@ -339,9 +505,53 @@ def pair_basic_data(
             specific_sliding_root=sliding[i][0],
             specific_sliding_tip=sliding[i][1],
             notes=notes,
+            tip_thickness_chamfered=None if s_ak is None else float(s_ak),
+            tooth_depth=float(abs(tips[i] - roots[i])),
+            addendum=float(tips[i] - r_ref[i]) if z[i] > 0 else float(r_ref[i] - tips[i]),
+            dedendum=float(r_ref[i] - roots[i]) if z[i] > 0 else float(roots[i] - r_ref[i]),
+            single_contact_low=(None if not single else
+                                diameter_at(i, points["B"] if i == pi else points["D"])),
+            single_contact_high=(None if not single else
+                                 diameter_at(i, points["D"] if i == pi else points["B"])),
+            curvature_points={k: rho_of(i, points[k]) for k in "ABCDE"},
+            roll_root_form=roll(forms[i][1], rb[i]),
+            roll_tip_form=roll(forms[i][0], rb[i]),
+            involute_length=float(abs(roll(forms[i][0], rb[i]) ** 2 - roll(forms[i][1], rb[i]) ** 2)
+                                  / (2 * rb[i])),
+            lead=float(np.pi * 2 * r_ref[i] / np.tan(beta)) if helical else None,
         )
         gears.append(gear)
     return PairBasicData(gear1=gears[0], gear2=gears[1], mesh=mesh)
+
+
+def contact_line_sum_range(path: float, width: float, beta_b: float,
+                           base_pitch: float) -> Tuple[float, float]:
+    """Least and greatest sum of the contact line lengths (ISO 21771-1, 5.5.10).
+
+    In the zone of action (``path`` along the line of action times ``width``
+    across the face) the contact lines run at ``beta_b`` to the axis, one
+    transverse base pitch apart.  The sum is piecewise linear in the mesh
+    position, so its extremes lie where a line passes a corner of the zone.
+    """
+
+    t = np.tan(beta_b)
+    shift = width * t
+
+    def total(c):
+        k_lo = int(np.floor((-shift - c) / base_pitch)) - 1
+        k_hi = int(np.ceil((path - c) / base_pitch)) + 1
+        out = 0.0
+        for k in range(k_lo, k_hi + 1):
+            ck = c + k * base_pitch
+            y0 = max(0.0, -ck / t)
+            y1 = min(width, (path - ck) / t)
+            if y1 > y0:
+                out += (y1 - y0) / np.cos(beta_b)
+        return out
+
+    starts = [v % base_pitch for v in (0.0, path, -shift, path - shift)]
+    values = [total(c) for c in starts]
+    return float(min(values)), float(max(values))
 
 
 def halves_at(teeth, shift, backlash, alpha, r):
