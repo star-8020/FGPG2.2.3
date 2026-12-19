@@ -124,6 +124,7 @@ def run_headless_mode(
     params_file: Optional[str] = None,
     overrides: Optional[dict] = None,
     dxf_reference: bool = False,
+    dxf_sections: bool = False,
 ) -> int:
     """Generate a gear pair without a GUI (config.json defaults or a parameter file).
 
@@ -149,6 +150,9 @@ def run_headless_mode(
             ``x2`` is not used).  They override the file.
         dxf_reference: Add the ``REFERENCE`` layer (operating pitch circles,
             gear centres, line of centres) to the DXF.
+        dxf_sections: For a helical pair, also write ``<name>_sections.dxf``
+            with the transverse, normal and axial sections of one tooth space of
+            each gear (ISO 21771-1, Annex E).
 
     Returns:
         Process exit code (0 on success).
@@ -220,6 +224,22 @@ def run_headless_mode(
             filename=base + '.dxf',
             include_reference=dxf_reference,
         )
+        outputs = {'png': os.path.basename(image_path), 'dxf': os.path.basename(dxf_path)}
+        if dxf_sections:
+            if params.helix_angle_deg:
+                right = params.helix_hand == 'right'
+                section = result.section
+                sections_path = dxf_exporter.export_helical_sections_to_dxf(
+                    working_dir, result.gear1, result.gear2,
+                    tuple(section.module * abs(g.teeth) / 2 for g in (section.driver, section.driven)),
+                    params.helix_angle_deg,
+                    (right, right if params.driven.teeth < 0 else not right),
+                    filename=base + '_sections.dxf',
+                )
+                outputs['dxf_sections'] = os.path.basename(sections_path)
+                print(f"Wrote {sections_path}")
+            else:
+                print("Note: --dxf-sections applies to helical gears only; no section file written.")
         record_path = os.path.join(working_dir, base + '.json')
         record_inputs = output_naming.inputs_from_parameters(params)
         for key, value in zip(('pin_diameter_1', 'pin_diameter_2'), pin_diameters):
@@ -228,7 +248,7 @@ def run_headless_mode(
             record_path,
             record_inputs,
             result,
-            {'png': os.path.basename(image_path), 'dxf': os.path.basename(dxf_path)},
+            outputs,
             dims,
         )
     except Exception as exc:  # report any failure as a non-zero exit code
@@ -405,6 +425,10 @@ def main(argv: Optional[list[str]] = None) -> None:
                         help='Headless: shaper cutter profile shift x0.')
     parser.add_argument('--cutter-teeth', type=int,
                         help='Headless: shaper cutter tooth count (overrides config.json).')
+    parser.add_argument('--dxf-sections', action='store_true',
+                        help='Headless, helical gears: also write <name>_sections.dxf with the '
+                             'transverse, normal and axial sections of one tooth space of each '
+                             'gear (ISO 21771-1, Annex E).')
     parser.add_argument('--dxf-reference', action='store_true',
                         help='Headless: add a REFERENCE layer to the DXF with the operating pitch '
                              'circles, the gear centres and the line of centres.')
@@ -459,7 +483,7 @@ def main(argv: Optional[list[str]] = None) -> None:
                      'cutter_shift': args.cutter_shift}
         sys.exit(run_headless_mode(args.output_dir, args.fillet_method, args.cutter_teeth, args.name,
                                    (args.pin_diameter, args.pin_diameter_2), args.tip_shortening,
-                                   args.params, overrides, args.dxf_reference))
+                                   args.params, overrides, args.dxf_reference, args.dxf_sections))
 
     try:
         import tkinter as tk
