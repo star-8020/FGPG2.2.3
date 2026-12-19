@@ -908,6 +908,7 @@ fine_gear_profile_generator/
     inspection.py         span measurement W, measurement over/between pins M
     helical.py            helical gears: transverse section, rack fillet with an elliptical tip
     projection.py         axial and normal sections of a helical tooth space (ISO 21771-1, Annex E)
+    outline.py            the outline as an oriented chain with roles, flank sides and tangents (for 3D)
   io/                     DXF (ezdxf) and PNG (matplotlib) export
   gui/fgpg_gui.py         Tkinter GUI
   utils/config_manager.py config.json and parameter files
@@ -915,6 +916,29 @@ fine_gear_profile_generator/
   tests/                  pytest / unittest suite
 docs/                     design notes (shaper fillet: fgpg_2.2.1dev_plan.md), sources
 ```
+
+## Outline chain for 3D work
+
+Besides the `elements` that the DXF draws (unchanged), every generated tooth profile carries
+`segments`: the same outline of one pitch as a chain of curves, built by `core/outline.py`, as
+the starting point for a solid model:
+
+- The root fillet and the flank are separate curves (the DXF draws them as one spline when they
+  join tangentially). A relieved flank is split where a relief starts, since it has a corner there.
+- The curves run head to tail, from the tooth centre line at `-pitch/2` through the tooth space
+  to the one at `+pitch/2`, with exact end tangents for arcs and for the (modified) involute, the
+  neighbour's tangent where two curves are tangent by construction, and a cubic fit elsewhere.
+  `smooth` says whether a curve is tangent-continuous with the previous one: corners are kept
+  where the fillet cuts into the involute (undercut, protuberance), at a chamfer, at a relief
+  start, where a root relief, slope or crowning meets the fillet, and at a sharp tip.
+- Each curve has a role (`bottom_land`, `root_fillet`, `flank`, `tip_chamfer`, `tip_round`,
+  `top_land`) and a flank side (`left`, `right`; ISO 21771-1, 4.2.8.2, with the datum face
+  towards +z). For an internal gear the roles are the ring's, not the drawn complement's.
+
+`outline.gear_outline(profile, teeth, pitch_angle)` repeats the pitch into the closed,
+counter-clockwise outline of the whole gear, with each top land as one arc; an internal gear also
+needs a rim radius, and its tooth loop is then a hole in the rim circle. `tests/test_outline.py`
+checks the chain against the DXF outline, its tangents against dense point sets and its joins.
 
 ## Tooth tip, internal gears and warnings
 

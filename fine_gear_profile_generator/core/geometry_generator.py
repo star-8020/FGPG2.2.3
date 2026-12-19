@@ -11,7 +11,7 @@ from typing import List, Optional, Tuple, Union
 
 import numpy as np
 
-from . import gear_math, helical, transformations
+from . import gear_math, helical, outline, transformations
 from . import mating_fillet as mating_fillet_generator
 from . import shaper_fillet as shaper_fillet_generator
 from .models import (Arc, GearPairParameters, ShaperCutterParameters, Spline, StructuredToothProfile)
@@ -53,6 +53,66 @@ def _rack_instead(params: GearPairParameters, gear_type: str, note: str):
     result = generate_tooth_profile(rack, gear_type)
     result[0].notes.insert(0, note)
     return result
+
+def _outline_parts(params, relief, base_radius, theta_start, theta_end, flank_end, start_angle,
+                   root_arc_, root_vertices, flank_vertices, chamfer_vertices, edge, ring_root,
+                   outer, mating, tangent_fillet) -> List[outline.Part]:
+    """The right half of the pitch (space centre to tooth centre) as curves with
+    roles and the tangents known exactly, for :func:`outline.pitch_chain`.
+
+    The root fillet and the flank are separate curves; a relieved flank is split
+    where a relief starts (the flank has a corner there).
+    """
+
+    flank_vertices = list(flank_vertices)
+    if mating is None:
+        flank_vertices[0] = root_vertices[-1]  # the same point (to rounding error)
+    if relief is not None:
+        rho0, rho1 = base_radius * theta_start, base_radius * flank_end
+        corners = sorted(r for r, c in ((relief.tip_start, relief.tip_amount),
+                                        (relief.root_start, relief.root_amount))
+                         if c > 0 and rho0 < r < rho1)
+        # The same roll lengths as ProfileRelief.flank(), so the corners are vertices.
+        rolls = np.unique(np.concatenate([
+            np.linspace(rho0, rho1, max(int(params.segmentation.involute), 2)), corners]))
+        cuts = [int(np.searchsorted(rolls, r)) for r in corners]
+        bounds = [rho0] + corners + [rho1]
+        flanks = []
+        for k, (lo, hi) in enumerate(zip(bounds, bounds[1:])):
+            first = 0 if k == 0 else cuts[k - 1]
+            last = len(flank_vertices) - 1 if k == len(cuts) else cuts[k]
+            eps = 1e-9 * (hi - lo)  # one-sided at a corner
+            flanks.append(outline.Part(
+                'flank', Spline(vertices=flank_vertices[first:last + 1]),
+                outline.relieved_tangent(relief, lo + (eps if k else 0.0)),
+                outline.relieved_tangent(relief, hi - (eps if k < len(cuts) else 0.0))))
+    else:
+        flanks = [outline.Part('flank', Spline(vertices=flank_vertices),
+                               outline.involute_tangent(theta_start, start_angle),
+                               outline.involute_tangent(theta_end, start_angle))]
+    if mating is not None:
+        start, end = mating.arc_angles()
+        fillet = Arc(center=mating.centre, radius=mating.radius, start_angle=start, end_angle=end)
+    else:
+        fillet = Spline(vertices=list(root_vertices))
+    parts = [outline.Part('bottom_land', root_arc_),
+             outline.Part('root_fillet', fillet, smooth_start=True)]
+    # A modification that is already sloped at the root form diameter (root relief,
+    # slope, crowning) leaves a corner where the fillet meets the flank.
+    flanks[0].smooth_start = tangent_fillet and (
+        relief is None or abs(float(relief.slope(base_radius * theta_start))) < 1e-12)
+    parts += flanks
+    if chamfer_vertices is not None:
+        parts.append(outline.Part('tip_chamfer', Spline(vertices=list(chamfer_vertices))))
+    if ring_root is not None:
+        # Shaper-cut ring root (drawn where the complement has its tip round).
+        tip = outline.Part('tip_round', Spline(vertices=list(ring_root)), smooth_start=tangent_fillet)
+    else:
+        tip = outline.Part('tip_round', edge, smooth_start=edge is not None)
+    parts.append(tip)
+    parts.append(outline.Part('top_land', outer, smooth_start=tip.curve is not None))
+    return parts
+
 
 def generate_tooth_profile(
     params: GearPairParameters, gear_type: str
@@ -285,6 +345,7 @@ def generate_tooth_profile(
             return Spline(vertices=list(reversed(transformations.reflect_y_vertices(element.vertices))))
         return transformations.reflect_y_arc(element)
 
+    flank_only = list(flank1_vertices)  # before a shaper-cut ring root is joined on
     if ring_root is not None:
         if undercut_status == "OK":
             # Rack-cut ring tip, involute and shaper-cut root form one smooth curve.
@@ -298,6 +359,11 @@ def generate_tooth_profile(
         # The two root fillets meet on the space centre line (full round root).
         # A reversed arc would be written to the DXF as an almost full circle.
         root1_arc = None
+
+    outline_parts = _outline_parts(
+        params, relief, base_radius, involute_theta_start, involute_theta_end, flank_end,
+        involute_start_angle, root1_arc, root1_vertices, flank_only, chamfer1_vertices, edge1,
+        ring_root, outer1, mating if pinion_mating else None, undercut_status == "OK")
 
     if pinion_mating:
         # The fillet is a true circular arc (ISO 21771-1, Annex A.2.3 / A.2.4).
@@ -346,6 +412,8 @@ def generate_tooth_profile(
     if tooth.chamfer is not None:
         structured_profile.tip_chamfer_thickness = float(tooth.chamfer.tip_thickness)
     structured_profile.flank_modification = relief
+    structured_profile.internal = gear_spec.teeth < 0
+    structured_profile.segments = outline.pitch_chain(outline_parts, internal=gear_spec.teeth < 0)
     if ring_mating is not None:
         if ring_mating.full_root_radius:
             structured_profile.root_radius = ring_mating.root_radius
