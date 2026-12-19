@@ -20,6 +20,9 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = ["pytest", "pytest-xdist", "ruff"]
+# Optional CAD layer for the 3D model (fine_gear_profile_generator/cad). OCP has wheels for
+# Python 3.12 to 3.14 only, so it is skipped on later versions.
+cad = ["cadquery-ocp==7.9.3.1.1; python_version < '3.15'"]
 
 [project.scripts]
 fgpg = "fine_gear_profile_generator.main:main"
@@ -35,6 +38,7 @@ include = ["fine_gear_profile_generator*"]
 
 [tool.pytest.ini_options]
 testpaths = ["fine_gear_profile_generator/tests"]
+markers = ["step: needs the optional CAD layer (OCP): solids and STEP files"]
 
 [tool.ruff]
 target-version = "py312"
