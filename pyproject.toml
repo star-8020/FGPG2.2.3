@@ -45,5 +45,6 @@ target-version = "py312"
 line-length = 120
 
 [tool.ruff.lint]
-# Pyflakes only for now: unused imports, undefined names and the like.
-select = ["F"]
+# Pyflakes (unused imports, undefined names and the like), pycodestyle warnings
+# (trailing whitespace, blank lines with spaces, invalid escapes) and syntax errors.
+select = ["F", "W", "E9"]

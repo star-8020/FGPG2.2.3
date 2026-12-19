@@ -1,0 +1,279 @@
+# FGPG: Root fillets and root strength
+
+Part of the FGPG documentation; start with the [README](../README.md).
+
+## Shaper-cutter fillet: how it works
+
+Implemented in `fine_gear_profile_generator/core/shaper_fillet.py`. Everything is in mm, in the
+transverse plane.
+
+1. **Generating mesh.** Gear and cutter mesh without backlash. The operating pressure
+   angle follows in closed form from the gear space width (including profile shift and
+   backlash) and the cutter tooth thickness:
+   `inv αw = (n0·ψb0 − z·ηb) / (z + n0)`, `C = (rb + rb0) / cos αw`.
+2. **Tool tip.** The tip round (radius `rho0`) touches the cutter outside circle and its
+   involute flank. Its centre lies on the flank involute offset by `rho0 − delta0`, which is
+   the same involute rotated by `(rho0 − delta0)/rb0`.
+3. **Fillet.** While the gears roll, the tip-round centre traces a trochoid in the gear
+   frame. The fillet is the envelope of the tip round, from the root circle up to the point
+   where the contact reaches the flank tangency point. There it joins the involute
+   tangentially. This point is the start of involute (SOI).
+4. **Undercut and protuberance.** If the fillet cuts into the involute, the profile follows
+   the fillet up to its intersection with the involute and is reported as
+   "Undercut (profile corrected)". This is the same treatment as the rack method.
+
+### Validation (measured by `fine_gear_profile_generator/tests/test_shaper_fillet.py`)
+
+As `n0 → ∞` the shaper cutter becomes a rack, so the fillet must converge to the rack
+fillet. Example: z = 18, x = 0.2, m = 1 mm, α = 20°, c = 0.2, b = 0.05. The rack SOI
+diameter is 16.9183 mm.
+
+| Cutter teeth `n0` | Max fillet deviation from rack fillet [mm] | SOI diameter [mm] | SOI − rack SOI [µm] |
+|---|---|---|---|
+| 20 | 9.94e-02 | 16.9985 | +80.2 |
+| 50 | 4.60e-02 | 16.9485 | +30.3 |
+| 100 | 2.44e-02 | 16.9318 | +13.6 |
+| 1 000 | 2.59e-03 | 16.9193 | +1.1 |
+| 10 000 | 2.61e-04 | 16.9184 | +0.1 |
+
+The deviation falls as `1/n0`. The tests also check four more properties:
+- The fillet starts exactly on the root circle and ends on the involute (to 1e-9 mm).
+- The SOI rises as the cutter gets smaller.
+- For undercut gears (z = 10) the SOI converges to the rack method's undercut intersection.
+- The whole tooth outline is continuous (all element end points meet within 1e-9 mm).
+
+### Comparison with independent theory and a published example
+
+`TestShaperFilletAgainstTheory` in the same test file checks the method against results that do
+not use its code:
+
+| Check | Reference | Agreement |
+|---|---|---|
+| Generating centre distance and pressure angle | `inv αw0 = inv α + 2 tan α (x + x0) / (z + n0)`, the gear thinning `b·m` counted as a shift of `−b / (2 sin α)` | 1e-11 mm, 2 820 gear/cutter combinations |
+| Start of involute (SOI) | The cutter's form point mapped along the line of action: `ρFf = a0 sin αw0 − √(rFa0² − rb0²)`, `dFf = 2 √(rb² + ρFf²)` (Van Gerpen & Reece 1989, eq. 2; ISO 21771-1:2024, clause 11) | 1e-11 mm |
+| Undercut or not | Undercut when the cutter's form point passes the interference point (`ρFf < 0`) | all 2 669 combinations of a z = 8…36 sweep |
+| Fillet shape | A brute-force cutter tooth (own construction) swept through the whole mesh: points 0.02 µm on the space side of the fillet are cut, points on the tooth side are not, and the involute above the SOI is not touched | 4 gears, incl. a narrow undercut |
+
+Lian (2006, table 1) lists the SOI of a hobbed gear and of the same gear cut with 100-, 1 000-
+and 10 000-tooth shaper cutters (AGMA 918-A93 example 3.1.5, z = 35, 12 DP, helical
+β = 22.109°, tool tip radius 0.010 in, protuberance 0.0025 in). FGPG run in the transverse plane
+of that gear, with the circular tip and protuberance model described above (this comparison
+was made before helical shaper fillets existed in FGPG, in the transverse plane with a circular
+tip):
+
+| Cutter | Published SOI − hob SOI [in] | FGPG [in] | Published cutter outside diameter [in] | FGPG (derived from the hob root) [in] |
+|---|---|---|---|---|
+| 100 teeth | 0.010209 | 0.010938 | 9.2357 | 9.2349 |
+| 1 000 teeth | 0.001158 | 0.001258 | 90.1882 | 90.1881 |
+| 10 000 teeth | 0.000117 | 0.000127 | 899.7129 | 899.7129 |
+
+The cutter diameters agree, so the generating mesh is the same. The SOI shift agrees within
+7–9 % and falls with `1/n0` in both. The gap is expected: on a helical tool the normal-plane tip
+round is an ellipse in the transverse plane and Lian models the protuberance flank in full; the
+comparison used a circle and an offset flank. FGPG now models the elliptical tip for helical
+gears (see [Helical gears](gear-data.md#helical-gears)); the example has not been rerun because its full inputs are not in
+the repository. The absolute SOI is therefore not compared.
+
+Fixed by this comparison: when the cutter's form point passes the interference point only
+slightly, the fillet cuts the involute in a narrow band just above the base circle. Earlier
+versions missed that band and reported no undercut, with the SOI up to 12 µm too high (radius)
+and a step of up to 1.3 µm between fillet and involute; 143 of the 2 669 sweep combinations were
+affected. The rack and mating-optimised fillets were not affected.
+
+### Internal gears
+
+Implemented in `fine_gear_profile_generator/core/internal_shaper_fillet.py`. A ring gear cannot
+be hobbed; it is shaped by a pinion-type cutter that meshes *inside* the ring (ISO 21771-1:2024,
+clause 11, covers pinion-type cutter generation of both kinds of gear). The steps are the same as
+above, with the internal mesh:
+
+1. **Generating mesh.** The cutter (`n0` teeth) and the ring (`N` teeth) mesh without
+   backlash, both turning the same way, the cutter centre on the ring-centre side of the pitch
+   point: `inv αw = (N·ηb − n0·ψb0) / (N − n0)`, `C = (rb − rb0) / cos αw`, where `ηb` is the
+   half space angle of the ring on its base circle (with profile shift and backlash) and `ψb0` the
+   half tooth angle of the cutter. The cutter outside radius is `ra0 = r_f − C`, so it cuts the
+   ring root circle `r_f` (the outer circle of the ring).
+2. **Fillet.** The fillet is the envelope of the tip round on its outer side, from the ring root
+   circle inwards to where the contact reaches the flank tangency point. There it joins the
+   ring involute tangentially; this is where the ring involute ends at its root (shown as the
+   outer end of the drawn involute, `involute_radii[1]`).
+3. **Protuberance** relief cuts into the ring involute above the root; the profile follows the
+   tip round until it meets the involute again and the status is "Undercut (profile corrected)",
+   as for an external gear.
+4. **Ring tip.** Only the root changes. The ring tip and its tip round are drawn as before.
+5. **Cutter tip radius.** Unless the cutter spec gives one, it is the ring's hob edge radius `c`.
+
+The generation is checked for the interferences that limit internal gear shaping. They are shown
+as notes of the ring (GUI "Notes", headless and run record notes); the fillet is still drawn:
+
+- **Cutter involute interference**: the ring tip circle lies inside `√(rb² + (C sin αw)²)`, where
+  the generating line of action touches the cutter base circle. The cutter cannot generate the
+  ring flank below that diameter. More cutter teeth help.
+- **Cutter trochoid interference**: a cutter tooth cuts into the ring tooth tips as it enters or
+  leaves the space. Found by sweeping the whole cutter tooth (top land, tip rounds and flanks)
+  through the engagement. Fewer cutter teeth help.
+- **Cutter trimming interference**: a purely radial infeed or withdrawal of the cutter would trim
+  the ring tooth tips (SDP/SI eq. 5-9 and 5-10 with the cutter as the pinion).
+
+If the cutter cannot cut the ring at all, the rack fillet is used and the note says why:
+`n0 ≥ N`, a tip round that does not fit on the cutter tooth, or a tip-round centre inside the
+cutter base circle. The contact check of the pair (see [Contact ratio: nominal and over the drawn flanks](gear-data.md#contact-ratio-nominal-and-over-the-drawn-flanks))
+uses the shaper-cut involute end, so a pinion tip that meets the ring beyond it is reported.
+`Y_F·Y_S` is not estimated for a ring gear (see [Root strength](#root-strength-y_fy_s-of-every-fillet-method)).
+
+Example: pinion z = 20 with ring z = −60, x = 0, m = 1 mm, α = 20°, c = 0.2, b = 0.05. The rack
+model draws the ring root as a circular arc of radius `c`; its involute ends at d = 62.2687 mm.
+The pinion tip meets the ring at d = 61.7232 mm.
+
+| Cutter teeth `n0` | `αw` [°] | `C` [mm] | Involute end d [mm] | Notes |
+|---|---|---|---|---|
+| 20 | 20.558 | 20.0721 | 62.0242 | involute interference |
+| 25 | 20.635 | 17.5720 | 62.0894 | none |
+| 30 | 20.737 | 15.0718 | 62.1392 | none |
+| 40 | 21.085 | 10.0712 | 62.2098 | none |
+| 50 (default) | 22.060 | 5.0696 | 62.2552 | trimming interference |
+| 55 | 23.765 | 2.5669 | 62.2678 | trochoid and trimming interference |
+
+### Validation of the internal case (`fine_gear_profile_generator/tests/test_internal_shaper_fillet.py`)
+
+- The involute end matches its closed form `√(rb² + (C sin αw + ρ0 + √(rs0² − rb0²))²)` (the
+  point of the generating line of action where the cutter tip round meets its flank) to 1e-9 mm
+  for five rings with shift, backlash and different cutters.
+- Brute force: every fillet point lies at exactly `ρ0` (to 2e-7 mm) from the swept tip-round
+  centre, and the swept cutter flank touches the ring involute without cutting into it (no
+  backlash, to 1e-6 mm).
+- As `n0 → N` the cutter hardly moves relative to the ring, so the fillet tends to the circular
+  arc of radius `c` that the rack model draws: maximum deviation 3.4 µm for n0 = 50 and 0.29 µm
+  for n0 = 59 (ring z = −60, no backlash), falling in proportion to `N − n0`.
+- With a sharp cutter tip the trochoid check flips at the same cutter tooth number as KHK's
+  trochoid interference condition (rings of 50, 60 and 80 teeth).
+- The trimming check reproduces SDP/SI Table 5-3a (smallest standard ring for a standard pinion
+  cutter, e.g. 20 → 38, 50 → 68 teeth).
+- The fillet starts on the root circle, its radius falls monotonically to the involute and it
+  joins the involute tangentially; the drawn outline is continuous.
+- External gears and the other regression pairs are unchanged (`tests/test_regression.py`).
+
+---
+
+## Mating-optimised fillet (`mating_optimized`)
+
+Off by default. Choose it as the *Fillet Method* of gear 1 and/or gear 2 (headless:
+`--fillet-method mating_optimized`; `config.json`: `root_fillet_method` / `root_fillet_method_2`).
+
+A rack or shaper cutter leaves the fillet that its tip round happens to cut. What the root
+has to clear in service is the path of the **mating** tooth. This method makes the root fillet
+as large as that path allows, which lowers the root stress (see section 1a of
+[fgpg_2.2.1dev_plan.md](fgpg_2.2.1dev_plan.md)). The fillet is pure geometry, not tied to a cutting tool, so it
+suits moulded, sintered, EDM-cut or ground-to-profile gears (ISO 21771-1, Annex A.1).
+
+Implemented in `core/mating_fillet.py` (external pairs) and `core/internal_mating_fillet.py`
+(internal pairs); terms follow ISO 21771-1:2024.
+
+1. **Shape.** A circular arc tangent to the involute at the root form diameter `d_Ff` and to
+   the root circle (Annex A.2.3). When the arc centre reaches the axis of the tooth space the
+   fillet is the full root radius (A.2.4). A larger arc is still a full root radius, and the
+   bottom of the space then rises above the nominal root circle. The fillet never goes below the
+   root circle, and `d_Ff` never below the base circle.
+2. **Clearance.** The fillet must clear the mating tooth (tip round, top land and flanks) over
+   the whole mesh at the centre distance `a_w − Δa`, with the mating tooth pressed against the
+   flank (Annex A.1 recommends checking the whole meshing cycle). For an internal pair the deeper
+   mesh is at `a_w + Δa`, and every `a_w − Δa` in this section reads `a_w + Δa` there.
+   `Δa = mating_allowance · m`,
+   default `0.05` (GUI: *Mating Fillet Δa*, shown when the method is selected). This also keeps
+   the form over dimension `c_F = (d_Nf − d_Ff)/2 ≥ 0` (5.5.5) at `a_w − Δa`, where `d_Nf` is the
+   start of active profile set by the mate's tip form diameter (5.5.2).
+3. **Largest arc.** Among the arcs that clear, the one with the largest radius is used. In this
+   family the largest arc also gives the lowest root stress.
+
+For each gear with this method the GUI, the headless output and the run record report: `ρ_f`,
+`d_Ff`, `d_Nf` at `a_w` and at `a_w − Δa`, `c_F`, the root diameter if it rose, the tip clearance
+`c` of the mate over this root (5.3.8), and `Y_F·Y_S` compared with the rack fillet of the same
+tooth. `Y_F·Y_S` is an estimate after ISO 6336-3 method B taken from the drawn outline (30°
+tangent section, load at the outer point of single tooth contact, `core/root_strength.py`).
+It compares fillets of one tooth; it is not a full strength rating.
+
+Default pair (m = 1, z = 18/36, x = 0.2/0, α = 20°, d = 1.25, c = 0.2, e = 0.1, b = 0.05, Δa = 0.05):
+
+| | Rack fillet | Mating-optimised |
+|---|---|---|
+| Gear 1 `Y_F·Y_S` | 3.59 | 2.71 (−24%) |
+| Gear 1 fillet | trochoid | full root radius ρ_f = 0.584 mm, d_Ff = 17.014 mm |
+| Gear 1 root diameter | 15.754 mm | 16.011 mm |
+| Gear 2 `Y_F·Y_S` | 3.49 | 2.70 (−23%) |
+
+The involute above the start of active profile, the contact ratio and the inspection dimensions
+do not change. Limits:
+
+- Internal pairs: the pinion and the ring both get the fillet. The ring's full root radius can
+  only make the tooth space shallower (the ring root diameter gets larger), never deeper.
+  `Y_F·Y_S` is given for the pinion, not for the ring (see the next section).
+- When no arc tangent to the involute at or above the base circle clears the mate (for example
+  z = 18 without profile shift against z = 36), the rack fillet is used for that gear and a
+  note says so.
+- An allowance so large that the teeth jam at `a_w − Δa` (internal: `a_w + Δa`; no backlash
+  left) stops the run with a message.
+- The fillet clears this one mating gear. A gear that must run with other mates needs the
+  check against each of them.
+
+Internal pair (m = 1, z = 28/−85, x = 0.4098/−0.6678, b = 0.065, Δa = 0.05, other values as above):
+
+| | Rack fillet | Mating-optimised |
+|---|---|---|
+| Pinion `Y_F·Y_S` | 3.32 | 2.49 (−25%) |
+| Pinion fillet | trochoid | full root radius ρ_f = 0.527 mm, d_Ff = 27.062 mm |
+| Pinion root diameter | 26.130 mm | 26.274 mm |
+| Ring fillet | trochoid | full root radius ρ_f = 0.497 mm, d_Ff = 88.065 mm |
+| Ring root diameter | 89.026 mm | 88.645 mm (shallower space) |
+
+For an unshifted 20-tooth pinion against a 60-tooth ring no arc above the base circle clears
+the ring tip, so that pinion keeps the rack fillet with a note; the ring still gets its fillet.
+
+**Helical pairs.** A helical pair with parallel axes meshes in every transverse plane like a
+spur pair with the transverse values, so the arc is made and checked in the transverse section
+that FGPG draws, with `Δa = mating_allowance · m_n` (for an internal helical pair too, with the
+centre distance growing by `Δa`). `Y_F·Y_S` is estimated on the virtual spur
+gear (see [Helical gears](gear-data.md#helical-gears)). A circular arc in the transverse section is not a hob-cut shape, so
+the drawn flank is taken to the virtual gear by its normal section: each point keeps its height
+above the reference circle and its half thickness `s/2` becomes `s/2 · cos β_r`
+(`tan β_r = tan β · r/(d/2)`). This reading is within 1.5 % of the hob-cut virtual flank for
+the rack fillet (`Y_F·Y_S`, tested for β = 15° to 40°); each factor of the mating-optimised
+fillet is scaled by the hob-cut / read ratio of the rack fillet of the same tooth, so the rack
+value it is compared with is the one a rack-fillet run gives.
+
+Helical pair (as the default pair, `β = 20°`, all values normal):
+
+| | Rack fillet | Mating-optimised |
+|---|---|---|
+| Gear 1 `Y_F·Y_S` | 3.43 | 2.56 (−25%) |
+| Gear 2 `Y_F·Y_S` | 3.39 | 2.54 (−25%) |
+
+---
+
+## Root strength `Y_F·Y_S` of every fillet method
+
+For every external gear the GUI, the headless output (`Root strength (Gear n): ...`) and the run
+record (`gear1_root_strength`, `gear2_root_strength`) give `Y_F`, `Y_S` and `Y_F·Y_S` of the
+fillet as drawn, whichever fillet method it has, so the methods can be compared on the same
+tooth. Rack fillet, shaper-cutter fillet and mating-optimised fillet all use the same
+calculation (`core/root_strength.py`): ISO 6336-3 method B read from the outline, critical
+section at the 30° tangent points (`s_Fn`, `ρ_F`), load at the outer point of single tooth
+contact with the mating gear (start of active profile, where the mate's drawn involute ends,
+plus one base pitch). The shaper-cutter and mating-optimised fillets also show the change
+against the rack fillet of the same tooth. Lower `Y_F·Y_S` means lower root stress; it is a
+comparison, not a full strength rating.
+
+Default pair (as above; shaper cutter n0 = 50, tip radius = c):
+
+| | Rack fillet | Shaper-cutter fillet | Mating-optimised |
+|---|---|---|---|
+| Gear 1 `Y_F·Y_S` | 3.59 | 3.28 (−9%) | 2.71 (−24%) |
+| Gear 2 `Y_F·Y_S` | 3.49 | 3.14 (−10%) | 2.70 (−23%) |
+
+For the rack fillet, `s_Fn` and `ρ_F` agree with the closed ISO 6336-3 method B formulas for a
+rack-generated tooth, undercut teeth included (`tests/test_root_strength.py`); the shaper-cutter
+value tends to the rack value as the cutter gets larger.
+
+Not estimated for an internal gear (the run shows why); the pinion of an internal pair is.
+
+For a helical gear `Y_F·Y_S` is estimated on the virtual spur gear of ISO 6336-3, in the normal
+plane (see [Helical gears](gear-data.md#helical-gears)).
