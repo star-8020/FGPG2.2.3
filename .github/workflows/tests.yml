@@ -21,8 +21,10 @@ jobs:
       # The package with its dev tools (pytest, pytest-xdist, ruff) and the fgpg command.
       - run: pip install -e ".[dev]"
       - run: ruff check .
-      # xvfb provides a virtual display so the Tkinter GUI tests run too.
-      - run: xvfb-run -a python -m pytest -q -rs
+      # The tests run in parallel (pytest-xdist), except the Tkinter GUI tests,
+      # which run on their own under xvfb (a virtual display).
+      - run: python -m pytest -n auto -q -rs --ignore=fine_gear_profile_generator/tests/test_gui.py
+      - run: xvfb-run -a python -m pytest -q -rs fine_gear_profile_generator/tests/test_gui.py
       - run: fgpg --headless --fillet-method shaper_trochoid --output-dir out
       - run: python -m fine_gear_profile_generator.main --headless --fillet-method mating_optimized --output-dir out
       # The suite above ran without the optional CAD layer; now install it (OCP has
@@ -50,8 +52,13 @@ jobs:
         env:
           FGPG_NONINTERACTIVE: "1"
         run: call install_windows.bat
-      - name: Tests in the installed environment
+      # One command per step: a cmd step reports only its last command's exit code.
+      - name: Test tools in the installed environment
         shell: cmd
-        run: |
-          .venv\Scripts\python.exe -m pip install pytest
-          .venv\Scripts\python.exe -m pytest -q -rs
+        run: .venv\Scripts\python.exe -m pip install pytest pytest-xdist
+      - name: Tests in the installed environment (parallel, without the GUI tests)
+        shell: cmd
+        run: .venv\Scripts\python.exe -m pytest -n auto -q -rs --ignore=fine_gear_profile_generator/tests/test_gui.py
+      - name: GUI tests in the installed environment
+        shell: cmd
+        run: .venv\Scripts\python.exe -m pytest -q -rs fine_gear_profile_generator/tests/test_gui.py

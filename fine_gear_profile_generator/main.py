@@ -17,7 +17,7 @@ import sys
 from dataclasses import replace
 from typing import Optional
 
-from .core import gear_core, inspection, model3d
+from .core import gear_core, inspection
 from .core.models import FILLET_METHODS, HELIX_HANDS, ShaperCutterParameters
 from .io import dxf_exporter, image_exporter
 from .utils import config_manager, output_naming
@@ -231,15 +231,9 @@ def run_headless_mode(
         )
         outputs = {'png': os.path.basename(image_path), 'dxf': os.path.basename(dxf_path)}
         if dxf_sections:
-            if params.helix_angle_deg:
-                section = result.section
-                sections_path = dxf_exporter.export_helical_sections_to_dxf(
-                    working_dir, result.gear1, result.gear2,
-                    tuple(section.module * abs(g.teeth) / 2 for g in (section.driver, section.driven)),
-                    params.helix_angle_deg,
-                    tuple(model3d.helix_hand(params, g) == 'right' for g in ('driver', 'driven')),
-                    filename=base + '_sections.dxf',
-                )
+            sections_path = dxf_exporter.export_pair_sections_to_dxf(
+                working_dir, params, result, filename=base + '_sections.dxf')
+            if sections_path is not None:
                 outputs['dxf_sections'] = os.path.basename(sections_path)
                 print(f"Wrote {sections_path}")
             else:

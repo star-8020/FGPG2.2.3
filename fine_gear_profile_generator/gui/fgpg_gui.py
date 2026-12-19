@@ -54,6 +54,18 @@ SPEC_FIELDS = [
 
 HELIX_HAND_LABEL = "Helix Hand (gear 1) ="
 
+# The tolerance, hob and profile modification fields sit in a collapsible
+# part of each gear frame (folded at start, opened when a loaded file uses them).
+FIRST_ADVANCED_KEY = "thickness_upper_esns"
+FIRST_ADVANCED_KEY_2 = "thickness_upper_esns2"
+# Angles and diameters only say where or how a modification is made; a
+# loaded value that differs from the default still opens the section.
+_ADVANCED_PLACE_KEYS = ("hob_protuberance_angle", "tip_chamfer_angle", "tip_relief_dca",
+                        "root_relief_dcf", "profile_crowning_dca")
+
+# On/off settings shown as check boxes ('on' / 'off' in the variables).
+CHECKBOX_KEYS = ("tip_shortening", "dxf_reference", "dxf_sections")
+
 
 MATING_FIELDS = [
     ("teeth_number_z2", "Teeth Number, z2", "[ea]"),
@@ -106,6 +118,38 @@ INSPECTION_FIELDS = [
 INSPECTION_RESULTS = ('inspection_1', 'inspection_2')
 
 PREVIEW_SIZE = 600  # pixels
+REPORT_LINES = 10   # visible lines of the run report (it scrolls)
+WARNING_COLOUR = "#b45309"
+
+
+def _split_fields(fields, first_advanced_key):
+    """Split a field list into the always shown part and the collapsible part."""
+    keys = [key for key, _, _ in fields]
+    index = keys.index(first_advanced_key)
+    return fields[:index], fields[index:]
+
+
+def _ui_values_from_file(data: Dict[str, object], known) -> Dict[str, object]:
+    """Values of a loaded parameter file for the input variables in ``known``.
+
+    A check box takes ``'on'``/``'off'`` whatever the file stores (``true``,
+    ``"1"``, ``"yes"`` ...); a ``None`` ("not set") is a blank field, or gear 1's
+    method for gear 2's fillet method.  Raises ``ValueError`` for an on/off
+    setting that is neither.
+    """
+    values = {}
+    for key, value in data.items():
+        if key not in known:
+            continue
+        if key in CHECKBOX_KEYS:
+            try:
+                value = 'on' if parse_flag(value) else 'off'
+            except ValueError as error:
+                raise ValueError(f"{key}: {error}") from None
+        elif value is None:
+            value = SAME_AS_GEAR1 if key == 'root_fillet_method_2' else ""
+        values[key] = value
+    return values
 
 
 def _overlap_text(analysis) -> str:
@@ -218,26 +262,30 @@ class GearApp(tk.Tk):
         label: str,
         default_val: object,
         unit: str,
-    ) -> None:
-        """Create a labeled entry widget and store its variable."""
+    ) -> list:
+        """Create a labeled entry widget, store its variable and return its widgets."""
 
-        ttk.Label(parent, text=f"{label} =").grid(row=row, column=0, sticky="w", pady=2)
         var = tk.StringVar(value="" if default_val is None else str(default_val))  # None = blank
         self.vars[key] = var
-        ttk.Entry(parent, textvariable=var, width=10).grid(row=row, column=1, padx=5)
-        ttk.Label(parent, text=unit).grid(row=row, column=2, sticky="w")
+        widgets = [ttk.Label(parent, text=f"{label} ="), ttk.Entry(parent, textvariable=var, width=10),
+                   ttk.Label(parent, text=unit)]
+        widgets[0].grid(row=row, column=0, sticky="w", pady=2)
+        widgets[1].grid(row=row, column=1, padx=5)
+        widgets[2].grid(row=row, column=2, sticky="w")
+        return widgets
 
     def create_spec_widgets(self, parent: ttk.Frame) -> None:
         """Create widgets that capture the first gear's specification."""
 
         frame = ttk.LabelFrame(parent, text="1. Gear Spec (Gear 1)", padding="10")
         frame.grid(row=0, column=0, sticky="ew", pady=5)
-        for i, (key, label, unit) in enumerate(SPEC_FIELDS):
+        basic, advanced = _split_fields(SPEC_FIELDS, FIRST_ADVANCED_KEY)
+        for i, (key, label, unit) in enumerate(basic):
             default_val = self.defaults.get(key)
             self.create_entry(frame, i, key, label, default_val, unit)
 
         # Helix hand of gear 1 (an external mate has the other hand).
-        row_index = len(SPEC_FIELDS)
+        row_index = len(basic)
         ttk.Label(frame, text=HELIX_HAND_LABEL).grid(row=row_index, column=0, sticky="w", pady=2)
         self.vars['helix_hand'] = tk.StringVar(value=self.defaults.get('helix_hand') or 'right')
         ttk.Combobox(frame, textvariable=self.vars['helix_hand'], values=list(HELIX_HANDS),
@@ -255,6 +303,59 @@ class GearApp(tk.Tk):
             row=row_index, column=1, columnspan=2, padx=5, sticky="w"
         )
         fillet_combo.bind("<<ComboboxSelected>>", self._toggle_shaper_widgets)
+
+        self.advanced_sections = []
+        self._add_advanced_section(frame, row_index + 1, advanced,
+                                   "Tolerances, hob and profile modifications")
+
+    def _add_advanced_section(self, frame: ttk.Frame, row: int, fields, title: str) -> None:
+        """Entries for ``fields`` under a button that folds and unfolds them (folded at start)."""
+
+        widgets = []
+        for i, (key, label, unit) in enumerate(fields, row + 1):
+            widgets += self.create_entry(frame, i, key, label, self.defaults.get(key), unit)
+        button = ttk.Button(frame, style="Toolbutton")
+        button.grid(row=row, column=0, columnspan=3, sticky="w", pady=(6, 2))
+        section = {'title': title, 'button': button, 'widgets': widgets,
+                   'keys': [key for key, _, _ in fields], 'open': True}
+        button.configure(command=lambda: self.set_advanced_open(section, not section['open']))
+        self.advanced_sections.append(section)
+        self.set_advanced_open(section, False)
+
+    def set_advanced_open(self, section: dict, is_open: bool) -> None:
+        """Show (``True``) or fold (``False``) one collapsible input section."""
+
+        section['open'] = is_open
+        section['button'].configure(text=("\u25be " if is_open else "\u25b8 ") + section['title'])
+        for widget in section['widgets']:
+            if is_open:
+                widget.grid()
+            else:
+                widget.grid_remove()
+
+    def _advanced_in_use(self, section: dict) -> bool:
+        """Whether any field of a collapsible section holds a value that matters."""
+
+        defaults = getattr(self, '_default_inputs', {})
+        for key in section['keys']:
+            text = self.vars[key].get().strip()
+            if text != str(defaults.get(key, text)).strip():
+                return True
+            if not text or key.rstrip('2') in _ADVANCED_PLACE_KEYS:
+                continue
+            try:
+                if float(text) != 0.0:
+                    return True
+            except ValueError:
+                return True
+        return False
+
+    def _open_advanced_in_use(self) -> None:
+        """Unfold each collapsible section that holds a value (after Load)."""
+
+        for section in self.advanced_sections:
+            if self._advanced_in_use(section):
+                self.set_advanced_open(section, True)
 
     def create_shaper_cutter_widgets(self, parent: ttk.Frame) -> None:
         """Create widgets for shaper cutter parameters."""
@@ -287,11 +388,12 @@ class GearApp(tk.Tk):
 
         frame = ttk.LabelFrame(parent, text="1.5. Mating Gear Spec (Gear 2)", padding="10")
         frame.grid(row=2, column=0, sticky="ew", pady=5)
-        for i, (key, label, unit) in enumerate(MATING_FIELDS):
+        basic, advanced = _split_fields(MATING_FIELDS, FIRST_ADVANCED_KEY_2)
+        for i, (key, label, unit) in enumerate(basic):
             default_val = self.defaults.get(key)
             self.create_entry(frame, i, key, label, default_val, unit)
 
-        row_index = len(MATING_FIELDS)
+        row_index = len(basic)
         ttk.Label(frame, text="Fillet Method =").grid(row=row_index, column=0, sticky="w", pady=5)
         var = tk.StringVar(value=self.defaults.get('root_fillet_method_2') or SAME_AS_GEAR1)
         self.vars['root_fillet_method_2'] = var
@@ -317,6 +419,8 @@ class GearApp(tk.Tk):
             ttk.Label(frame, text="x m"),
         ]
         self._mating_allowance_row = row_index + 2
+        self._add_advanced_section(frame, row_index + 3, advanced,
+                                   "Tolerances, hob and profile modifications (gear 2)")
 
     def create_analysis_widgets(self, parent: ttk.Frame) -> None:
         """Create static fields for presenting calculation results."""
@@ -351,6 +455,17 @@ class GearApp(tk.Tk):
         for i, (key, label, unit) in enumerate(GRAPHIC_FIELDS):
             default_val = self.defaults.get(key)
             self.create_entry(frame, i, key, label, default_val, unit)
+
+        # DXF output options (the CLI's --dxf-reference and --dxf-sections).
+        options = (
+            ('dxf_reference', "DXF Reference Layer (pitch circles, centres)"),
+            ('dxf_sections', "DXF Helical Sections (<name>_sections.dxf)"),
+        )
+        for i, (key, text) in enumerate(options, len(GRAPHIC_FIELDS)):
+            var = tk.StringVar(value='on' if parse_flag(self.defaults.get(key)) else 'off')
+            self.vars[key] = var
+            ttk.Checkbutton(frame, text=text, variable=var, onvalue='on', offvalue='off').grid(
+                row=i, column=0, columnspan=3, sticky="w", pady=2)
 
     def create_inspection_widgets(self, parent: ttk.Frame) -> None:
         """Pin diameters and the inspection dimensions (span W, over/between pins M)."""
@@ -407,13 +522,41 @@ class GearApp(tk.Tk):
         status = ttk.Frame(parent)
         status.grid(row=2, column=0, sticky="ew", pady=5)
         ttk.Label(status, textvariable=self.status_var, wraplength=600).pack(anchor="w")
-        # Automatic corrections (narrow tip, internal-gear fallback, ...) are shown here.
+        # The run report: automatic corrections and warnings (\u26a0, orange)
+        # and the basic data, fillet and root strength lines (\u2139).  It is a
+        # read-only text with a fixed height that scrolls, so a long report
+        # does not push the preview off the screen.  ``warning_var`` holds the
+        # same text; setting it refreshes the panel.
         self.warning_var = tk.StringVar(value="")
-        ttk.Label(status, textvariable=self.warning_var, wraplength=600, foreground="#b45309").pack(anchor="w")
+        report = ttk.Frame(parent)
+        report.grid(row=3, column=0, sticky="ew", pady=(0, 5))
+        report.columnconfigure(0, weight=1)
+        self.report_text = tk.Text(report, height=REPORT_LINES, width=80, wrap="word",
+                                   font="TkDefaultFont", relief="flat", borderwidth=1, highlightthickness=0,
+                                   background=self.cget('background'), state="disabled")
+        self.report_text.grid(row=0, column=0, sticky="ew")
+        self.report_scrollbar = ttk.Scrollbar(report, orient="vertical", command=self.report_text.yview)
+        self.report_scrollbar.grid(row=0, column=1, sticky="ns")
+        self.report_text.configure(yscrollcommand=self.report_scrollbar.set)
+        self.report_text.tag_configure("warning", foreground=WARNING_COLOUR)
+        self.warning_var.trace_add("write", self._show_report)
 
         self.image_label = ttk.Label(parent, text="Image will be displayed here.")
-        self.image_label.grid(row=3, column=0, pady=5, sticky="nsew")
-        parent.rowconfigure(3, weight=1)
+        self.image_label.grid(row=4, column=0, pady=5, sticky="nsew")
+        parent.rowconfigure(4, weight=1)
+
+    def _show_report(self, *_args) -> None:
+        """Copy ``warning_var`` into the report panel, warnings in orange."""
+
+        text = self.report_text
+        text.configure(state="normal")
+        text.delete("1.0", "end")
+        for index, line in enumerate(self.warning_var.get().splitlines()):
+            if index:
+                text.insert("end", "\n")
+            text.insert("end", line, ("warning",) if line.startswith("\u26a0") else ())
+        text.configure(state="disabled")
+        text.yview_moveto(0.0)
 
     def load_logo_image(self) -> None:
         """Load the application logo if Pillow is available."""
@@ -597,12 +740,25 @@ class GearApp(tk.Tk):
                 params.center_x,
                 params.center_y,
                 filename=base + '.dxf',
+                include_reference=parse_flag(self.vars['dxf_reference'].get()),
             )
+            outputs = {'png': os.path.basename(image_path), 'dxf': os.path.basename(dxf_path)}
+            saved = ".png .dxf"
+            notes = []
+            if parse_flag(self.vars['dxf_sections'].get()):
+                sections_path = dxf_exporter.export_pair_sections_to_dxf(
+                    working_dir, params, result, filename=base + '_sections.dxf')
+                if sections_path is None:
+                    notes.append("DXF sections: the helical sections apply to helical gears only; "
+                                 "no section file was written.")
+                else:
+                    outputs['dxf_sections'] = os.path.basename(sections_path)
+                    saved += " _sections.dxf"
             output_naming.write_run_record(
                 os.path.join(working_dir, base + '.json'),
                 self._ui_values(),
                 result,
-                {'png': os.path.basename(image_path), 'dxf': os.path.basename(dxf_path)},
+                outputs,
                 dims,
             )
             self.last_output_base = base
@@ -618,7 +774,7 @@ class GearApp(tk.Tk):
             self.vars['overlap_ratio'].set(_overlap_text(analysis))
             run_state = "OK" if analysis.mesh_status == "OK" else "Interference, see the warnings"
             self.status_var.set(
-                f"Run: {run_state}. Saved {base} (.png .dxf .json)\n"
+                f"Run: {run_state}. Saved {base} ({saved} .json)\n"
                 f"Mesh: {analysis.mesh_status}. "
                 f"G1 Undercut: {gear1.undercut_status}. G2 Undercut: {gear2.undercut_status}"
             )
@@ -632,7 +788,7 @@ class GearApp(tk.Tk):
                         + [f"Gear 2: {n}" for n in result.basic.gear2.notes]
                         + [f"Gear 1 inspection: {n}" for n in dims[0].notes]
                         + [f"Gear 2 inspection: {n}" for n in dims[1].notes])
-            lines = [f"\u26a0 {w}" for w in warnings]
+            lines = [f"\u26a0 {w}" for w in warnings] + [f"\u2139 {n}" for n in notes]
             for label, data in (("Gear 1", result.basic.gear1), ("Gear 2", result.basic.gear2)):
                 lines += [f"\u2139 {label}: {line}"
                           for line in data.lines(params.module, bool(params.helix_angle_deg))]
@@ -734,16 +890,19 @@ class GearApp(tk.Tk):
                 return
         success, data_or_error = config_manager.load_params(path)
         if success and isinstance(data_or_error, dict):
+            try:
+                values = _ui_values_from_file(data_or_error, self.vars)
+            except ValueError as error:
+                success, data_or_error = False, f"{os.path.basename(path)}: {error}"
+        if success and isinstance(data_or_error, dict):
             for key, value in self._default_inputs.items():
                 self.vars[key].set(value)
-            for key, value in data_or_error.items():
-                if key in self.vars:
-                    if value is None:  # "not set": blank, or gear 2 uses gear 1's method
-                        value = SAME_AS_GEAR1 if key == 'root_fillet_method_2' else ""
-                    self.vars[key].set(value)
+            for key, value in values.items():
+                self.vars[key].set(value)
             self.flank_line_inputs = data_or_error.get(
                 'flank_line_modifications', self.defaults.get('flank_line_modifications'))
             self._toggle_shaper_widgets()
+            self._open_advanced_in_use()
             self.status_var.set(f"Loaded {os.path.basename(path)}")
         else:
             messagebox.showerror("Load Error", data_or_error)
