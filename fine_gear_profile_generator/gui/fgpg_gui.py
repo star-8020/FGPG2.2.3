@@ -17,7 +17,8 @@ except ImportError:
 
 from ..core import gear_core, inspection
 from ..core.models import (DEFAULT_MATING_ALLOWANCE, FILLET_METHODS, HELIX_HANDS, GearPairParameters,
-                           GearSpec, SegmentationSettings, optional_float, parse_flag)
+                           GearSpec, SegmentationSettings, optional_float, parse_flag,
+                           parse_flank_lines)
 from ..io import dxf_exporter, image_exporter
 from ..utils import config_manager, output_naming
 
@@ -33,6 +34,7 @@ SPEC_FIELDS = [
     ("tooth_edge_radius_e", "Tooth Edge Radius, e", ""),
     ("helix_angle_beta", "Helix Angle, beta", "[deg] (0 = spur)"),
     ("face_width", "Face Width", "[mm] (0 = not given)"),
+    ("bore_diameter", "Bore Diameter", "[mm] (0 = none, 3D)"),
     ("speed_n1", "Speed, n1", "[rpm] (0 = not given)"),
     ("thickness_upper_esns", "Thickness Dev., E_sns", "[mm] (blank = none)"),
     ("thickness_lower_esni", "Thickness Dev., E_sni", "[mm] (blank = none)"),
@@ -57,6 +59,10 @@ MATING_FIELDS = [
     ("teeth_number_z2", "Teeth Number, z2", "[ea]"),
     ("offset_factor_x2", "Offset Factor, x2", ""),
     ("center_distance_aw", "Centre Distance, a_w", "[mm] (blank = from x2)"),
+    ("face_width2", "Face Width 2", "[mm] (blank = gear 1)"),
+    ("axial_offset", "Axial Offset, gear 2", "[mm] face I (3D)"),
+    ("bore_diameter2", "Bore Diameter 2", "[mm] (0 = none, 3D)"),
+    ("rim_diameter", "Ring Rim Diameter", "[mm] (blank = default, 3D)"),
     ("addendum_factor_a2", "Addendum Factor, a2", "(blank = gear 1)"),
     ("dedendum_factor_d2", "Dedendum Factor, d2", "(blank = gear 1)"),
     ("hob_edge_radius_c2", "Hob Edge Radius, c2", "(blank = gear 1)"),
@@ -118,6 +124,9 @@ class GearApp(tk.Tk):
         super().__init__()
         self.config_data = config_manager.load_app_config()
         self.defaults = config_manager.get_defaults(self.config_data)
+        # Flank line modifications (3D model) have no fields: kept from config.json
+        # or a loaded parameter file.
+        self.flank_line_inputs = self.defaults.get('flank_line_modifications')
 
         window_config = self.config_data.get('window', {})
         self.title(window_config.get('title', "FGPG - Fine Gear Profile Generator"))
@@ -477,6 +486,12 @@ class GearApp(tk.Tk):
                 helix_angle_deg=float(self.vars['helix_angle_beta'].get() or 0),
                 helix_hand=self.vars['helix_hand'].get() or 'right',
                 face_width=float(self.vars['face_width'].get() or 0),
+                driven_face_width=optional_float(self.vars['face_width2'].get()),
+                axial_offset=float(self.vars['axial_offset'].get() or 0),
+                driver_bore_diameter=float(self.vars['bore_diameter'].get() or 0),
+                driven_bore_diameter=float(self.vars['bore_diameter2'].get() or 0),
+                rim_diameter=optional_float(self.vars['rim_diameter'].get()),
+                flank_lines=parse_flank_lines(self.flank_line_inputs),
                 speed_n1=float(self.vars['speed_n1'].get() or 0),
                 center_distance=optional_float(self.vars['center_distance_aw'].get()),
                 driven_addendum_factor=optional_float(self.vars['addendum_factor_a2'].get()),
@@ -645,7 +660,10 @@ class GearApp(tk.Tk):
         skip = {'working_directory', 'contact_ratio', 'contact_ratio_drawn', 'center_distance',
                 'tip_shortening_k', 'overlap_ratio',
                 *INSPECTION_RESULTS}
-        return {key: var.get() for key, var in self.vars.items() if key not in skip}
+        values = {key: var.get() for key, var in self.vars.items() if key not in skip}
+        if self.flank_line_inputs:
+            values['flank_line_modifications'] = self.flank_line_inputs
+        return values
 
     def open_working_directory(self) -> None:
         """Open the result folder in the system file browser."""
@@ -723,6 +741,8 @@ class GearApp(tk.Tk):
                     if value is None:  # "not set": blank, or gear 2 uses gear 1's method
                         value = SAME_AS_GEAR1 if key == 'root_fillet_method_2' else ""
                     self.vars[key].set(value)
+            self.flank_line_inputs = data_or_error.get(
+                'flank_line_modifications', self.defaults.get('flank_line_modifications'))
             self._toggle_shaper_widgets()
             self.status_var.set(f"Loaded {os.path.basename(path)}")
         else:

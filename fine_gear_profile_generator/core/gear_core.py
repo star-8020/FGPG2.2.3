@@ -7,7 +7,7 @@ from typing import Dict, Union
 
 import numpy as np
 
-from . import basic_data, gear_math, geometry_generator, helical
+from . import basic_data, gear_math, geometry_generator, helical, model3d
 from .models import (
     GearPairAnalysis,
     GearPairParameters,
@@ -154,7 +154,7 @@ def generate_gear_pair(
             p.pressure_angle_deg,
         ) * p.module / given.module  # factor of the module as given (normal for helical)
 
-    overlap = helical.overlap_ratio(given.face_width, given.helix_angle_deg, given.module)
+    overlap = helical.overlap_ratio(model3d.common_face_width(given), given.helix_angle_deg, given.module)
 
     def geometry(gear_type: str) -> GearProfileGeometry:
         profile, teeth, pitch, align, status = profiles[gear_type]
@@ -166,6 +166,9 @@ def generate_gear_pair(
             undercut_status=_describe_undercut(status),
             notes=list(profile.notes),
         )
+
+    for gear_type in ('driver', 'driven'):  # bore and rim of the 3D model
+        model3d.check_body(given, gear_type, profiles[gear_type][0])
 
     return GearPairResult(
         analysis=GearPairAnalysis(

@@ -590,13 +590,14 @@ def inspect_gear(
                     k = 0
             if k:
                 span = SpanResult(k, w, diameter_at(roll))
-        if span is not None and helix and params.face_width:
+        width = params.gear_face_width(gear_type)
+        if span is not None and helix and width:
             # The anvils need room along the teeth: W*sin(beta_b) of face width.
             need = span.span * np.sqrt(1 - cos_bb ** 2)
-            if need > params.face_width:
+            if need > width:
                 notes.append(f"Span over k={span.teeth_spanned}: it needs a face width of at least "
                              f"{need:.2f} mm (W*sin(beta_b)); the face width is "
-                             f"{params.face_width:g} mm, so use the measurement over balls.")
+                             f"{width:g} mm, so use the measurement over balls.")
 
     # Measurement over / between pins.
     pins: Optional[PinResult] = None
