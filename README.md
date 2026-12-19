@@ -85,7 +85,8 @@ override the file: `--module`, `--z1`, `--z2`, `--x1`, `--x2`, `--center-distanc
 `--backlash`, `--addendum`, `--dedendum`, `--hob-edge`, `--tooth-edge`, `--mating-allowance`,
 `--fillet-method-2`, `--cutter-tip-radius`, `--cutter-protuberance`, `--cutter-shift`, `--fillet-method`,
 `--cutter-teeth`, `--tip-shortening`, `--pin-diameter`, `--pin-diameter-2`, `--dxf-reference`,
-`--dxf-sections`, `--speed`, `--profile-slope`, `--profile-crowning`, `--profile-crowning-diameter` (and `-2`). A pin diameter
+`--dxf-sections`, `--speed`, `--profile-slope`, `--profile-crowning`, `--profile-crowning-diameter` (and `-2`),
+`--face-width-2`, `--axial-offset`, `--bore`, `--bore-2`, `--rim-diameter`. A pin diameter
 saved in the file is used unless `--pin-diameter`/`--pin-diameter-2` is given, and headless
 run records now store the pin diameters too.
 
@@ -909,6 +910,7 @@ fine_gear_profile_generator/
     helical.py            helical gears: transverse section, rack fillet with an elliptical tip
     projection.py         axial and normal sections of a helical tooth space (ISO 21771-1, Annex E)
     outline.py            the outline as an oriented chain with roles, flank sides and tangents (for 3D)
+    model3d.py            3D model inputs and frames: datum face, face widths, helix, bore, rim
   io/                     DXF (ezdxf) and PNG (matplotlib) export
   gui/fgpg_gui.py         Tkinter GUI
   utils/config_manager.py config.json and parameter files
@@ -939,6 +941,40 @@ the starting point for a solid model:
 counter-clockwise outline of the whole gear, with each top land as one arc; an internal gear also
 needs a rim radius, and its tooth loop is then a hole in the rim circle. `tests/test_outline.py`
 checks the chain against the DXF outline, its tangents against dense point sets and its joins.
+
+## 3D model inputs
+
+These inputs describe the solid model; they do not change the 2D section, the DXF or any computed
+value except the overlap ratio when gear 2 is narrower or offset. `core/model3d.py` holds the
+conventions.
+
+- **Axial frame (ISO 21771-1, 4.3.1, 8.6):** the gear axis is z. The datum face I of each gear
+  faces +z (it is the face the drawing shows) and the gear extends to -z, to face II. Positions
+  along the facewidth are measured from face I towards face II. The DXF section is the one at
+  face I. Gear 1's face I is at z = 0, gear 2's at z = -axial offset.
+- **Face widths:** `face_width` (gear 1) and `face_width2` (gear 2, blank = gear 1), with
+  `axial_offset` (mm) between the datum faces. The overlap ratio and the contact line lengths
+  use the facewidth over which the gears overlap, which is `face_width` when gear 2 has the same
+  width and no offset.
+- **Helix:** seen from the datum face, a right-hand helix turns clockwise into the gear. The
+  section at depth y is the face I section turned by `-y / p_z2` (reduced lead `p_z2 = r / tan β`,
+  ISO 21771-1, Annex E), so the sections of a pair stay in mesh. An external mate has the other
+  hand, an internal mate the same.
+- **Body:** `bore_diameter` / `bore_diameter2` (mm, 0 = solid) for an external gear, and
+  `rim_diameter` (mm) for an internal gear, whose material lies between the teeth and the rim.
+  Without a rim diameter the rim is 3 m beyond the root circle (FGPG's default, not from a
+  standard). A bore must be below the root diameter and a rim above it.
+- **Flank line modifications (ISO 21771-1, 8.4, 8.5.3)** of each flank, in `config.json` or a
+  parameter file (no GUI fields yet), for example
+  `"flank_line_modifications": {"gear1": {"both": {"C_beta": 0.005}, "left": {"C_H_beta": 0.002}}}`.
+  Keys: `C_H_beta` helix angle modification (0 at face I, the amount at face II), `C_beta`
+  crowning with its centre `b_C_beta` (mm from face I, default the middle), end reliefs
+  `C_beta_I`/`L_C_beta_I` and `C_beta_II`/`L_C_beta_II`, and the twists `S_alpha =
+  C_H_alpha_I - C_H_alpha_II` and `S_beta = C_H_beta_Na - C_H_beta_Nf` (ISO leaves the sign of a
+  twist open; FGPG's is set by these formulas). `left`/`right` are the flanks of ISO 21771-1,
+  4.2.8.2 seen from the datum face; `both` gives both. The 2D section is not changed: these values
+  are for the 3D model, and `FlankLineModification.amount()` gives the modification at any point
+  of the flank.
 
 ## Tooth tip, internal gears and warnings
 

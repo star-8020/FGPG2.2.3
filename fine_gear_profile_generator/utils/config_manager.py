@@ -13,6 +13,7 @@ from ..core.models import (
     ShaperCutterParameters,
     optional_float,
     parse_flag,
+    parse_flank_lines,
 )
 
 DEFAULT_CONFIG_FILENAME = 'config.json'
@@ -41,6 +42,17 @@ FALLBACK_DEFAULTS = {
     'helix_angle_beta': 0.0,
     'helix_hand': 'right',
     'face_width': 0.0,
+    # 3D model (core/model3d.py): face width of gear 2 in mm (None = gear 1),
+    # axial offset of gear 2's datum face in mm, bore diameters in mm (0 = solid),
+    # rim (outer) diameter of an internal gear in mm (None = default) and the flank
+    # line modifications of each flank (ISO 21771-1, 8.4, 8.5.3), e.g.
+    # {"gear1": {"both": {"C_beta": 0.005}}}.
+    'face_width2': None,
+    'axial_offset': 0.0,
+    'bore_diameter': 0.0,
+    'bore_diameter2': 0.0,
+    'rim_diameter': None,
+    'flank_line_modifications': None,
     # Rotational speed of gear 1 in rpm, for the mesh velocities; 0 = not given.
     'speed_n1': 0.0,
     'center_distance_aw': None,
@@ -215,6 +227,12 @@ def get_default_gear_pair_parameters(config_data: Dict[str, object] | None = Non
         helix_angle_deg=float(defaults.get('helix_angle_beta') or 0.0),
         helix_hand=str(defaults.get('helix_hand') or 'right'),
         face_width=float(defaults.get('face_width') or 0.0),
+        driven_face_width=optional_float(defaults.get('face_width2')),
+        axial_offset=float(defaults.get('axial_offset') or 0.0),
+        driver_bore_diameter=float(defaults.get('bore_diameter') or 0.0),
+        driven_bore_diameter=float(defaults.get('bore_diameter2') or 0.0),
+        rim_diameter=optional_float(defaults.get('rim_diameter')),
+        flank_lines=parse_flank_lines(defaults.get('flank_line_modifications')),
         speed_n1=float(defaults.get('speed_n1') or 0.0),
         center_distance=optional_float(defaults.get('center_distance_aw')),
         driven_addendum_factor=optional_float(defaults.get('addendum_factor_a2')),
