@@ -69,6 +69,7 @@ FIELD_OVERRIDES = (
     ('helix_angle_deg', 'helix_angle'),
     ('helix_hand', 'helix_hand'),
     ('face_width', 'face_width'),
+    ('speed_n1', 'speed_n1'),
     ('center_distance', 'center_distance'),
     ('driven_addendum_factor', 'a2'),
     ('driven_dedendum_factor', 'd2'),
@@ -319,6 +320,9 @@ def main(argv: Optional[list[str]] = None) -> None:
                         help='Headless: helix hand of gear 1 (an external mate has the other hand).')
     parser.add_argument('--face-width', type=float,
                         help='Headless: face width [mm], for the overlap ratio.')
+    parser.add_argument('--speed', dest='speed_n1', type=float,
+                        help='Headless: rotational speed n1 of gear 1 [rpm], for the mesh '
+                             'velocities (ISO 21771-1, 5.7).')
     parser.add_argument('--center-distance', type=float,
                         help='Headless: given centre distance a_w [mm]; sets the profile shift of '
                              'gear 2 (x2 is then not used). ISO 21771-1, 5.3.4.')
@@ -421,6 +425,7 @@ def main(argv: Optional[list[str]] = None) -> None:
         overrides = {'module': args.module, 'z1': args.z1, 'z2': args.z2,
                      'x1': args.x1, 'x2': args.x2, 'helix_angle': args.helix_angle,
                      'helix_hand': args.helix_hand, 'face_width': args.face_width,
+                     'speed_n1': args.speed_n1,
                      'center_distance': args.center_distance,
                      'a2': args.a2, 'd2': args.d2, 'c2': args.c2, 'e2': args.e2,
                      'esns': args.esns, 'esni': args.esni, 'esns2': args.esns2,

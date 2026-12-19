@@ -41,6 +41,8 @@ FALLBACK_DEFAULTS = {
     'helix_angle_beta': 0.0,
     'helix_hand': 'right',
     'face_width': 0.0,
+    # Rotational speed of gear 1 in rpm, for the mesh velocities; 0 = not given.
+    'speed_n1': 0.0,
     'center_distance_aw': None,
     # Basic rack of gear 2; None = the gear 1 value.
     'addendum_factor_a2': None,
@@ -213,6 +215,7 @@ def get_default_gear_pair_parameters(config_data: Dict[str, object] | None = Non
         helix_angle_deg=float(defaults.get('helix_angle_beta') or 0.0),
         helix_hand=str(defaults.get('helix_hand') or 'right'),
         face_width=float(defaults.get('face_width') or 0.0),
+        speed_n1=float(defaults.get('speed_n1') or 0.0),
         center_distance=optional_float(defaults.get('center_distance_aw')),
         driven_addendum_factor=optional_float(defaults.get('addendum_factor_a2')),
         driven_dedendum_factor=optional_float(defaults.get('dedendum_factor_d2')),

@@ -415,6 +415,57 @@ class ChamferTipThicknessTest(unittest.TestCase):
         self.assertTrue(any("s_aK" in n for n in chamfered.notes))
 
 
+class VelocityTest(unittest.TestCase):
+    """Velocities of the mesh (5.7.1 to 5.7.5) from the speed n1 of gear 1."""
+
+    def test_no_speed_no_velocities(self):
+        mesh = gear_core.generate_gear_pair(make_params()).basic.mesh
+        self.assertIsNone(mesh.angular_velocity)
+        self.assertIsNone(mesh.to_dict()["sliding_velocity_A_E_m_s"])
+
+    def test_against_formulas(self):
+        for case in PAIRS:
+            params = make_params(speed_n1=1450.0, **case)
+            with self.subTest(**case):
+                b = gear_core.generate_gear_pair(params).basic
+                mesh, g1, g2 = b.mesh, b.gear1, b.gear2
+                w1 = np.pi * 1450.0 / 30  # Formula 130
+                self.assertAlmostEqual(mesh.angular_velocity[0], w1, places=12)
+                self.assertAlmostEqual(mesh.angular_velocity[1] * abs(g2.teeth), w1 * g1.teeth, places=9)
+                self.assertAlmostEqual(mesh.reference_velocity, w1 * g1.reference_diameter / 2000, places=12)
+                self.assertAlmostEqual(mesh.pitch_line_velocity, w1 * g1.working_diameter / 2000, places=12)
+                # 5.7.3: the same normal velocity on both base circles.
+                self.assertAlmostEqual(mesh.normal_velocity, w1 * g1.base_diameter / 2000, places=12)
+                self.assertAlmostEqual(mesh.normal_velocity,
+                                       mesh.angular_velocity[1] * g2.base_diameter / 2000, places=12)
+                # 5.7.5: v_g = |v_r1 - v_r2| = omega1 / 1000 (1 + 1/u) g_alpha_y (u < 0 for a ring).
+                u = (g2.teeth / g1.teeth)
+                for i, key in enumerate("AE"):
+                    v_r1, v_r2 = mesh.rolling_velocity[key]
+                    self.assertAlmostEqual(mesh.sliding_velocity[i], abs(v_r1 - v_r2), places=12)
+                    g_y = abs(g1.curvature_points[key] - g1.curvature_points["C"])
+                    self.assertAlmostEqual(mesh.sliding_velocity[i], w1 / 1000 * (1 + 1 / u) * g_y,
+                                           places=10)
+
+    def test_inputs(self):
+        params = make_params(speed_n1=3000.0)
+        self.assertEqual(GearPairParameters.from_dict(params.to_calculation_dict()).speed_n1, 3000.0)
+        with self.assertRaisesRegex(ValueError, "Speed n1"):
+            make_params(speed_n1=-1.0)
+        with tempfile.TemporaryDirectory() as out:
+            buffer = io.StringIO()
+            with redirect_stdout(buffer):
+                code = fgpg_main.run_headless_mode(output_dir=out, name="speed",
+                                                   overrides={'speed_n1': 1500.0})
+            self.assertEqual(code, 0)
+            self.assertIn("omega1 = 157.080", buffer.getvalue())
+            with open(os.path.join(out, "speed.json"), encoding="utf-8") as handle:
+                record = json.load(handle)
+        self.assertEqual(record["inputs"]["speed_n1"], 1500.0)
+        self.assertAlmostEqual(record["results"]["basic_data"]["mesh"]["pitch_line_velocity_m_s"],
+                               np.pi * 1500 / 30 * 18.1299 / 2000, places=4)
+
+
 class OutputTest(unittest.TestCase):
 
     def test_headless_prints_and_records_the_basic_data(self):
