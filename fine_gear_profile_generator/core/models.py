@@ -439,6 +439,68 @@ class ShaperCutterParameters:
 FLANK_SIDES = ("left", "right")
 
 
+@dataclass(frozen=True)
+class TopographicModification:
+    """Topographical modification of one flank (ISO 21771-1, 8.5.1): amounts on a grid.
+
+    ``amounts[i][j]`` (mm, normal to the involute, material off; ``C_i,j``) is the
+    modification at the transverse section ``i``, at ``positions[i]`` mm from
+    face I, and the flank line ``j``, at the diameter ``diameters[j]`` (mm).
+    Between the grid points the amount is interpolated (8.5.1, NOTE) by a cubic
+    spline in both directions (linear or quadratic with fewer than 4 points);
+    beyond the grid the nearest edge value holds (FGPG's choice).
+    """
+
+    positions: Tuple[float, ...]
+    diameters: Tuple[float, ...]
+    amounts: Tuple[Tuple[float, ...], ...]
+
+    def __post_init__(self) -> None:
+        positions = tuple(float(v) for v in self.positions)
+        diameters = tuple(float(v) for v in self.diameters)
+        amounts = tuple(tuple(float(v) for v in row) for row in self.amounts)
+        object.__setattr__(self, "positions", positions)
+        object.__setattr__(self, "diameters", diameters)
+        object.__setattr__(self, "amounts", amounts)
+        for name, values in (("b_y", positions), ("d_y", diameters)):
+            if len(values) < 2 or not all(b > a for a, b in zip(values, values[1:])):
+                raise ValueError(f"Topographical modification: give at least two increasing {name} values.")
+        if len(amounts) != len(positions) or any(len(row) != len(diameters) for row in amounts):
+            raise ValueError(f"Topographical modification: C needs {len(positions)} rows (one per b_y) "
+                             f"of {len(diameters)} values (one per d_y).")
+        if min(diameters) <= 0:
+            raise ValueError("Topographical modification: the diameters d_y must be positive.")
+
+    @property
+    def is_zero(self) -> bool:
+        return not any(v for row in self.amounts for v in row)
+
+    def amount(self, y, diameter):
+        """Amount (mm) at ``y`` mm from face I and the diameter ``diameter`` (mm)."""
+
+        from scipy.interpolate import RectBivariateSpline
+
+        y = np.clip(np.asarray(y, dtype=float), self.positions[0], self.positions[-1])
+        d = np.clip(np.asarray(diameter, dtype=float), self.diameters[0], self.diameters[-1])
+        y, d = np.broadcast_arrays(y, d)
+        spline = RectBivariateSpline(self.positions, self.diameters, np.array(self.amounts),
+                                     kx=min(3, len(self.positions) - 1),
+                                     ky=min(3, len(self.diameters) - 1), s=0)
+        return spline.ev(y.ravel(), d.ravel()).reshape(y.shape)
+
+    def to_dict(self) -> Dict[str, object]:
+        return {"b_y": list(self.positions), "d_y": list(self.diameters),
+                "C": [list(row) for row in self.amounts]}
+
+    @classmethod
+    def from_dict(cls, values: Dict[str, object]) -> "TopographicModification":
+        if not isinstance(values, dict) or set(values) != {"b_y", "d_y", "C"}:
+            raise ValueError("A topographical modification needs b_y (mm from face I), d_y (mm) and "
+                             "C (one row per b_y, one value per d_y).")
+        return cls(positions=tuple(values["b_y"]), diameters=tuple(values["d_y"]),
+                   amounts=tuple(tuple(row) for row in values["C"]))
+
+
 @dataclass
 class FlankLineModification:
     """Flank line (helix) modifications and twist of one flank (ISO 21771-1, 8.4, 8.5.3).
@@ -471,6 +533,8 @@ class FlankLineModification:
         flank_line_twist: Twist around a flank line ``S_beta = C_H_beta_Na -
             C_H_beta_Nf`` (8.5.3): the helix slope changes linearly from the root
             form to the tip form diameter, by ``-S_beta/2`` and ``+S_beta/2``.
+        topography: Topographical modification (8.5.1) added to the others
+            (8.6: the modifications of the flank surface combine), or ``None``.
     """
 
     helix_slope: float = 0.0
@@ -484,6 +548,7 @@ class FlankLineModification:
     flank_line_twist: float = 0.0
     crowning_shape: str = "parabolic"
     end_relief_shape: str = "linear"
+    topography: Optional[TopographicModification] = None
 
     # Shapes that ISO 21771-1 allows (8.4.3 crowning, 8.4.1 end relief); the first is the default.
     CROWNING_SHAPES = ("parabolic", "arc")
@@ -500,7 +565,15 @@ class FlankLineModification:
     @property
     def is_zero(self) -> bool:
         return not any((self.helix_slope, self.crowning, self.end_relief_I, self.end_relief_II,
-                        self.profile_twist, self.flank_line_twist))
+                        self.profile_twist, self.flank_line_twist)) and (
+            self.topography is None or self.topography.is_zero)
+
+    @property
+    def varies_along_profile(self) -> bool:
+        """True when the amount changes with the profile position (twists, topography)."""
+
+        return bool(self.profile_twist or self.flank_line_twist
+                    or (self.topography is not None and not self.topography.is_zero))
 
     def check(self, face_width: float, label: str) -> None:
         """Raise ``ValueError`` when the values do not fit a facewidth ``face_width`` (mm)."""
@@ -531,20 +604,32 @@ class FlankLineModification:
             raise ValueError(f"{label}: the end relief lengths L_C_beta_I + L_C_beta_II "
                              f"({self.end_relief_length_I + self.end_relief_length_II:g} mm) "
                              f"exceed the face width {face_width:g} mm.")
+        if self.topography is not None and (self.topography.positions[0] < -1e-12
+                                            or self.topography.positions[-1] > face_width + 1e-12):
+            raise ValueError(f"{label}: the topographical modification's b_y must lie on the face width "
+                             f"0 to {face_width:g} mm.")
         if self.crowning_centre is not None and not 0 <= self.crowning_centre <= face_width:
             raise ValueError(f"{label}: the flank line crowning centre ({self.crowning_centre:g} mm "
                              f"from face I) must lie on the face width 0 to {face_width:g} mm.")
 
-    def amount(self, y, face_width: float, u=0.5):
+    def amount(self, y, face_width: float, u=0.5, diameter=None):
         """Modification (mm, normal to the involute, material off) at the distance
         ``y`` (mm) from face I and the profile position ``u`` (0 at the root form,
-        1 at the tip form diameter, along the length of roll)."""
+        1 at the tip form diameter, along the length of roll).
+
+        A topographical modification needs the ``diameter`` (mm) of the point too.
+        """
 
         y = np.asarray(y, dtype=float)
         u = np.asarray(u, dtype=float)
         b = float(face_width)
         if not b > 0:
             return np.zeros(np.broadcast(y, u).shape)
+        topo = 0.0
+        if self.topography is not None and not self.topography.is_zero:
+            if diameter is None:
+                raise ValueError("A topographical modification needs the diameter of the point.")
+            topo = self.topography.amount(y, diameter)
         out = self.helix_slope * y / b
         if self.crowning:
             centre = 0.5 * b if self.crowning_centre is None else self.crowning_centre
@@ -568,7 +653,7 @@ class FlankLineModification:
         # helix slope changing over the profile (S_beta).
         out = out + self.profile_twist * (0.5 - y / b) * u
         out = out + self.flank_line_twist * (u - 0.5) * y / b
-        return out
+        return out + topo
 
     def to_dict(self) -> Dict[str, object]:
         """The values that are set, under their ISO keys (shapes only when not the default)."""
@@ -578,6 +663,8 @@ class FlankLineModification:
         for name, key in self.SHAPE_KEYS:
             if getattr(self, name) != getattr(type(self), name):
                 out[key] = getattr(self, name)
+        if self.topography is not None:
+            out["topography"] = self.topography.to_dict()
         return out
 
     @classmethod
@@ -592,10 +679,14 @@ class FlankLineModification:
             if key in shapes:
                 out[shapes[key]] = str(value).strip().lower()
                 continue
+            if key == "topography":
+                out["topography"] = (value if isinstance(value, TopographicModification)
+                                     else TopographicModification.from_dict(value))
+                continue
             name = names.get(key, key if key in known else None)
             if name is None:
                 raise ValueError(f"Unknown flank line modification '{key}'; expected one of "
-                                 f"{', '.join([k for _, k in cls.KEYS] + [k for _, k in cls.SHAPE_KEYS])}.")
+                                 f"{', '.join([k for _, k in cls.KEYS] + [k for _, k in cls.SHAPE_KEYS] + ['topography'])}.")
             out[name] = float(value)
         return cls(**out)
 
