@@ -54,7 +54,7 @@ def segment_edge(seg: ProfileSegment, z: float = 0.0) -> TopoDS_Edge:
     for i, p in enumerate(pts, 1):
         array.SetValue(i, _pnt(p, z))
     interp = GeomAPI_Interpolate(array, False, INTERPOLATION_TOLERANCE)
-    interp.Load(gp_Vec(*seg.start_tangent, 0.0), gp_Vec(*seg.end_tangent, 0.0), True)
+    interp.Load(gp_Vec(*seg.start_tangent, 0.0), gp_Vec(*seg.end_tangent, 0.0), False)
     interp.Perform()
     if not interp.IsDone():
         raise ValueError(f"The {seg.role} curve could not be interpolated.")
