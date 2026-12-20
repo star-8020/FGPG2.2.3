@@ -137,6 +137,42 @@ class FlankLineTests(unittest.TestCase):
         np.testing.assert_allclose(e.amount([0.0, 2.0, 4.0, 10.0, 18.0, 19.0, 20.0], 20.0),
                                    [0.01, 0.005, 0.0, 0.0, 0.0, 0.01, 0.02], atol=1e-15)
 
+    def test_arc_crowning_and_parabolic_end_relief(self):
+        # ISO 21771-1, 8.4.3: crowning "arc-shaped or parabolic"; 8.4.1: end relief
+        # "linear or parabolic".
+        b, c = 20.0, 0.006
+        arc = FlankLineModification(crowning=c, crowning_shape="arc", crowning_centre=5.0)
+        radius = (15.0 ** 2 + c ** 2) / (2 * c)
+        y = np.linspace(0.0, b, 41)
+        np.testing.assert_allclose(arc.amount(y, b), radius - np.sqrt(radius ** 2 - (y - 5.0) ** 2),
+                                   atol=1e-15)
+        self.assertAlmostEqual(float(arc.amount(20.0, b)), c, places=15)  # C_beta at the farther face
+        self.assertAlmostEqual(float(arc.amount(5.0, b)), 0.0, places=15)
+        # On the circle: equal distance from its centre (5, radius).
+        np.testing.assert_allclose(np.hypot(y - 5.0, arc.amount(y, b) - radius), radius, rtol=1e-12)
+        e = FlankLineModification(end_relief_I=0.01, end_relief_length_I=4.0, end_relief_II=0.02,
+                                  end_relief_length_II=2.0, end_relief_shape="parabolic")
+        np.testing.assert_allclose(e.amount([0.0, 2.0, 4.0, 10.0, 18.0, 19.0, 20.0], b),
+                                   [0.01, 0.0025, 0.0, 0.0, 0.0, 0.005, 0.02], atol=1e-15)
+        # Tangent to the flank line where it starts.
+        h = 1e-6
+        self.assertAlmostEqual(float(e.amount(4.0 - h, b)) / h, 0.0, places=4)
+
+    def test_shapes_in_parameter_files(self):
+        mods = parse_flank_lines({'gear1': {'both': {'C_beta': 0.005, 'crowning_shape': 'Arc',
+                                                     'C_beta_II': 0.01, 'L_C_beta_II': 3.0,
+                                                     'end_relief_shape': 'parabolic'}}})
+        flank = mods['gear1']['left']
+        self.assertEqual((flank.crowning_shape, flank.end_relief_shape), ('arc', 'parabolic'))
+        self.assertEqual(flank.to_dict(), {'C_beta': 0.005, 'C_beta_II': 0.01, 'L_C_beta_II': 3.0,
+                                           'crowning_shape': 'arc', 'end_relief_shape': 'parabolic'})
+        self.assertEqual(FlankLineModification(crowning=0.01).to_dict(), {'C_beta': 0.01})
+        self.assertTrue(FlankLineModification(crowning_shape='arc').is_zero)
+        with self.assertRaisesRegex(ValueError, 'crowning_shape'):
+            replace(HELICAL, flank_lines={'gear1': {'left': {'C_beta': 0.005, 'crowning_shape': 'elliptic'}}})
+        with self.assertRaisesRegex(ValueError, 'end_relief_shape'):
+            replace(HELICAL, flank_lines={'gear1': {'left': {'end_relief_shape': 'cubic'}}})
+
     def test_twists_follow_iso_definitions(self):
         b = 20.0
         sa = FlankLineModification(profile_twist=0.003)

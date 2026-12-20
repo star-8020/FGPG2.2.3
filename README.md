@@ -333,8 +333,12 @@ conventions.
   parameter file (no GUI fields yet), for example
   `"flank_line_modifications": {"gear1": {"both": {"C_beta": 0.005}, "left": {"C_H_beta": 0.002}}}`.
   Keys: `C_H_beta` helix angle modification (0 at face I, the amount at face II), `C_beta`
-  crowning with its centre `b_C_beta` (mm from face I, default the middle), end reliefs
-  `C_beta_I`/`L_C_beta_I` and `C_beta_II`/`L_C_beta_II`, and the twists `S_alpha =
+  crowning with its centre `b_C_beta` (mm from face I, default the middle) and
+  `crowning_shape` `parabolic` (default) or `arc` ("arc-shaped or parabolic", 8.4.3; the arc
+  passes through the centre and `C_beta` at the farther face), end reliefs
+  `C_beta_I`/`L_C_beta_I` and `C_beta_II`/`L_C_beta_II` with `end_relief_shape` `linear`
+  (default) or `parabolic` ("linear or parabolic", 8.4.1; the parabola starts tangent to the
+  flank line at `L_C_beta`), and the twists `S_alpha =
   C_H_alpha_I - C_H_alpha_II` and `S_beta = C_H_beta_Na - C_H_beta_Nf` (ISO leaves the sign of a
   twist open; FGPG's is set by these formulas). `left`/`right` are the flanks of ISO 21771-1,
   4.2.8.2 seen from the datum face; `both` gives both. The 2D section is not changed: these values
