@@ -24,8 +24,10 @@ HELICAL = replace(BASE, helix_angle_deg=20.0)
 HELICAL_OFFSET = replace(BASE, helix_angle_deg=15.0, helix_hand='left', driven_face_width=6.0,
                          axial_offset=2.0, driver_bore_diameter=8.0)
 RING = replace(HELICAL, driven=replace(BASE.driven, teeth=-60), rim_diameter=72.0)
-# Flank line modifications (ISO 21771-1, 8.4, 8.5.3): crowning, slope, end reliefs, twists.
-MODS = {"gear1": {"left": {"C_beta": 0.01, "C_beta_I": 0.01, "L_C_beta_I": 2.0},
+# Flank line modifications (ISO 21771-1, 8.4, 8.5.3): crowning (arc and parabolic), slope,
+# end reliefs (parabolic and linear), twists.
+MODS = {"gear1": {"left": {"C_beta": 0.01, "crowning_shape": "arc", "C_beta_I": 0.01, "L_C_beta_I": 2.0,
+                           "end_relief_shape": "parabolic"},
                   "right": {"C_beta": 0.008, "C_H_beta": 0.005, "S_alpha": 0.01, "S_beta": 0.006,
                             "C_beta_II": 0.02, "L_C_beta_II": 3.0}},
         "gear2": {"both": {"C_beta": 0.01}}}

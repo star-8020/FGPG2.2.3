@@ -455,9 +455,15 @@ class FlankLineModification:
             centre, ``C_beta`` at the farther face.
         crowning_centre: Distance of the crowning centre from face I; ``None``
             is the middle of the facewidth.
+        crowning_shape: ``'parabolic'`` (default) or ``'arc'``: the crowning is
+            "arc-shaped or parabolic" (8.4.3); the arc passes through the centre
+            and ``C_beta`` at the farther face.
         end_relief_I, end_relief_length_I: End relief ``C_beta_I`` over the
-            length ``L_C_beta_I`` from face I (8.4.1), linear.
+            length ``L_C_beta_I`` from face I (8.4.1).
         end_relief_II, end_relief_length_II: The same at face II.
+        end_relief_shape: ``'linear'`` (default) or ``'parabolic'``: end reliefs
+            are "linear or parabolic" (8.4.1); the parabola starts tangent to the
+            flank line at ``L_C_beta`` and reaches ``C_beta_I``/``C_beta_II`` at the face.
         profile_twist: Twist of the transverse profile ``S_alpha = C_H_alpha_I -
             C_H_alpha_II`` (8.5.3): the profile slope changes linearly over the
             facewidth, by ``+S_alpha/2`` at face I and ``-S_alpha/2`` at face II
@@ -476,7 +482,14 @@ class FlankLineModification:
     end_relief_length_II: float = 0.0
     profile_twist: float = 0.0
     flank_line_twist: float = 0.0
+    crowning_shape: str = "parabolic"
+    end_relief_shape: str = "linear"
 
+    # Shapes that ISO 21771-1 allows (8.4.3 crowning, 8.4.1 end relief); the first is the default.
+    CROWNING_SHAPES = ("parabolic", "arc")
+    END_RELIEF_SHAPES = ("linear", "parabolic")
+    # Keys of the parameter files: ISO symbols for the amounts, plain names for the shapes.
+    SHAPE_KEYS = (("crowning_shape", "crowning_shape"), ("end_relief_shape", "end_relief_shape"))
     # Keys of the parameter files (ISO symbols).
     KEYS = (("helix_slope", "C_H_beta"), ("crowning", "C_beta"),
             ("crowning_centre", "b_C_beta"), ("end_relief_I", "C_beta_I"),
@@ -491,6 +504,12 @@ class FlankLineModification:
 
     def check(self, face_width: float, label: str) -> None:
         """Raise ``ValueError`` when the values do not fit a facewidth ``face_width`` (mm)."""
+
+        for name, allowed in (("crowning_shape", self.CROWNING_SHAPES),
+                              ("end_relief_shape", self.END_RELIEF_SHAPES)):
+            if getattr(self, name) not in allowed:
+                raise ValueError(f"{label}: flank line {name} must be one of {', '.join(allowed)} "
+                                 f"(got {getattr(self, name)!r}).")
 
         for name, value in (("crowning C_beta", self.crowning),
                             ("end relief C_beta_I", self.end_relief_I),
@@ -530,37 +549,53 @@ class FlankLineModification:
         if self.crowning:
             centre = 0.5 * b if self.crowning_centre is None else self.crowning_centre
             half = max(centre, b - centre)
-            out = out + self.crowning * ((y - centre) / half) ** 2
+            if self.crowning_shape == "arc":
+                # The circle through (centre, 0) and (centre +- half, C_beta):
+                # R - sqrt(R^2 - d^2), written without the cancellation.
+                radius = (half ** 2 + self.crowning ** 2) / (2 * self.crowning)
+                d2 = (y - centre) ** 2
+                out = out + d2 / (radius + np.sqrt(np.maximum(radius ** 2 - d2, 0.0)))
+            else:
+                out = out + self.crowning * ((y - centre) / half) ** 2
+        power = 2 if self.end_relief_shape == "parabolic" else 1
         if self.end_relief_I:
             length = self.end_relief_length_I
-            out = out + self.end_relief_I * np.clip(1 - y / length, 0, None)
+            out = out + self.end_relief_I * np.clip(1 - y / length, 0, None) ** power
         if self.end_relief_II:
             length = self.end_relief_length_II
-            out = out + self.end_relief_II * np.clip(1 - (b - y) / length, 0, None)
+            out = out + self.end_relief_II * np.clip(1 - (b - y) / length, 0, None) ** power
         # Twists: a profile slope changing over the facewidth (S_alpha) and a
         # helix slope changing over the profile (S_beta).
         out = out + self.profile_twist * (0.5 - y / b) * u
         out = out + self.flank_line_twist * (u - 0.5) * y / b
         return out
 
-    def to_dict(self) -> Dict[str, float]:
-        """The values that are set, under their ISO keys."""
+    def to_dict(self) -> Dict[str, object]:
+        """The values that are set, under their ISO keys (shapes only when not the default)."""
 
-        return {key: getattr(self, name) for name, key in self.KEYS
-                if getattr(self, name) not in (None, 0, 0.0)}
+        out = {key: getattr(self, name) for name, key in self.KEYS
+               if getattr(self, name) not in (None, 0, 0.0)}
+        for name, key in self.SHAPE_KEYS:
+            if getattr(self, name) != getattr(type(self), name):
+                out[key] = getattr(self, name)
+        return out
 
     @classmethod
     def from_dict(cls, values: Dict[str, object]) -> "FlankLineModification":
         known = dict(cls.KEYS)
         names = {key: name for name, key in cls.KEYS}
+        shapes = {key: name for name, key in cls.SHAPE_KEYS}
         out = {}
         for key, value in (values or {}).items():
+            if value is None or (isinstance(value, str) and not value.strip()):
+                continue
+            if key in shapes:
+                out[shapes[key]] = str(value).strip().lower()
+                continue
             name = names.get(key, key if key in known else None)
             if name is None:
                 raise ValueError(f"Unknown flank line modification '{key}'; expected one of "
-                                 f"{', '.join(k for _, k in cls.KEYS)}.")
-            if value is None or (isinstance(value, str) and not value.strip()):
-                continue
+                                 f"{', '.join([k for _, k in cls.KEYS] + [k for _, k in cls.SHAPE_KEYS])}.")
             out[name] = float(value)
         return cls(**out)
 
