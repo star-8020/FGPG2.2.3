@@ -5,9 +5,9 @@ from dataclasses import replace
 
 import numpy as np
 
-from fine_gear_profile_generator.core import gear_core, model3d, projection
+from fine_gear_profile_generator.core import gear_core, model3d, outline, projection
 from fine_gear_profile_generator.core.models import (FlankLineModification, GearPairParameters,
-                                                     parse_flank_lines)
+                                                     SegmentationSettings, parse_flank_lines)
 from fine_gear_profile_generator.main import _apply_overrides
 from fine_gear_profile_generator.utils import config_manager, output_naming
 
@@ -179,6 +179,128 @@ class FlankLineTests(unittest.TestCase):
             flank_lines={'gear1': {'both': {'C_beta': 0.005, 'S_alpha': 0.002}}}))
         self.assertEqual(plain.gear1.profile.elements, modified.gear1.profile.elements)
         self.assertEqual(plain.gear2.profile.elements, modified.gear2.profile.elements)
+
+
+
+def _dense_distance(points, curve_points):
+    """Distance of each point from a polyline."""
+
+    a, b = curve_points[:-1], curve_points[1:]
+    ab = b - a
+    out = []
+    for p in points:
+        t = np.clip(((p - a) * ab).sum(1) / (ab * ab).sum(1), 0.0, 1.0)
+        out.append(float(np.min(np.hypot(*(p - (a + t[:, None] * ab)).T))))
+    return np.array(out)
+
+
+class ModifiedSectionTests(unittest.TestCase):
+    """Flank line modifications in the transverse sections (model3d.modified_section)."""
+
+    CROWNED = replace(HELICAL, flank_lines={'gear1': {'both': {'C_beta': 0.01}},
+                                           'gear2': {'right': {'C_beta': 0.01}}})
+
+    @staticmethod
+    def _flank(segments, side):
+        return np.vstack([s.points() for s in segments if s.role == 'flank' and s.side == side])
+
+    def _pitch(self, params, gear_type, depth):
+        result = gear_core.generate_gear_pair(params)
+        geometry = result.gear2 if gear_type == 'driven' else result.gear1
+        return geometry, model3d.modified_pitch(params, gear_type, geometry.profile, depth)
+
+    def test_no_modifications_is_the_drawn_section(self):
+        result = gear_core.generate_gear_pair(HELICAL)
+        self.assertEqual(model3d.modified_section(HELICAL, 'driver', result.gear1, 7.0).outer,
+                         model3d.section_outline(HELICAL, 'driver', result.gear1).outer)
+        self.assertEqual(model3d.modification_breaks(HELICAL, 'driver'), [])
+
+    def test_depth_normal_to_the_involute(self):
+        # ISO 21771-1, 8.1: the modification is a depth normal to the involute in the
+        # transverse section; material comes off (the space gets wider).
+        dense = replace(self.CROWNED, segmentation=SegmentationSettings(400, 400, 400))
+        for gear_type in ('driver', 'driven'):
+            geometry, plain = self._pitch(dense, gear_type, 10.0)  # crowning centre: none
+            _, crowned = self._pitch(self.CROWNED, gear_type, 0.0)  # face I: C_beta
+            sides = ('left', 'right') if gear_type == 'driver' else ('right',)
+            for side in ('left', 'right'):
+                with self.subTest(gear_type, side=side):
+                    # (the ends turn along the circles, past the ends of the plain flank)
+                    depth = _dense_distance(self._flank(crowned, side)[1:-1], self._flank(plain, side))
+                    expected = 0.01 if side in sides else 0.0
+                    np.testing.assert_allclose(depth, expected, atol=2e-6)
+            angles = {side: np.mean(np.arctan2(*self._flank(crowned, side).T[::-1])) for side in sides}
+            plain_angles = {side: np.mean(np.arctan2(*self._flank(plain, side).T[::-1])) for side in sides}
+            for side in sides:  # turned away from the space centre (+x)
+                self.assertGreater(abs(angles[side]), abs(plain_angles[side]))
+
+    def test_ring_flanks_turn_towards_the_space(self):
+        params = _internal(replace(self.CROWNED, flank_lines={'gear2': {'both': {'C_beta': 0.01}}}))
+        result = gear_core.generate_gear_pair(params)
+        plain = result.gear2.profile.segments
+        crowned = model3d.modified_pitch(params, 'driven', result.gear2.profile, 0.0)
+        for side in ('left', 'right'):
+            before = np.mean(np.abs(np.arctan2(*self._flank(plain, side).T[::-1])))
+            after = np.mean(np.abs(np.arctan2(*self._flank(crowned, side).T[::-1])))
+            # The drawn space is a ring tooth: material off makes it narrower.
+            self.assertAlmostEqual(before - after, 0.01 / model3d.base_radius(params, 'driven'), places=9)
+
+    def test_profile_position_and_neighbours(self):
+        # S_alpha changes the modification along the profile: at face I by +S_alpha/2
+        # at the tip form and 0 at the root form.  The root fillet moves with the
+        # flank's root end, the tip round with its tip end; lands keep their circles.
+        params = replace(HELICAL, flank_lines={'gear1': {'right': {'S_alpha': 0.02}}})
+        geometry, twisted = self._pitch(params, 'driver', 0.0)
+        rb = model3d.base_radius(params, 'driver')
+        for old, new in zip(geometry.profile.segments, twisted):
+            a, b = old.points(), new.points()
+            turn = (np.arctan2(b[:, 1], b[:, 0]) - np.arctan2(a[:, 1], a[:, 0])) * rb
+            np.testing.assert_allclose(np.hypot(*b.T), np.hypot(*a.T), atol=1e-12)
+            if old.side != 'right':
+                if old.role != 'top_land':
+                    np.testing.assert_allclose(turn, 0.0, atol=1e-15)
+                continue
+            with self.subTest(old.role):
+                if old.role == 'root_fillet':
+                    np.testing.assert_allclose(turn, 0.0, atol=1e-15)
+                elif old.role == 'flank':
+                    self.assertAlmostEqual(turn[0], 0.0, places=12)
+                    self.assertAlmostEqual(turn[-1], 0.01, places=12)
+                    self.assertTrue(np.all(np.diff(turn) > 0))
+                elif old.role == 'tip_round':
+                    np.testing.assert_allclose(turn, 0.01, atol=1e-12)
+                elif old.role == 'top_land':
+                    self.assertAlmostEqual(turn[0], 0.01, places=12)
+                    self.assertAlmostEqual(turn[-1], 0.0, places=12)  # on the tooth centre line
+        self.assertLess(outline.chain_gap(twisted), 1e-12)
+
+    def test_outlines_stay_closed(self):
+        mods = {'gear1': {'left': {'C_beta': 0.01, 'C_beta_I': 0.01, 'L_C_beta_I': 2.0},
+                          'right': {'C_H_beta': 0.005, 'S_beta': 0.006, 'C_beta_II': 0.02, 'L_C_beta_II': 3.0}},
+                'gear2': {'both': {'C_beta': 0.01, 'S_alpha': -0.004}}}
+        cases = {
+            'rack': replace(HELICAL, flank_lines=mods),
+            'mating': replace(HELICAL, flank_lines=mods, root_fillet_method='mating_optimized'),
+            'relief': replace(HELICAL, flank_lines=mods, tip_relief=0.01, tip_relief_diameter=21.0),
+            'chamfer': replace(HELICAL, flank_lines=mods, tip_chamfer_height=0.1),
+            'ring': _internal(replace(HELICAL, flank_lines=mods)),
+        }
+        for name, params in cases.items():
+            result = gear_core.generate_gear_pair(params)
+            for gear_type, geometry in (('driver', result.gear1), ('driven', result.gear2)):
+                for depth in (0.0, 1.0, 10.0, 18.5, 20.0):
+                    with self.subTest(name, gear=gear_type, depth=depth):
+                        shape = model3d.modified_section(params, gear_type, geometry, depth)
+                        for loop in shape.loops:
+                            self.assertLess(outline.chain_gap(loop, closed=True), 1e-12)
+        self.assertEqual(model3d.modification_breaks(cases['rack'], 'driver'), [2.0, 17.0])
+        self.assertEqual(model3d.modification_breaks(cases['rack'], 'driven'), [])
+
+    def test_base_radius(self):
+        result = gear_core.generate_gear_pair(HELICAL)
+        section = result.section
+        expected = section.module * section.driver.teeth / 2 * np.cos(np.deg2rad(section.pressure_angle_deg))
+        self.assertAlmostEqual(model3d.base_radius(HELICAL, 'driver'), expected, places=12)
 
 
 class ParameterFileTests(unittest.TestCase):

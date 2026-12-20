@@ -30,12 +30,13 @@ Body
 
 from __future__ import annotations
 
-from typing import Optional, Tuple
+from dataclasses import replace
+from typing import List, Optional, Tuple
 
 import numpy as np
 
 from . import outline, projection, transformations
-from .models import Arc, GearPairParameters, ProfileSegment, StructuredToothProfile
+from .models import FLANK_SIDES, Arc, GearPairParameters, ProfileSegment, Spline, StructuredToothProfile
 
 # Rim thickness (x m_n) of an internal gear when no rim diameter is given.
 DEFAULT_RIM_THICKNESS = 3.0
@@ -164,6 +165,189 @@ def section_outline(params: GearPairParameters, gear_type: str, geometry) -> out
         return outline.gear_outline(profile, geometry.teeth, geometry.pitch_angle,
                                     rim_radius=rim_radius(params, profile))
     shape = outline.gear_outline(profile, geometry.teeth, geometry.pitch_angle)
+    bore = params.bore_diameter(gear_type)
+    if bore > 0:
+        shape.holes.append([_circle('bore', 0.5 * bore)])
+    return shape
+
+
+# --- Flank line modifications in the transverse sections (ISO 21771-1, 8.1, 8.4, 8.5.3) ---
+
+def base_radius(params: GearPairParameters, gear_type: str) -> float:
+    """Transverse base radius ``r_b = r cos(alpha_t)`` (mm)."""
+
+    alpha_t = np.arctan(np.tan(np.deg2rad(params.pressure_angle_deg))
+                        / np.cos(np.deg2rad(params.helix_angle_deg)))
+    return float(reference_radius(params, gear_type) * np.cos(alpha_t))
+
+
+def has_flank_line_modifications(params: GearPairParameters, gear_type: str) -> bool:
+    return any(not params.flank_line(gear_type, side).is_zero for side in FLANK_SIDES)
+
+
+def modification_breaks(params: GearPairParameters, gear_type: str) -> List[float]:
+    """Depths (mm from face I) strictly inside the face width where a flank line
+    modification has a kink: the ends of the end reliefs."""
+
+    width = params.gear_face_width(gear_type)
+    breaks = set()
+    for side in FLANK_SIDES:
+        mod = params.flank_line(gear_type, side)
+        if mod.end_relief_I:
+            breaks.add(float(mod.end_relief_length_I))
+        if mod.end_relief_II:
+            breaks.add(float(width - mod.end_relief_length_II))
+    return sorted(y for y in breaks if 1e-9 < y < width - 1e-9)
+
+
+def _polar(points: np.ndarray) -> np.ndarray:
+    return np.arctan2(points[:, 1], points[:, 0])
+
+
+def _rotate(points: np.ndarray, angles) -> np.ndarray:
+    c, s = np.cos(angles), np.sin(angles)
+    return np.column_stack([c * points[:, 0] - s * points[:, 1], s * points[:, 0] + c * points[:, 1]])
+
+
+def _turned_tangent(tangent, point, angle: float, rate: float) -> Tuple[float, float]:
+    """Tangent of a curve whose points are turned by an angle that changes at
+    ``rate`` (rad per mm along the curve)."""
+
+    t = np.asarray(tangent, dtype=float) + rate * np.array([-point[1], point[0]])
+    t = _rotate(t[None, :], angle)[0]
+    return outline._unit(t)
+
+
+def modified_pitch(params: GearPairParameters, gear_type: str, profile: StructuredToothProfile,
+                   depth: float) -> List[ProfileSegment]:
+    """One pitch of the outline chain (:attr:`StructuredToothProfile.segments`) with the
+    flank line modifications of the section at ``depth`` (mm from face I).
+
+    A modification is a depth normal to the involute in the transverse section
+    (ISO 21771-1, 8.1), i.e. a turn of the flank point by ``C / r_b`` about the
+    axis.  The flank takes the modification of each of its points (its profile
+    position ``u`` along the length of roll, 0 at the root form, 1 at the tip form
+    diameter); the root fillet moves with the flank's root end and the tip round or
+    chamfer with its tip end (FGPG's choice: the curves that bound the flank go
+    with it, as when the whole tooth space is cut to the modified flank).  Lands
+    keep their circles: their ends follow the curves they join, their ends on a
+    tooth centre line stay.  A curve that spans both flanks (the mating-optimised
+    fillet) blends the two ends' turns along its length.
+    """
+
+    segments = profile.segments
+    mods = {side: params.flank_line(gear_type, side) for side in FLANK_SIDES}
+    width = params.gear_face_width(gear_type)
+    if all(m.is_zero for m in mods.values()):
+        return list(segments)
+    rb = base_radius(params, gear_type)
+    # Material off turns a flank away from the drawn space centre (+x): for the
+    # ring the drawn space is a tooth, so the other way.
+    off, rolls = {}, {}
+    for side in FLANK_SIDES:
+        flank = [s for s in segments if s.role == "flank" and s.side == side]
+        if not flank:
+            raise ValueError("The outline has no flank to modify.")
+        pts = np.vstack([s.points() for s in flank])
+        sign = float(np.sign(np.mean(_polar(pts))))
+        off[side] = -sign if profile.internal else sign
+        rho = np.sqrt(np.maximum(np.hypot(*pts.T) ** 2 - rb ** 2, 0.0))
+        # Root form at the smaller radius of an external gear, the larger of a ring.
+        rolls[side] = (rho.max(), rho.min()) if profile.internal else (rho.min(), rho.max())
+
+    def turn(side, radius):
+        rho = np.sqrt(np.maximum(np.asarray(radius, dtype=float) ** 2 - rb ** 2, 0.0))
+        rho_f, rho_a = rolls[side]
+        u = np.clip((rho - rho_f) / (rho_a - rho_f), 0.0, 1.0)
+        return off[side] * mods[side].amount(depth, width, u) / rb
+
+    def end_turns(seg):
+        """Turn at the start and end of a curve that is not a land, and its rate there."""
+        pts = seg.points()
+        if seg.side is None:
+            return None
+        if seg.role == "flank":
+            h = 1e-6
+            out = []
+            for p, t in ((pts[0], seg.start_tangent), (pts[-1], seg.end_tangent)):
+                radius = float(np.hypot(*p))
+                dr_ds = float(np.dot(t, p) / radius)
+                rate = float(turn(seg.side, radius + h) - turn(seg.side, radius - h)) / (2 * h) * dr_ds
+                out.append((float(turn(seg.side, radius)), rate))
+            return out
+        u = 0.0 if seg.role == "root_fillet" else 1.0
+        value = float(off[seg.side] * mods[seg.side].amount(depth, width, u) / rb)
+        return [(value, 0.0), (value, 0.0)]
+
+    ends = [None if s.role in ("top_land", "bottom_land") else end_turns(s) for s in segments]
+    out = []
+    for i, seg in enumerate(segments):
+        known = ends[i]
+        if seg.role in ("top_land", "bottom_land") or known is None:
+            # Ends follow the neighbouring curves; chain ends (tooth centre lines) stay.
+            before = ends[i - 1][1][0] if i > 0 and ends[i - 1] is not None else 0.0
+            after = ends[i + 1][0][0] if i + 1 < len(segments) and ends[i + 1] is not None else 0.0
+            if seg.side is None and seg.role not in ("top_land", "bottom_land"):
+                # A curve across the space: blend along its length.
+                pts = seg.points()
+                s = np.concatenate([[0.0], np.cumsum(np.hypot(*np.diff(pts, axis=0).T))])
+                angles = before + (after - before) * s / s[-1]
+                rate = (after - before) / s[-1]
+                new = _rotate(pts, angles)
+                out.append(ProfileSegment(
+                    role=seg.role, side=seg.side, curve=Spline([tuple(map(float, p)) for p in new]),
+                    start_tangent=_turned_tangent(seg.start_tangent, pts[0], before, rate),
+                    end_tangent=_turned_tangent(seg.end_tangent, pts[-1], after, rate),
+                    reverse=seg.reverse, smooth=seg.smooth))
+                ends[i] = [(before, rate), (after, rate)]
+                continue
+            arc = seg.curve
+            first, last = (after, before) if seg.reverse else (before, after)
+            curve = Arc(center=arc.center, radius=arc.radius, start_angle=arc.start_angle + first,
+                        end_angle=arc.end_angle + last)
+            pts = seg.points(2)
+            out.append(ProfileSegment(
+                role=seg.role, side=seg.side, curve=curve,
+                start_tangent=_turned_tangent(seg.start_tangent, pts[0], before, 0.0),
+                end_tangent=_turned_tangent(seg.end_tangent, pts[-1], after, 0.0),
+                reverse=seg.reverse, smooth=seg.smooth))
+            continue
+        pts = seg.points()
+        if isinstance(seg.curve, Arc):  # a tip round: turned whole
+            arc = seg.curve
+            angle = known[0][0]
+            centre = _rotate(np.array([arc.center], dtype=float), angle)[0]
+            curve = Arc(center=(float(centre[0]), float(centre[1])), radius=arc.radius,
+                        start_angle=arc.start_angle + angle, end_angle=arc.end_angle + angle)
+        else:
+            angles = (turn(seg.side, np.hypot(*pts.T)) if seg.role == "flank"
+                      else np.full(len(pts), known[0][0]))
+            curve = Spline([tuple(map(float, p)) for p in _rotate(pts, angles)])
+        out.append(ProfileSegment(
+            role=seg.role, side=seg.side, curve=curve,
+            start_tangent=_turned_tangent(seg.start_tangent, pts[0], *known[0]),
+            end_tangent=_turned_tangent(seg.end_tangent, pts[-1], *known[1]),
+            reverse=seg.reverse, smooth=seg.smooth))
+    return out
+
+
+def modified_section(params: GearPairParameters, gear_type: str, geometry, depth: float) -> outline.GearOutline:
+    """The section of a gear at ``depth`` (mm from face I) in its own frame, with the
+    flank line modifications, before the helix turn (:func:`section_turn`).
+
+    The same as :func:`section_outline` (the face I section that the DXF draws)
+    when the gear has no flank line modifications.
+    """
+
+    if not has_flank_line_modifications(params, gear_type):
+        return section_outline(params, gear_type, geometry)
+    profile = geometry.profile
+    check_body(params, gear_type, profile)
+    changed = replace(profile, segments=modified_pitch(params, gear_type, profile, depth))
+    if profile.internal:
+        return outline.gear_outline(changed, geometry.teeth, geometry.pitch_angle,
+                                    rim_radius=rim_radius(params, profile))
+    shape = outline.gear_outline(changed, geometry.teeth, geometry.pitch_angle)
     bore = params.bore_diameter(gear_type)
     if bore > 0:
         shape.holes.append([_circle('bore', 0.5 * bore)])

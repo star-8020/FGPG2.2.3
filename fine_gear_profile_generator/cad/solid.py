@@ -5,12 +5,16 @@ in the axial frame of :mod:`core.model3d`: the axis is z, the datum face I lies
 at ``z = 0`` (in the gear's own frame) and the gear extends from it towards -z
 over its face width.
 
-* A spur gear is its face I section swept straight along -z (a prism).
-* A helical gear is lofted through copies of the face I section, each turned
-  by :func:`core.model3d.section_turn` for its depth (the sections of a helical
-  gear are the same curve, turned).  A section is put at least every
-  ``SECTION_TURN_STEP`` of turn; with that the solid's sections lie within about
-  a nanometre of the true ones.
+* A spur gear without flank line modifications is its face I section swept
+  straight along -z (a prism).
+* Otherwise the gear is lofted through its transverse sections: the face I
+  section with the flank line modifications of each depth
+  (:func:`core.model3d.modified_section`), turned by
+  :func:`core.model3d.section_turn` for a helical gear.  A section is put at
+  least every ``SECTION_TURN_STEP`` of turn, at least ``MIN_SECTIONS`` in a
+  piece, and the face width is lofted in pieces between the kinks of the
+  modifications (the ends of the end reliefs).  The solid's sections lie within
+  about 0.01 um of the true ones.
 * A bore (external gear) or the rim (internal gear) is a loop of the same
   section, so the solid is built in one piece: the end faces at faces I and II
   and the side faces of every loop, sewn together (no boolean operations).
@@ -67,19 +71,35 @@ def _label(gear_type: str) -> str:
     return PART_NAMES["driven" if gear_type == "driven" else "driver"]
 
 
-def section_depths(params: GearPairParameters, gear_type: str) -> np.ndarray:
-    """Depths (mm from face I) of the sections a gear is lofted through.
+def section_pieces(params: GearPairParameters, gear_type: str) -> List[np.ndarray]:
+    """Depths (mm from face I) of the sections a gear is lofted through, piece by piece.
 
-    Only the two faces for a spur gear; for a helical gear enough sections that
-    the turn between two of them is at most ``SECTION_TURN_STEP``.
+    The face width is split where a flank line modification has a kink (the ends
+    of the end reliefs), and each piece is lofted on its own.  Only the two faces
+    for a spur gear without flank line modifications; otherwise enough sections
+    that the turn between two of them is at most ``SECTION_TURN_STEP``, and at
+    least ``MIN_SECTIONS`` in a piece.
     """
 
     width = params.gear_face_width(gear_type)
+    modified = model3d.has_flank_line_modifications(params, gear_type)
     turn = abs(float(model3d.section_turn(params, gear_type, width)))
-    if turn == 0.0:
-        return np.array([0.0, width])
-    count = max(MIN_SECTIONS, math.ceil(turn / SECTION_TURN_STEP) + 1)
-    return np.linspace(0.0, width, count)
+    if turn == 0.0 and not modified:
+        return [np.array([0.0, width])]
+    edges = [0.0] + model3d.modification_breaks(params, gear_type) + [width]
+    pieces = []
+    for start, end in zip(edges[:-1], edges[1:]):
+        piece_turn = turn * (end - start) / width
+        count = max(MIN_SECTIONS, math.ceil(piece_turn / SECTION_TURN_STEP) + 1)
+        pieces.append(np.linspace(start, end, count))
+    return pieces
+
+
+def section_depths(params: GearPairParameters, gear_type: str) -> np.ndarray:
+    """All the depths of :func:`section_pieces`, each once."""
+
+    pieces = section_pieces(params, gear_type)
+    return np.concatenate([pieces[0]] + [p[1:] for p in pieces[1:]])
 
 
 def _moved(shape: TopoDS_Shape, turn: float = 0.0, z: float = 0.0,
@@ -97,22 +117,16 @@ def _is_circle(loop: Sequence[ProfileSegment]) -> bool:
             and abs(loop[0].curve.end_angle - loop[0].curve.start_angle - 2 * np.pi) < 1e-12)
 
 
-def _loop_side(loop: Sequence[ProfileSegment], params: GearPairParameters, gear_type: str,
-               depths: np.ndarray) -> TopoDS_Shape:
-    """The side faces swept by one closed loop of the section over the face width."""
+def _side_faces(loop_wires: Sequence[TopoDS_Shape], label: str) -> TopoDS_Shape:
+    """The side faces lofted through the wires of one loop at successive depths."""
 
-    width = float(depths[-1])
-    if _is_circle(loop):
-        return BRepPrimAPI_MakePrism(occ_outline.segment_edge(loop[0]), gp_Vec(0.0, 0.0, -width)).Shape()
-    wire = occ_outline.loop_wire(loop)
     loft = BRepOffsetAPI_ThruSections(False, False)
     loft.CheckCompatibility(False)
-    for depth in depths:
-        turn = float(model3d.section_turn(params, gear_type, depth))
-        loft.AddWire(TopoDS.Wire_s(_moved(wire, turn, -float(depth))))
+    for wire in loop_wires:
+        loft.AddWire(TopoDS.Wire_s(wire))
     loft.Build()
     if not loft.IsDone():
-        raise ValueError(f"The teeth of {_label(gear_type).lower()} could not be lofted.")
+        raise ValueError(f"The teeth of {label.lower()} could not be lofted.")
     return loft.Shape()
 
 
@@ -140,30 +154,51 @@ def _sewn_solid(faces: Sequence[TopoDS_Shape], label: str) -> TopoDS_Shape:
 def check_inputs(params: GearPairParameters, gear_type: str) -> None:
     """Raise ``ValueError`` when a gear's solid cannot be built from the inputs."""
 
-    label = _label(gear_type)
     if not params.gear_face_width(gear_type) > 0:
-        raise ValueError(f"The solid of {label.lower()} needs its face width.")
-    if any(not params.flank_line(gear_type, side).is_zero for side in ("left", "right")):
-        raise ValueError(f"{label}: flank line modifications are not built into the solid yet.")
+        raise ValueError(f"The solid of {_label(gear_type).lower()} needs its face width.")
 
 
 def gear_solid(params: GearPairParameters, gear_type: str,
                result: Optional[GearPairResult] = None) -> TopoDS_Shape:
     """The solid of ``'driver'`` (gear 1) or ``'driven'`` (gear 2) in its own frame:
-    axis z, face I at ``z = 0``, the gear towards -z."""
+    axis z, face I at ``z = 0``, the gear towards -z.
+
+    The transverse section at each depth is the face I section with the flank line
+    modifications of that depth (:func:`model3d.modified_section`), turned along
+    the helix (:func:`model3d.section_turn`).
+    """
 
     check_inputs(params, gear_type)
+    label = _label(gear_type)
     result = result if result is not None else gear_core.generate_gear_pair(params)
     geometry = result.gear2 if gear_type == "driven" else result.gear1
-    shape = model3d.section_outline(params, gear_type, geometry)
-    depths = section_depths(params, gear_type)
-    face_one = occ_outline.outline_face(shape)
-    width = float(depths[-1])
-    if len(depths) == 2:  # a straight sweep
+    pieces = section_pieces(params, gear_type)
+    width = float(pieces[-1][-1])
+    if len(pieces) == 1 and len(pieces[0]) == 2:  # a straight sweep
+        face_one = occ_outline.outline_face(model3d.section_outline(params, gear_type, geometry))
         return BRepPrimAPI_MakePrism(face_one, gp_Vec(0.0, 0.0, -width)).Shape()
-    face_two = _moved(face_one, float(model3d.section_turn(params, gear_type, width)), -width)
-    sides = [_loop_side(loop, params, gear_type, depths) for loop in shape.loops]
-    return _sewn_solid([face_one, face_two] + sides, _label(gear_type))
+
+    def placed(shape, depth):
+        return _moved(shape, float(model3d.section_turn(params, gear_type, depth)), -float(depth))
+
+    sections = {}
+
+    def section(depth):
+        if depth not in sections:
+            sections[depth] = model3d.modified_section(params, gear_type, geometry, depth)
+        return sections[depth]
+
+    faces = [placed(occ_outline.outline_face(section(0.0)), 0.0),
+             placed(occ_outline.outline_face(section(width)), width)]
+    for k, loop in enumerate(section(0.0).loops):
+        if _is_circle(loop):  # the bore or the rim: a cylinder
+            faces.append(BRepPrimAPI_MakePrism(occ_outline.segment_edge(loop[0]),
+                                               gp_Vec(0.0, 0.0, -width)).Shape())
+            continue
+        for depths in pieces:
+            wires = [placed(occ_outline.loop_wire(section(float(y)).loops[k]), float(y)) for y in depths]
+            faces.append(_side_faces(wires, label))
+    return _sewn_solid(faces, label)
 
 
 def placed_solid(params: GearPairParameters, gear_type: str, solid: TopoDS_Shape,
