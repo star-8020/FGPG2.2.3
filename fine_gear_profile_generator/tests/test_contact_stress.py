@@ -5,6 +5,10 @@ contact, the equivalent radius of curvature of ISO 21771-1 (7.4) at the pitch
 point, and the nominal flank stress of ISO 6336-2 (zone factor Z_H, elasticity
 factor Z_E; for a spur pair in single contact at C the two must agree, and the
 ratio of the pressures at B and C is M_1).  Clause numbers only.
+
+The relief recommendation (second half of issue #40) is checked against the
+ISO 6336-1 method B single stiffness worked out by hand, the single tooth
+contact points of the basic data, and by drawing the suggested relief.
 """
 
 from __future__ import annotations
@@ -138,6 +142,69 @@ class FormulaTest(unittest.TestCase):
         self.assertLess(report.points["C"], external.points["C"])
 
 
+class ReliefTest(unittest.TestCase):
+
+    def test_single_stiffness_by_hand(self):
+        # Default pair: z = 18/36, x = 0.2/0, h_fP = 1.25 m, alpha = 20 deg (ISO 6336-1 method B).
+        q = (0.04723 + 0.15551 / 18 + 0.25791 / 36 - 0.00635 * 0.2 - 0.11654 * 0.2 / 18
+             + 0.00529 * 0.2 ** 2)
+        c_b = 1 + 0.5 * (1.2 - 1.25)
+        self.assertAlmostEqual(contact_stress.single_stiffness(make_params()), 0.8 * c_b / q, places=12)
+        # A shorter dedendum, a ring and a helix angle change it as the method says.
+        self.assertGreater(contact_stress.single_stiffness(make_params(dedendum=1.1)),
+                           contact_stress.single_stiffness(make_params()))
+        ring = make_params(z1=20, x1=0.0, z2=-60, x2=0.0)
+        q_ring = 0.04723 + 0.15551 / 20
+        self.assertAlmostEqual(contact_stress.single_stiffness(ring), 0.8 * c_b / q_ring, places=12)
+        self.assertLess(contact_stress.single_stiffness(make_params(beta=20.0)),
+                        contact_stress.single_stiffness(make_params()))
+
+    def test_amount_and_start_diameters(self):
+        result = run(torque_t1=2.0, face_width=10.0)
+        report, b = result.contact, result.basic
+        rec = report.relief
+        eps = b.mesh.path_of_contact / b.mesh.base_pitch
+        self.assertAlmostEqual(rec.mesh_stiffness, rec.single_stiffness * (0.75 * eps + 0.25), places=12)
+        self.assertAlmostEqual(rec.deflection, report.iso.tangential_force / (10.0 * rec.single_stiffness) / 1000,
+                               places=15)
+        tip1, tip2 = rec.reliefs
+        self.assertEqual((tip1.gear, tip1.kind, tip2.gear, tip2.kind), (1, "tip", 2, "tip"))
+        for relief, gear in ((tip1, b.gear1), (tip2, b.gear2)):
+            self.assertEqual(relief.amount, rec.deflection)
+            # Long relief from the point of single contact next to the tip, to the active tip.
+            self.assertAlmostEqual(relief.long_start, gear.single_contact_high, places=9)
+            self.assertAlmostEqual(relief.end_diameter, gear.active_tip_diameter, places=9)
+            self.assertLess(relief.long_start, relief.short_start)
+            self.assertLess(relief.short_start, relief.end_diameter)
+            self.assertIsNone(relief.given)
+        double = run(torque_t1=4.0, face_width=10.0).contact.relief
+        self.assertAlmostEqual(double.deflection, 2 * rec.deflection, places=15)
+
+    def test_suggested_relief_can_be_drawn(self):
+        for extra in (dict(), dict(beta=20.0), dict(z1=24, x1=0.0, z2=30, x2=0.3)):
+            with self.subTest(**extra):
+                rec = run(torque_t1=20.0, face_width=10.0, **extra).contact.relief
+                tip1, tip2 = rec.reliefs
+                for start in ("long_start", "short_start"):
+                    drawn = run(torque_t1=20.0, face_width=10.0, tip_relief=tip1.amount,
+                                tip_relief_diameter=getattr(tip1, start), driven_tip_relief=tip2.amount,
+                                driven_tip_relief_diameter=getattr(tip2, start), **extra)
+                    self.assertTrue(any("tip relief" in n for n in drawn.gear1.notes))
+                    given = drawn.contact.relief.reliefs[0].given
+                    self.assertEqual(given, (tip1.amount, getattr(tip1, start)))
+
+    def test_internal_pair_gets_a_pinion_root_relief(self):
+        result = run(torque_t1=5.0, face_width=20.0, z1=28, x1=0.4098, z2=-85, x2=-0.6678, backlash=0.065)
+        rec, g1 = result.contact.relief, result.basic.gear1
+        self.assertEqual([(r.gear, r.kind) for r in rec.reliefs], [(1, "tip"), (1, "root")])
+        root = rec.reliefs[1]
+        self.assertAlmostEqual(root.long_start, g1.single_contact_low, places=9)
+        self.assertGreater(root.long_start, root.short_start)
+        self.assertGreater(root.short_start, root.end_diameter)
+        self.assertIn("ring gear takes no relief", rec.note)
+        self.assertTrue(any(line.startswith("Relief suggestion gear 1 root") for line in result.contact.lines()))
+
+
 class OutputTest(unittest.TestCase):
 
     def test_headless_prints_and_records(self):
@@ -150,6 +217,7 @@ class OutputTest(unittest.TestCase):
             text = buffer.getvalue()
             self.assertIn("Contact stress  : T1 = 2 N m, b = 10.0000 mm", text)
             self.assertIn("ISO 6336-2 nominal (K = 1)", text)
+            self.assertIn("Relief suggestion gear 2 tip", text)
             with open(os.path.join(out, "hertz.json"), encoding="utf-8") as handle:
                 record = json.load(handle)
         self.assertEqual(record["inputs"]["torque_t1"], 2.0)

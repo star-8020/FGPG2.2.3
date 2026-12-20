@@ -159,6 +159,10 @@ the involute in the transverse plane, the plane in which a profile tester measur
 Gear 2 has its own four values (`tip_relief_caa2`, …, flags ending in `-2`), since the
 diameters belong to one gear; they are not copied from gear 1.
 
+With a torque `T1` and a face width, the run suggests an amount and two start diameters (long and
+short relief) from the tooth deflection; see
+[Relief suggestion](gear-data.md#relief-suggestion).
+
 The tip round `e` is drawn tangent to the relieved flank and the tip circle. The root fillet is
 turned with the root relief (as the tool that relieves the root generates it), so it still meets
 the flank and the root is `C_αf` thinner on each side; `Y_F·Y_S` is estimated on this drawn root.

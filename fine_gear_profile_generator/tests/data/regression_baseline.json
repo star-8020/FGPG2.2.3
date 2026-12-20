@@ -1168,6 +1168,32 @@
     "D": null,
     "E": null
    },
+   "relief_recommendation": {
+    "deflection_one_pair_mm": 0.002079667238396,
+    "mesh_stiffness_c_gamma_alpha_N_mm_um": 16.01091777347,
+    "note": null,
+    "reliefs": [
+     {
+      "amount_mm": 0.002079667238396,
+      "contact_end_diameter_mm": 21.4654664988,
+      "gear": 1,
+      "given_amount_and_start_mm": null,
+      "kind": "tip",
+      "long_relief_start_diameter_mm": 20.28449248782,
+      "short_relief_start_diameter_mm": 20.85187589424
+     },
+     {
+      "amount_mm": 0.002079667238396,
+      "contact_end_diameter_mm": 40.20173299004,
+      "gear": 2,
+      "given_amount_and_start_mm": null,
+      "kind": "tip",
+      "long_relief_start_diameter_mm": 39.20370086099,
+      "short_relief_start_diameter_mm": 39.68931887623
+     }
+    ],
+    "single_stiffness_c_prime_N_mm_um": 12.55132182577
+   },
    "sigma_H_at_points_MPa": {
     "A": 595.6135318813,
     "B": 491.2836597585,
@@ -4021,6 +4047,32 @@
     "C": 1,
     "D": 1,
     "E": 2
+   },
+   "relief_recommendation": {
+    "deflection_one_pair_mm": 0.00117822640863,
+    "mesh_stiffness_c_gamma_alpha_N_mm_um": 21.61456866951,
+    "note": "a ring gear takes no relief, so its tip relief is given as a root relief of the pinion",
+    "reliefs": [
+     {
+      "amount_mm": 0.00117822640863,
+      "contact_end_diameter_mm": 30.72237539061,
+      "gear": 1,
+      "given_amount_and_start_mm": null,
+      "kind": "tip",
+      "long_relief_start_diameter_mm": 29.13242949656,
+      "short_relief_start_diameter_mm": 29.89093181851
+     },
+     {
+      "amount_mm": 0.00117822640863,
+      "contact_end_diameter_mm": 27.12705477869,
+      "gear": 1,
+      "given_amount_and_start_mm": null,
+      "kind": "root",
+      "long_relief_start_diameter_mm": 28.13233549271,
+      "short_relief_start_diameter_mm": 27.58331210337
+     }
+    ],
+    "single_stiffness_c_prime_N_mm_um": 15.15595196844
    },
    "sigma_H_at_points_MPa": {
     "A": 280.7467785753,
@@ -9115,6 +9167,32 @@
     "C": 1,
     "D": 1,
     "E": 2
+   },
+   "relief_recommendation": {
+    "deflection_one_pair_mm": 0.001728784108895,
+    "mesh_stiffness_c_gamma_alpha_N_mm_um": 17.46663215934,
+    "note": null,
+    "reliefs": [
+     {
+      "amount_mm": 0.001728784108895,
+      "contact_end_diameter_mm": 20.31002393739,
+      "gear": 1,
+      "given_amount_and_start_mm": null,
+      "kind": "tip",
+      "long_relief_start_diameter_mm": 18.89339645358,
+      "short_relief_start_diameter_mm": 19.56358658648
+     },
+     {
+      "amount_mm": 0.001728784108895,
+      "contact_end_diameter_mm": 37.88965792396,
+      "gear": 2,
+      "given_amount_and_start_mm": null,
+      "kind": "tip",
+      "long_relief_start_diameter_mm": 36.70413609151,
+      "short_relief_start_diameter_mm": 37.2748582974
+     }
+    ],
+    "single_stiffness_c_prime_N_mm_um": 12.85424947388
    },
    "sigma_H_at_points_MPa": {
     "A": 623.6042025257,

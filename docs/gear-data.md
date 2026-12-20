@@ -103,8 +103,8 @@ report only and a first estimate for comparing designs (issue #40), not a load c
   occurs. The run record also holds the curve `(d1, d2, σ_H)` from A to E.
 - Not counted: the load distribution across the face width (lead crowning, end relief,
   misalignment; this needs the 3D model, issues #42 and #43), the effect of profile
-  modifications and tooth deflection on the load sharing (a relief at the tip unloads A and E),
-  and the load factors `K` of ISO 6336.
+  modifications and tooth deflection on the load sharing (a relief at the tip unloads A and E;
+  see the relief suggestion below), and the load factors `K` of ISO 6336.
 
 For comparison the nominal flank stress of ISO 6336-2 is given with all `K` factors 1:
 `σ_H0 = Z_H·Z_E·Z_ε·Z_β·√(F_t/(d_1·b)·(u + 1)/u)`, with the zone factor `Z_H`, the contact ratio
@@ -119,6 +119,38 @@ Default pair with `T1` = 2 N·m and `b` = 10 mm: `σ_H` at A/B/C/D/E = 623.6/662
 `tests/test_contact_stress.py` checks the pressure at C against the Hertz formula for two
 cylinders, the single contact pressure against `σ_H0 / Z_ε` and the ratio of the pressures at B
 and C against `M_1`.
+
+### Relief suggestion
+
+With the same inputs the run also suggests how much tip relief to give (`Relief` lines, run
+record `contact_stress.relief_recommendation`). ISO 21771-1 (8.3.2) defines the shape of a relief
+but no amounts, so this is a first estimate for one load, to start from:
+
+- Stiffness from ISO 6336-1 method B: the single stiffness `c' = c'_th·C_M·C_R·C_B·cos β` with
+  `c'_th = 1/q'` (`q'` from the virtual numbers of teeth and the profile shifts of the pinion and
+  wheel; a ring counts with an infinite number of teeth), `C_M` = 0.8, `C_R` = 1 (solid gear blanks;
+  bores and rims are not counted) and `C_B` from the dedendum of the basic rack and the pressure
+  angle (the mean of both gears). The mesh stiffness is `c_γα = c'·(0.75·ε_α + 0.25)`. These are
+  the well-known formulas, written without the standard at hand (a step towards issue #44).
+- Amount: the deflection of one tooth pair under the load, `C_a = F_t / (b·c')` (in ISO 6336-1 the
+  tip relief that just makes up for the deflection; application factor `K_A` = 1). For another
+  design load scale it with the torque.
+- Where: on each gear's tip, ending at its tip contact (E on gear 1, A on gear 2 for an external
+  pair), starting either at the point of single contact next to the tip (*long* relief, D on
+  gear 1 and B on gear 2, so the whole double contact zone is relieved) or halfway between that
+  point and the tip contact (*short* relief). A long relief evens out the transmission error at the
+  design load; a short relief takes less of the flank and keeps more contact at light loads.
+- A ring gear takes no relief in FGPG, so for an internal pair the relief for the ring's tip is
+  given as a root relief of the pinion, from its single contact point B down to A.
+- A relief already given on that flank is shown next to the suggestion. Enter a suggestion as
+  `tip_relief_caa` / `tip_relief_dca` (gear 2: `…2`; see [Tip and root relief](inputs.md#tip-and-root-relief)).
+
+Not worked out: the load sharing and the contact stress with the relief, the transmission error
+(no LTCA or FEA), profile crowning, and loads that vary. Default pair with `T1` = 2 N·m and
+`b` = 10 mm: `c'` = 12.85, `c_γα` = 17.47 N/(mm·µm), `C_a` = 1.7 µm, long relief from
+`d` = 18.893 mm (gear 1) and 36.704 mm (gear 2). The tests check `c'` against a hand calculation,
+the start diameters against the single contact points of the basic data, and draw the suggested
+reliefs.
 
 ---
 
