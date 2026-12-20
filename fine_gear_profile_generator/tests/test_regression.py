@@ -104,6 +104,13 @@ CASES: Dict[str, GearPairParameters] = {
     # Protuberance hob (ISO 21771-1, 8.2.1): pr, alpha_pr and grinding allowance q.
     "spur_protuberance_hob": _pair(24, 0.2, 48, 0.0, module=2.0, hob_protuberance=0.12,
                                    hob_protuberance_angle_deg=10.0, hob_allowance=0.08),
+    # Hertz contact stress from a torque (issue #40): spur, helical with a bronze gear 2,
+    # and an internal pair.
+    "spur_contact_stress": _pair(18, 0.2, 36, 0.0, face_width=10.0, torque_t1=2.0),
+    "helical_contact_stress": _pair(18, 0.2, 36, 0.0, helix_angle=20.0, face_width=20.0, torque_t1=5.0,
+                                    driven_elastic_modulus=110000.0, driven_poisson_ratio=0.34),
+    "internal_contact_stress": _pair(28, 0.4098, -85, -0.6678, backlash=0.065, face_width=20.0,
+                                     torque_t1=5.0),
 }
 
 
@@ -202,6 +209,10 @@ def summarise(params: GearPairParameters) -> Dict[str, object]:
             "transverse_module": _num(result.section.module),
             "transverse_pressure_angle_deg": _num(result.section.pressure_angle_deg),
         }
+    if result.contact is not None:  # only with a torque; other cases keep their keys
+        contact = result.contact.to_dict()
+        contact.pop("curve_d1_d2_sigma_H")
+        summary["contact_stress"] = json.loads(json.dumps(contact), parse_float=lambda text: _num(float(text)))
     return summary
 
 
@@ -310,6 +321,10 @@ class RegressionBaselineTest(unittest.TestCase):
             self.assertIn(text, notes1)
         for text in ("tip chamfer", "root relief", "profile slope"):
             self.assertIn(text, notes2)
+        # Contact stress only where a torque is given.
+        self.assertNotIn("contact_stress", b["default_pair"])
+        for name in ("spur_contact_stress", "helical_contact_stress", "internal_contact_stress"):
+            self.assertGreater(b[name]["contact_stress"]["sigma_H_max_MPa"], 0, name)
         for gear in ("gear1", "gear2"):
             hob = b["spur_protuberance_hob"][gear]
             self.assertIn("protuberance hob undercut", " ".join(hob["notes"]))

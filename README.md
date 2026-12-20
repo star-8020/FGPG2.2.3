@@ -85,7 +85,7 @@ override the file: `--module`, `--z1`, `--z2`, `--x1`, `--x2`, `--center-distanc
 `--backlash`, `--addendum`, `--dedendum`, `--hob-edge`, `--tooth-edge`, `--mating-allowance`,
 `--fillet-method-2`, `--cutter-tip-radius`, `--cutter-protuberance`, `--cutter-shift`, `--fillet-method`,
 `--cutter-teeth`, `--tip-shortening`, `--pin-diameter`, `--pin-diameter-2`, `--dxf-reference`,
-`--dxf-sections`, `--speed`, `--profile-slope`, `--profile-crowning`, `--profile-crowning-diameter` (and `-2`),
+`--dxf-sections`, `--speed`, `--torque`, `--elastic-modulus`, `--poisson` (and `-2`), `--profile-slope`, `--profile-crowning`, `--profile-crowning-diameter` (and `-2`),
 `--face-width-2`, `--axial-offset`, `--bore`, `--bore-2`, `--rim-diameter`. A pin diameter
 saved in the file is used unless `--pin-diameter`/`--pin-diameter-2` is given, and headless
 run records now store the pin diameters too.
@@ -189,7 +189,10 @@ stops the run with a message that names the field):
 - helix angle 0° ≤ β < 45° (`helix_angle_beta`, 0 = spur gear), hand `right` or `left`
   (`helix_hand`, the hand of gear 1; gear 2 has the opposite hand) and face width ≥ 0
   (`face_width` in mm, used for the overlap ratio and the contact lines; 0 = not given);
-- speed `speed_n1` ≥ 0 rpm (0 = not given), used only for the velocities in the basic data.
+- speed `speed_n1` ≥ 0 rpm (0 = not given), used only for the velocities in the basic data;
+- torque `torque_t1` ≥ 0 N·m on gear 1 (0 = not given), modulus of elasticity `elastic_modulus_e`
+  > 0 MPa and Poisson's ratio 0 ≤ `poisson_ratio_nu` < 0.5 (steel, 206000 MPa and 0.3, by
+  default; `_e2`, `_nu2` for gear 2, blank = gear 1), used only for the contact stress.
 
 ## More documentation
 
@@ -201,7 +204,7 @@ The details behind the inputs and results are in `docs/`:
   was validated (external and internal gears), the mating-optimised fillet, and `Y_F·Y_S` of
   every fillet method.
 - [Gear data, helical gears, checks and inspection](docs/gear-data.md): basic gear data
-  (ISO 21771-1), helical gears, tooth tip and warnings, tip-to-root clearance, contact ratio,
+  (ISO 21771-1), Hertz contact stress, helical gears, tooth tip and warnings, tip-to-root clearance, contact ratio,
   inspection dimensions and tooth thickness limits, checks against published examples.
 - [References](docs/REFERENCES.md): the sources and where to obtain them.
 
@@ -321,6 +324,9 @@ checks that.
   protuberance flank, like the spur model.
 - `Y_F·Y_S` is an estimate for comparing fillets of one tooth, not a full ISO 6336 rating, and
   is not given for an internal gear.
+- The Hertz contact stress takes the load as uniform across the face width and shared equally
+  by the pairs in contact; profile and flank line modifications, tooth deflection and the load
+  factors of ISO 6336 are not counted (see [Hertz contact stress](docs/gear-data.md#hertz-contact-stress)).
 - For a spur pair whose contact ratio over the drawn flanks is 2 or more, `Y_F·Y_S` is still
   taken with the load at SAP + one base pitch, and the deep tooth factor `Y_DT` is not applied;
   a note says so. Below 1 there is no single tooth contact and no estimate is given.

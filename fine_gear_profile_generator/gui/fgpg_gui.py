@@ -36,6 +36,7 @@ SPEC_FIELDS = [
     ("face_width", "Face Width", "[mm] (0 = not given)"),
     ("bore_diameter", "Bore Diameter", "[mm] (0 = none, 3D)"),
     ("speed_n1", "Speed, n1", "[rpm] (0 = not given)"),
+    ("torque_t1", "Torque, T1", "[N m] (0 = not given)"),
     ("thickness_upper_esns", "Thickness Dev., E_sns", "[mm] (blank = none)"),
     ("thickness_lower_esni", "Thickness Dev., E_sni", "[mm] (blank = none)"),
     ("hob_protuberance_pr", "Hob Protuberance, pr", "[mm] (0 = none)"),
@@ -50,6 +51,8 @@ SPEC_FIELDS = [
     ("profile_slope_cha", "Profile Slope, C_H_alpha", "[mm] (+ = tip, 0 = none)"),
     ("profile_crowning_ca", "Profile Crowning, C_alpha", "[mm] (0 = none)"),
     ("profile_crowning_dca", "Crowning Centre, d", "[mm] (0 = middle)"),
+    ("elastic_modulus_e", "Modulus of Elasticity, E", "[MPa] (steel 206000)"),
+    ("poisson_ratio_nu", "Poisson's Ratio, nu", "(steel 0.3)"),
 ]
 
 HELIX_HAND_LABEL = "Helix Hand (gear 1) ="
@@ -61,7 +64,9 @@ FIRST_ADVANCED_KEY_2 = "thickness_upper_esns2"
 # Angles and diameters only say where or how a modification is made; a
 # loaded value that differs from the default still opens the section.
 _ADVANCED_PLACE_KEYS = ("hob_protuberance_angle", "tip_chamfer_angle", "tip_relief_dca",
-                        "root_relief_dcf", "profile_crowning_dca")
+                        "root_relief_dcf", "profile_crowning_dca",
+                        # material (steel by default): only a changed value opens the section
+                        "elastic_modulus_e", "poisson_ratio_nu")
 
 # On/off settings shown as check boxes ('on' / 'off' in the variables).
 CHECKBOX_KEYS = ("tip_shortening", "dxf_reference", "dxf_sections")
@@ -93,6 +98,8 @@ MATING_FIELDS = [
     ("profile_slope_cha2", "Profile Slope, C_H_alpha2", "[mm] (+ = tip, 0 = none)"),
     ("profile_crowning_ca2", "Profile Crowning, C_alpha2", "[mm] (0 = none)"),
     ("profile_crowning_dca2", "Crowning Centre 2, d", "[mm] (0 = middle)"),
+    ("elastic_modulus_e2", "Modulus of Elasticity, E2", "[MPa] (blank = gear 1)"),
+    ("poisson_ratio_nu2", "Poisson's Ratio, nu2", "(blank = gear 1)"),
 ]
 
 SHAPER_FIELDS = [
@@ -120,6 +127,12 @@ INSPECTION_RESULTS = ('inspection_1', 'inspection_2')
 PREVIEW_SIZE = 600  # pixels
 REPORT_LINES = 10   # visible lines of the run report (it scrolls)
 WARNING_COLOUR = "#b45309"
+
+
+def _float_or(text: str, default: float) -> float:
+    """A number from an entry; blank gives ``default`` (0 stays 0)."""
+    value = optional_float(text)
+    return default if value is None else value
 
 
 def _split_fields(fields, first_advanced_key):
@@ -636,6 +649,11 @@ class GearApp(tk.Tk):
                 rim_diameter=optional_float(self.vars['rim_diameter'].get()),
                 flank_lines=parse_flank_lines(self.flank_line_inputs),
                 speed_n1=float(self.vars['speed_n1'].get() or 0),
+                torque_t1=float(self.vars['torque_t1'].get() or 0),
+                elastic_modulus=float(self.vars['elastic_modulus_e'].get() or 206000),
+                poisson_ratio=_float_or(self.vars['poisson_ratio_nu'].get(), 0.3),
+                driven_elastic_modulus=optional_float(self.vars['elastic_modulus_e2'].get()),
+                driven_poisson_ratio=optional_float(self.vars['poisson_ratio_nu2'].get()),
                 center_distance=optional_float(self.vars['center_distance_aw'].get()),
                 driven_addendum_factor=optional_float(self.vars['addendum_factor_a2'].get()),
                 driven_dedendum_factor=optional_float(self.vars['dedendum_factor_d2'].get()),
@@ -793,6 +811,8 @@ class GearApp(tk.Tk):
                 lines += [f"\u2139 {label}: {line}"
                           for line in data.lines(params.module, bool(params.helix_angle_deg))]
             lines += [f"\u2139 Mesh: {line}" for line in result.basic.mesh.lines()]
+            if result.contact is not None:
+                lines += [f"\u2139 Contact stress: {line}" for line in result.contact.lines()]
             for label, gear in (("Gear 1", gear1), ("Gear 2", gear2)):
                 if gear.fillet_info is not None:
                     lines += [f"\u2139 {label} fillet: {line}" for line in gear.fillet_info.lines(params.module)]
