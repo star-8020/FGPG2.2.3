@@ -36,7 +36,7 @@ jobs:
         run: |
           pip install -e ".[dev,cad]"
           python -c "import fine_gear_profile_generator.cad as c; assert c.available(), c.INSTALL_HINT"
-          python -m pytest -q -rs -m step
+          python -m pytest -n auto -q -rs -m step
 
   windows-installer:
     runs-on: windows-latest
@@ -85,4 +85,4 @@ jobs:
         shell: cmd
         env:
           FGPG_REQUIRE_CAD: "1"
-        run: .venv\Scripts\python.exe -m pytest -q -rs -m step
+        run: .venv\Scripts\python.exe -m pytest -n auto -q -rs -m step

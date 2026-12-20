@@ -1,4 +1,4 @@
-# Fine Gear Profile Generator (FGPG) 2.2.3
+# Fine Gear Profile Generator (FGPG) 2.3.0
 
 FGPG generates precise 2D tooth profiles of spur and helical gear pairs, external and internal
 (helical gears are drawn in the transverse section, see [Helical gears](docs/gear-data.md#helical-gears)), and exports
@@ -254,7 +254,7 @@ fine_gear_profile_generator/
     outline.py            the outline as an oriented chain with roles, flank sides and tangents (for 3D)
     model3d.py            3D model inputs and frames: datum face, face widths, helix, bore, rim
   io/                     DXF (ezdxf) and PNG (matplotlib) export
-  cad/                    optional CAD layer (OCP): outline as edges and faces, shape checks, STEP
+  cad/                    optional CAD layer (OCP): outline as edges and faces, gear solids, STEP files
   gui/fgpg_gui.py         Tkinter GUI
   utils/config_manager.py config.json and parameter files
   utils/output_naming.py  unique result file names and run records
@@ -321,7 +321,7 @@ conventions.
 
 ### Optional CAD layer
 
-The solid model will use OpenCASCADE through OCP, as an optional install:
+The solid model uses OpenCASCADE through OCP, as an optional install:
 `pip install -e ".[cad]"` (pins `cadquery-ocp` 7.9.3.1.1, the release the other BIMM projects
 use; OCP has wheels for Python 3.12 to 3.14 only, so nothing is installed on 3.15). On Windows,
 `install_windows.bat` installs Python 3.14 and offers this layer
@@ -332,6 +332,15 @@ checks that.
 - `cad/occ_outline.py` turns the outline chain into edges: arcs exactly, splines interpolated
   with the chain's end tangents, so tangent joins stay tangent; then wires and the section face
   with its bore or rim.
+- `cad/solid.py` builds the gear solids (issue #42): a spur gear is its face I section swept along
+  -z over its face width; a helical gear is lofted through the face I section turned along the
+  helix (a section at least every 5° of turn, at least 5 sections; the solid's sections lie within
+  0.01 µm of the true ones). The bore or rim is a loop of the same section, so each gear is one
+  solid sewn from its faces. `placed_solid()` puts a gear in mesh as the DXF does (with an axial
+  offset, a helical gear 2 is turned along its helix by the offset so the pair meshes over the
+  whole face width), and `write_steps(params, dir, name)` writes `name.step` (both gears in mesh,
+  parts "Gear 1" and "Gear 2"), `name_gear1.step` and `name_gear2.step` (each gear in its own
+  frame), in millimetres. Flank line modifications are not built in yet.
 - `cad/validation.py` checks a shape (BRepCheck validity, solid and face counts, volume, area,
   bounds) and round-trips it through a STEP file written in millimetres.
 - `tests/test_cad.py` (marker `step`) builds the face I section of spur, internal, undercut,
@@ -339,11 +348,17 @@ checks that.
   checks the edge tangents, and extrudes prisms that must be valid single solids whose STEP copy
   keeps volume, bounds and the mm unit. CI runs the whole suite without the layer, then installs
   it on Python 3.12 to 3.14 and runs these tests, which must not skip there.
+- `tests/test_solid.py` (marker `step`) checks the solids of spur, helical (also left-hand with a
+  narrower, offset gear 2 and a bore) and internal helical pairs: one valid solid of the section
+  area times the face width, sections between the lofted ones within 0.01 µm of the turned face I
+  section, no overlap in mesh and the normal backlash as the closest gap, and STEP files that read
+  back with the same volumes, the part names and the mm unit.
 
 ## Known limitations
 
-- Helical gears: no 3D model is made. The shaper fillet of a helical gear uses a full elliptical tip but an offset
-  protuberance flank, like the spur model.
+- 3D model: so far only from Python (`cad.solid`), without flank line modifications; options in
+  the command line and the GUI follow. The shaper fillet of a helical gear uses a full elliptical
+  tip but an offset protuberance flank, like the spur model.
 - `Y_F·Y_S` is an estimate for comparing fillets of one tooth and is not given for an internal
   gear. The ISO 6336 load capacity report built on it gives reference values only: its formulas
   are written without the standard at hand and wait for the checks in

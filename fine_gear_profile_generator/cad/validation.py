@@ -46,16 +46,22 @@ def _count(shape: TopoDS_Shape, kind) -> int:
 
 
 def check_shape(shape: TopoDS_Shape) -> ShapeReport:
-    """Validity (BRepCheck), number of solids and faces, volume, area and bounds."""
+    """Validity (BRepCheck), number of solids and faces, volume, area and bounds
+    (all 0 for an empty shape).
+
+    Volume and area come from OpenCASCADE's default integration, which is good to
+    about 1e-5 (relative) on lofted and swept B-spline faces.
+    """
 
     volume, area = GProp_GProps(), GProp_GProps()
     BRepGProp.VolumeProperties_s(shape, volume)
     BRepGProp.SurfaceProperties_s(shape, area)
     box = Bnd_Box()
     BRepBndLib.AddOptimal_s(shape, box, False, False)
+    bounds = (0.0,) * 6 if box.IsVoid() else tuple(float(v) for v in box.Get())
     return ShapeReport(valid=BRepCheck_Analyzer(shape).IsValid(), solids=_count(shape, TopAbs_SOLID),
                        faces=_count(shape, TopAbs_FACE), volume=float(volume.Mass()),
-                       area=float(area.Mass()), bounds=tuple(float(v) for v in box.Get()))
+                       area=float(area.Mass()), bounds=bounds)
 
 
 def quiet() -> None:

@@ -1,3 +1,3 @@
 """Fine Gear Profile Generator (FGPG): involute gear tooth profiles as DXF and PNG."""
 
-__version__ = "2.2.3"
+__version__ = "2.3.0"
