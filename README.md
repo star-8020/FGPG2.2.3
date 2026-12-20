@@ -362,10 +362,14 @@ conventions.
   contact is where the roll angle plus (or minus, as the involute unwinds) the section's helix
   turn is the same; `tests/test_model3d.py` checks that these are straight lines tangent to the
   base cylinder. The kink where a triangular end relief starts runs slanted across the sections,
-  so the loft smooths it: near it the solid is within about 0.3 µm of the true flank. A twist or a
-  topographical modification, which change along the profile, leaves a corner where the flank
-  meets the fillet and the tip round (about 1.2° at the fillet for `S_alpha` = 10 µm on a module 1,
-  18-tooth gear); so does a triangular end relief that reaches the root or tip form.
+  so the loft smooths it: near it the solid is within about 0.3 µm of the true flank. A
+  modification that changes along the profile (a twist, a topographical modification, a
+  triangular end relief) turns the flank's tangent where it meets the fillet and the tip round
+  (by about 1.2° at the fillet for `S_alpha` = 10 µm on a module 1, 18-tooth gear). The fillet
+  and the tip curve therefore bend over the last `0.1·m_n` before the flank (`G1_BLEND_LENGTH`)
+  so that they meet it tangentially (G1); the bend moves them by well under 1 µm (0.3 µm in that
+  example), and beyond it they are the turned plain curves. This is FGPG's choice: ISO 21771-1
+  does not say how a fillet meets a modified flank.
 
 ### Optional CAD layer
 

@@ -6,7 +6,7 @@ from dataclasses import replace
 import numpy as np
 
 from fine_gear_profile_generator.core import gear_core, model3d, outline, projection
-from fine_gear_profile_generator.core.models import (FlankLineModification, GearPairParameters,
+from fine_gear_profile_generator.core.models import (Arc, FlankLineModification, GearPairParameters,
                                                      SegmentationSettings, TopographicModification,
                                                      parse_flank_lines)
 from fine_gear_profile_generator.main import _apply_overrides
@@ -421,12 +421,15 @@ class ModifiedSectionTests(unittest.TestCase):
     def test_profile_position_and_neighbours(self):
         # S_alpha changes the modification along the profile: at face I by +S_alpha/2
         # at the tip form and 0 at the root form.  The root fillet moves with the
-        # flank's root end, the tip round with its tip end; lands keep their circles.
+        # flank's root end, the tip round with its tip end (bent near the flank to meet
+        # it tangentially); lands keep their circles.
         params = replace(HELICAL, flank_lines={'gear1': {'right': {'S_alpha': 0.02}}})
         geometry, twisted = self._pitch(params, 'driver', 0.0)
         rb = model3d.base_radius(params, 'driver')
         for old, new in zip(geometry.profile.segments, twisted):
             a, b = old.points(), new.points()
+            if len(a) != len(b) or type(old.curve) is not type(new.curve):  # bent near the flank (G1): the ends
+                a, b = a[[0, -1]], b[[0, -1]]
             turn = (np.arctan2(b[:, 1], b[:, 0]) - np.arctan2(a[:, 1], a[:, 0])) * rb
             np.testing.assert_allclose(np.hypot(*b.T), np.hypot(*a.T), atol=1e-12)
             if old.side != 'right':
@@ -446,6 +449,51 @@ class ModifiedSectionTests(unittest.TestCase):
                     self.assertAlmostEqual(turn[0], 0.01, places=12)
                     self.assertAlmostEqual(turn[-1], 0.0, places=12)  # on the tooth centre line
         self.assertLess(outline.chain_gap(twisted), 1e-12)
+
+    def test_fillet_meets_a_twisted_flank_tangentially(self):
+        # A modification that changes along the profile turns the flank's tangent; the
+        # root fillet and the tip round bend over G1_BLEND_LENGTH x m to meet it (G1),
+        # and stay the turned plain curves beyond that.
+        cases = {'rack': HELICAL, 'mating': replace(HELICAL, root_fillet_method='mating_optimized'),
+                 'ring': _internal(HELICAL)}
+        mods = {'both': {'S_alpha': 0.01, 'S_beta': 0.01,
+                         'topography': {'b_y': [0.0, 20.0], 'd_y': [17.0, 22.0, 80.0],
+                                        'C': [[0.0, 0.004, 0.0], [0.003, 0.0, 0.0]]}}}
+        blend = model3d.G1_BLEND_LENGTH * HELICAL.module
+        for name, base in cases.items():
+            gear_type = 'driven' if name == 'ring' else 'driver'
+            params = replace(base, flank_lines={'gear2' if name == 'ring' else 'gear1': mods})
+            geometry = getattr(gear_core.generate_gear_pair(params), 'gear2' if name == 'ring' else 'gear1')
+            plain = geometry.profile.segments
+            for depth in (0.0, 13.0):
+                chain = model3d.modified_pitch(params, gear_type, geometry.profile, depth)
+                for k in range(1, len(chain)):
+                    if 'flank' not in (chain[k - 1].role, chain[k].role) or not plain[k].smooth:
+                        continue
+                    with self.subTest(name, depth=depth, join=(chain[k - 1].role, chain[k].role)):
+                        np.testing.assert_allclose(chain[k - 1].end_tangent, chain[k].start_tangent, atol=1e-12)
+                if name == 'mating':
+                    continue
+                for old, new in zip(plain, chain):
+                    if old.role not in ('root_fillet', 'tip_round'):
+                        continue
+                    # Beyond the blend the curve is the plain one turned as a whole (by
+                    # its turn at the other end, a land), within it 0.15 x blend x the
+                    # flank's tangent turn rate at most.
+                    pts = new.points()
+                    s = np.concatenate([[0.0], np.cumsum(np.hypot(*np.diff(pts, axis=0).T))])
+                    land_end = 0 if old.role == ('tip_round' if old.side == 'left' else 'root_fillet') else -1
+                    turn = (np.arctan2(pts[land_end, 1], pts[land_end, 0])
+                            - np.arctan2(old.points()[land_end, 1], old.points()[land_end, 0]))
+                    c, sn = np.cos(turn), np.sin(turn)
+                    rigid = (old.points(4000) if isinstance(old.curve, Arc) else model3d._resampled(old, 4000)) \
+                        @ np.array([[c, sn], [-sn, c]])
+                    off = _dense_distance(pts, rigid)
+                    far = (s > blend + 1e-9) & (s[-1] - s > blend + 1e-9)
+                    with self.subTest(name, depth=depth, curve=(old.role, old.side)):
+                        self.assertLess(off[far].max() if far.any() else 0.0, 2e-6)
+                        self.assertLess(off.max(), 1e-3)
+
 
     def test_outlines_stay_closed(self):
         mods = {'gear1': {'left': {'C_beta': 0.01, 'C_beta_I': 0.01, 'L_C_beta_I': 2.0},

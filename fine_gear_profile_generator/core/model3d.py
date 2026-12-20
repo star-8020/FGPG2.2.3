@@ -258,6 +258,40 @@ def _resampled(seg: ProfileSegment, count: int) -> np.ndarray:
     return spline(np.linspace(0.0, s[-1], count))
 
 
+# Length (x m_n) over which a root fillet or tip curve bends to meet a flank whose
+# modification changes along the profile tangentially (G1); FGPG's choice.
+G1_BLEND_LENGTH = 0.1
+
+
+def _blended(seg: ProfileSegment, first: float, last: float, start_rate, end_rate,
+             blend_length: float):
+    """Points of a curve next to a modified flank and their turns: the turns go from
+    ``first`` to ``last`` linearly along the curve, and within ``blend_length`` of an
+    end that joins a flank they bend so that their rate there is the flank's
+    (``start_rate``/``end_rate``; ``None`` for an end that does not join one).  The
+    curve then meets the flank with the flank's tangent.  Returns the points, their
+    turns and the rates at both ends."""
+
+    length_hint = seg.points()
+    total = float(np.sum(np.hypot(*np.diff(length_hint, axis=0).T)))
+    blend = min(blend_length, 0.5 * total)
+    count = int(min(400, max(len(length_hint), np.ceil(10 * total / blend) + 1)))
+    pts = seg.points(count) if isinstance(seg.curve, Arc) else _resampled(seg, count)
+    s = np.concatenate([[0.0], np.cumsum(np.hypot(*np.diff(pts, axis=0).T))])
+    base_rate = (last - first) / s[-1]
+    angles = first + base_rate * s
+    rates = [base_rate, base_rate]
+    if start_rate is not None:
+        sigma = np.clip(s, 0.0, blend)
+        angles = angles + (start_rate - base_rate) * sigma * (1 - sigma / blend) ** 2
+        rates[0] = start_rate
+    if end_rate is not None:
+        sigma = np.clip(s[-1] - s, 0.0, blend)
+        angles = angles - (end_rate - base_rate) * sigma * (1 - sigma / blend) ** 2
+        rates[1] = end_rate
+    return pts, angles, rates
+
+
 def modified_pitch(params: GearPairParameters, gear_type: str, profile: StructuredToothProfile,
                    depth: float) -> List[ProfileSegment]:
     """One pitch of the outline chain (:attr:`StructuredToothProfile.segments`) with the
@@ -339,6 +373,14 @@ def modified_pitch(params: GearPairParameters, gear_type: str, profile: Structur
         return [(value, 0.0), (value, 0.0)]
 
     ends = [None if s.role in ("top_land", "bottom_land") else end_turns(s) for s in segments]
+    blend_length = G1_BLEND_LENGTH * params.module
+
+    def _flank_rate(k, end):
+        """The turn rate of segment ``k`` at its ``end`` (0 start, 1 end) if it is a flank."""
+        if 0 <= k < len(segments) and segments[k].role == "flank":
+            return ends[k][end][1]
+        return None
+
     out = []
     for i, seg in enumerate(segments):
         known = ends[i]
@@ -348,17 +390,21 @@ def modified_pitch(params: GearPairParameters, gear_type: str, profile: Structur
             after = ends[i + 1][0][0] if i + 1 < len(segments) and ends[i + 1] is not None else 0.0
             if seg.side is None and seg.role not in ("top_land", "bottom_land"):
                 # A curve across the space: blend along its length.
-                pts = seg.points()
-                s = np.concatenate([[0.0], np.cumsum(np.hypot(*np.diff(pts, axis=0).T))])
-                angles = before + (after - before) * s / s[-1]
-                rate = (after - before) / s[-1]
+                if any(m.varies_along_profile for m in mods.values()):
+                    pts, angles, rates = _blended(seg, before, after, _flank_rate(i - 1, 1),
+                                                  _flank_rate(i + 1, 0), blend_length)
+                else:
+                    pts = seg.points()
+                    s = np.concatenate([[0.0], np.cumsum(np.hypot(*np.diff(pts, axis=0).T))])
+                    angles = before + (after - before) * s / s[-1]
+                    rates = [(after - before) / s[-1]] * 2
                 new = _rotate(pts, angles)
                 out.append(ProfileSegment(
                     role=seg.role, side=seg.side, curve=Spline([tuple(map(float, p)) for p in new]),
-                    start_tangent=_turned_tangent(seg.start_tangent, pts[0], before, rate),
-                    end_tangent=_turned_tangent(seg.end_tangent, pts[-1], after, rate),
+                    start_tangent=_turned_tangent(seg.start_tangent, pts[0], before, rates[0]),
+                    end_tangent=_turned_tangent(seg.end_tangent, pts[-1], after, rates[1]),
                     reverse=seg.reverse, smooth=seg.smooth))
-                ends[i] = [(before, rate), (after, rate)]
+                ends[i] = [(before, rates[0]), (after, rates[1])]
                 continue
             arc = seg.curve
             first, last = (after, before) if seg.reverse else (before, after)
@@ -372,6 +418,16 @@ def modified_pitch(params: GearPairParameters, gear_type: str, profile: Structur
                 reverse=seg.reverse, smooth=seg.smooth))
             continue
         pts = seg.points()
+        joins = (_flank_rate(i - 1, 1), _flank_rate(i + 1, 0))
+        if seg.role != "flank" and mods[seg.side].varies_along_profile and any(r is not None for r in joins):
+            # Bend near the flank so that the curve meets it tangentially (G1).
+            pts, angles, rates = _blended(seg, known[0][0], known[1][0], *joins, blend_length)
+            out.append(ProfileSegment(
+                role=seg.role, side=seg.side, curve=Spline([tuple(map(float, p)) for p in _rotate(pts, angles)]),
+                start_tangent=_turned_tangent(seg.start_tangent, pts[0], known[0][0], rates[0]),
+                end_tangent=_turned_tangent(seg.end_tangent, pts[-1], known[1][0], rates[1]),
+                reverse=seg.reverse, smooth=seg.smooth))
+            continue
         if isinstance(seg.curve, Arc):  # a tip round: turned whole
             arc = seg.curve
             angle = known[0][0]
