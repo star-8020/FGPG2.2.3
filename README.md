@@ -341,7 +341,11 @@ conventions.
   flank line at `L_C_beta`), a topographical modification `topography` (8.5.1: `b_y`, the
   transverse sections in mm from face I; `d_y`, the flank lines as diameters in mm; `C`, one row of
   amounts per `b_y` with one value per `d_y`, in mm; cubic-spline interpolation between the grid
-  points, the edge values beyond it), and the twists `S_alpha =
+  points, the edge values beyond it), triangular end reliefs (8.5.2) `C_Ta` from the roll angle
+  `xi_Ta` (deg, at face I) towards the tip and `C_Tf` from `xi_Tf` towards the root (constant
+  along the lines of contact, growing linearly with their roll angle to `C_Ta`/`C_Tf` at the
+  corner of the usable flank that the last line reaches; the linear growth and where the amount
+  is given are FGPG's choice, as ISO describes the relief without numbers), and the twists `S_alpha =
   C_H_alpha_I - C_H_alpha_II` and `S_beta = C_H_beta_Na - C_H_beta_Nf` (ISO leaves the sign of a
   twist open; FGPG's is set by these formulas). `left`/`right` are the flanks of ISO 21771-1,
   4.2.8.2 seen from the datum face; `both` gives both. The 2D section is not changed: these values
@@ -354,10 +358,14 @@ conventions.
   The root fillet moves with the flank's root end and the tip round or chamfer with its tip end
   (FGPG's choice: the curves that bound a flank go with it, as when the whole tooth space is cut
   to the modified flank); lands keep their circles, and a mating-optimised fillet that spans the
-  space blends the two flanks' turns. The modifications of a flank add up (8.6). A twist or a
+  space blends the two flanks' turns. The modifications of a flank add up (8.6). A line of
+  contact is where the roll angle plus (or minus, as the involute unwinds) the section's helix
+  turn is the same; `tests/test_model3d.py` checks that these are straight lines tangent to the
+  base cylinder. The kink where a triangular end relief starts runs slanted across the sections,
+  so the loft smooths it: near it the solid is within about 0.3 µm of the true flank. A twist or a
   topographical modification, which change along the profile, leaves a corner where the flank
   meets the fillet and the tip round (about 1.2° at the fillet for `S_alpha` = 10 µm on a module 1,
-  18-tooth gear).
+  18-tooth gear); so does a triangular end relief that reaches the root or tip form.
 
 ### Optional CAD layer
 
@@ -402,9 +410,10 @@ checks that.
 
 ## Known limitations
 
-- 3D model: topographic modifications and triangular end relief (ISO 21771-1, 8.5.1, 8.5.2) are not
-  modelled. The shaper fillet of a helical gear uses a full elliptical
-  tip but an offset protuberance flank, like the spur model.
+- 3D model: near the start line of a triangular end relief the solid is within about 0.3 µm of the
+  true flank (elsewhere 0.01 µm).
+- The shaper fillet of a helical gear uses a full elliptical tip but an offset protuberance flank,
+  like the spur model.
 - `Y_F·Y_S` is an estimate for comparing fillets of one tooth and is not given for an internal
   gear. The ISO 6336 load capacity report built on it gives reference values only: its formulas
   are written without the standard at hand and wait for the checks in
