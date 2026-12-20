@@ -40,19 +40,37 @@ jobs:
 
   windows-installer:
     runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # 3.14 is the version install_windows.bat installs (with the optional 3D layer);
+        # 3.15 is kept for 2D, without the 3D layer (OCP has no wheels for it yet).
+        python-version: ["3.14", "3.15"]
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
+        id: py
         with:
-          python-version: "3.15"
+          python-version: ${{ matrix.python-version }}
           cache: pip
-          cache-dependency-path: fine_gear_profile_generator/requirements.txt
-      - name: Run install_windows.bat
+          cache-dependency-path: |
+            fine_gear_profile_generator/requirements.txt
+            fine_gear_profile_generator/requirements-cad.txt
+      - name: Run install_windows.bat (with FGPG_CAD=1)
         shell: cmd
         env:
           FGPG_NONINTERACTIVE: "1"
+          FGPG_CAD: "1"
+          # The runner has several Pythons; use the one of this matrix leg.
+          FGPG_PYTHON: ${{ steps.py.outputs.python-path }}
         run: call install_windows.bat
       # One command per step: a cmd step reports only its last command's exit code.
+      - name: The installer chose the expected Python
+        shell: cmd
+        run: .venv\Scripts\python.exe -c "import sys; assert sys.version.startswith('${{ matrix.python-version }}.'), sys.version"
+      - name: 3D layer installed on 3.14, skipped on 3.15
+        shell: cmd
+        run: .venv\Scripts\python.exe -c "import sys, fine_gear_profile_generator.cad as c; assert c.available() == (sys.version_info < (3, 15)), c.INSTALL_HINT"
       - name: Test tools in the installed environment
         shell: cmd
         run: .venv\Scripts\python.exe -m pip install pytest pytest-xdist
@@ -62,3 +80,9 @@ jobs:
       - name: GUI tests in the installed environment
         shell: cmd
         run: .venv\Scripts\python.exe -m pytest -q -rs fine_gear_profile_generator/tests/test_gui.py
+      - name: Solid and STEP tests in the installed environment
+        if: matrix.python-version == '3.14'
+        shell: cmd
+        env:
+          FGPG_REQUIRE_CAD: "1"
+        run: .venv\Scripts\python.exe -m pytest -q -rs -m step

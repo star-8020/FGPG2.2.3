@@ -24,6 +24,25 @@ class TestPackaging(unittest.TestCase):
         required = sorted(line.strip() for line in lines if line.strip() and not line.startswith("#"))
         self.assertEqual(sorted(self.project["dependencies"]), required)
 
+    def test_cad_extra_matches_requirements_cad_txt(self):
+        # install_windows.bat installs the optional 3D layer from requirements-cad.txt,
+        # pip from the "cad" extra; cad/__init__.py names the same OCP release.
+        from fine_gear_profile_generator import cad
+
+        lines = (ROOT / "fine_gear_profile_generator" / "requirements-cad.txt").read_text().splitlines()
+        required = [line.strip() for line in lines if line.strip() and not line.startswith("#")]
+        extra = [spec.split(";")[0].strip() for spec in self.project["optional-dependencies"]["cad"]]
+        self.assertEqual(extra, required)
+        self.assertEqual(required, [f"cadquery-ocp=={cad.OCP_VERSION}"])
+
+    def test_windows_installer_targets_a_python_with_the_cad_layer(self):
+        # OCP has wheels up to Python 3.14, so the installer installs 3.14.
+        bat = (ROOT / "install_windows.bat").read_text()
+        self.assertIn('set "TARGET=3.14"', bat)
+        self.assertIn("requirements-cad.txt", bat)
+        cad_spec = self.project["optional-dependencies"]["cad"][0]
+        self.assertIn("python_version < '3.15'", cad_spec)
+
     def test_entry_point_and_version(self):
         self.assertEqual(self.project["scripts"]["fgpg"], "fine_gear_profile_generator.main:main")
         self.assertEqual(self.project["requires-python"], ">=3.12")
