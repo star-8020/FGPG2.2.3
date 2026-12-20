@@ -21,7 +21,8 @@ dependencies = [
 [project.optional-dependencies]
 dev = ["pytest", "pytest-xdist", "ruff"]
 # Optional CAD layer for the 3D model (fine_gear_profile_generator/cad). OCP has wheels for
-# Python 3.12 to 3.14 only, so it is skipped on later versions.
+# Python 3.12 to 3.14 only, so it is skipped on later versions. Keep in step with
+# fine_gear_profile_generator/requirements-cad.txt (used by install_windows.bat).
 cad = ["cadquery-ocp==7.9.3.1.1; python_version < '3.15'"]
 
 [project.scripts]

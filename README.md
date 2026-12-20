@@ -24,11 +24,17 @@ the contact ratio, the mesh and assembly checks and the inspection dimensions.
 
 1. Download the repository (green **Code** button → *Download ZIP*) and unzip it, or `git clone` it.
 2. Double-click **`install_windows.bat`** (once). It
-   - looks for the newest installed Python 3.12 or newer and uses it. If none is found, it
-     installs Python 3.15 with `winget` (or 3.14 if 3.15 is not available). If it finds 3.12,
-     3.13 or 3.14, it keeps that version and only offers 3.15 as an optional upgrade,
+   - looks for Python 3.14, 3.13 or 3.12 and uses it. If none is found, it installs Python 3.14
+     with `winget` (or 3.13 if 3.14 is not available). Python 3.14 is the newest version the
+     optional 3D layer runs on. If it finds 3.12 or 3.13, it keeps that version and offers 3.14
+     as an optional upgrade; if it finds only 3.15, it offers 3.14 (3.15 works for 2D only),
    - creates a private environment in `.venv` and installs the packages,
+   - offers the optional 3D layer (OpenCASCADE, about 130 MB to download; see
+     [Optional CAD layer](#optional-cad-layer)). 2D drawings work without it,
    - runs a quick test generation into `result/`.
+
+   Without prompts: `set FGPG_NONINTERACTIVE=1`; then `FGPG_CAD=1` installs the 3D layer
+   (`FGPG_CAD=0` or no value skips it), and `FGPG_PYTHON` can name the `python.exe` to use.
 3. Double-click **`run_fgpg.bat`** to start the GUI.
 
 ### Any OS (manual)
@@ -146,7 +152,8 @@ xvfb-run -a python -m pytest   # Linux without a desktop: include the GUI tests
 ```
 
 CI runs the tests on Linux (Python 3.12, 3.14 and 3.15, including the real Tk GUI under
-Xvfb). It also runs `install_windows.bat` on a Windows runner.
+Xvfb). It also runs `install_windows.bat` on Windows runners with Python 3.14 (with the 3D layer
+and its solid and STEP tests) and 3.15 (2D only).
 
 `tests/test_regression.py` pins everything FGPG reports for sixteen representative pairs
 (the default pair, rack undercut, mating-optimised and shaper fillets, internal pairs,
@@ -316,7 +323,9 @@ conventions.
 
 The solid model will use OpenCASCADE through OCP, as an optional install:
 `pip install -e ".[cad]"` (pins `cadquery-ocp` 7.9.3.1.1, the release the other BIMM projects
-use; OCP has wheels for Python 3.12 to 3.14 only, so nothing is installed on 3.15). Without it
+use; OCP has wheels for Python 3.12 to 3.14 only, so nothing is installed on 3.15). On Windows,
+`install_windows.bat` installs Python 3.14 and offers this layer
+(`fine_gear_profile_generator/requirements-cad.txt`, the same pin). Without it
 FGPG works as before; nothing outside `fine_gear_profile_generator/cad/` imports OCP, and a test
 checks that.
 

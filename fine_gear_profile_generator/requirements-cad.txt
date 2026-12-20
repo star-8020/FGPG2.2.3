@@ -1,0 +1,5 @@
+# Optional CAD layer for the 3D model (OpenCASCADE through OCP), installed by
+# install_windows.bat on request. Keep in step with the "cad" extra in pyproject.toml
+# and OCP_VERSION in fine_gear_profile_generator/cad/__init__.py.
+# OCP has wheels for Python 3.12 to 3.14 only.
+cadquery-ocp==7.9.3.1.1
