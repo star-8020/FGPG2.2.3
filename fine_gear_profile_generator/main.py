@@ -17,9 +17,10 @@ import sys
 from dataclasses import replace
 from typing import Optional
 
+from . import cad
 from .core import gear_core, inspection
 from .core.models import FILLET_METHODS, HELIX_HANDS, RATING_FIELDS, ShaperCutterParameters
-from .io import dxf_exporter, image_exporter
+from .io import dxf_exporter, image_exporter, step_exporter
 from .utils import config_manager, output_naming
 
 
@@ -137,6 +138,7 @@ def run_headless_mode(
     overrides: Optional[dict] = None,
     dxf_reference: bool = False,
     dxf_sections: bool = False,
+    step: bool = False,
 ) -> int:
     """Generate a gear pair without a GUI (config.json defaults or a parameter file).
 
@@ -165,6 +167,9 @@ def run_headless_mode(
         dxf_sections: For a helical pair, also write ``<name>_sections.dxf``
             with the transverse, normal and axial sections of one tooth space of
             each gear (ISO 21771-1, Annex E).
+        step: Also write the solids as STEP files: ``<name>.step`` (both gears in
+            mesh), ``<name>_gear1.step`` and ``<name>_gear2.step``.  Needs the
+            optional CAD layer and the face width.
 
     Returns:
         Process exit code (0 on success).
@@ -173,6 +178,9 @@ def run_headless_mode(
     print("Running in headless mode...")
 
     config_data = config_manager.load_app_config()
+    if step and not step_exporter.available():
+        print(f"An error occurred during the headless run: {cad.INSTALL_HINT}", file=sys.stderr)
+        return 1
 
     try:
         if params_file is not None:
@@ -245,6 +253,10 @@ def run_headless_mode(
                 print(f"Wrote {sections_path}")
             else:
                 print("Note: --dxf-sections applies to helical gears only; no section file written.")
+        step_paths = []
+        if step:
+            step_paths = step_exporter.export_gear_pair_to_step(working_dir, params, result, base)
+            outputs['step'] = [os.path.basename(path) for path in step_paths]
         record_path = os.path.join(working_dir, base + '.json')
         record_inputs = output_naming.inputs_from_parameters(params)
         for key, value in zip(('pin_diameter_1', 'pin_diameter_2'), pin_diameters):
@@ -320,6 +332,8 @@ def run_headless_mode(
             print(f"Note ({label} inspection): {note}")
     print(f"Wrote {image_path}")
     print(f"Wrote {dxf_path}")
+    for path in step_paths:
+        print(f"Wrote {path}")
     print(f"Wrote {record_path}")
     return 0
 
@@ -466,6 +480,10 @@ def main(argv: Optional[list[str]] = None) -> None:
                         help='Headless, helical gears: also write <name>_sections.dxf with the '
                              'transverse, normal and axial sections of one tooth space of each '
                              'gear (ISO 21771-1, Annex E).')
+    parser.add_argument('--step', action='store_true',
+                        help='Headless: also write the gear solids as STEP files (mm): <name>.step '
+                             '(both gears in mesh), <name>_gear1.step and <name>_gear2.step. Needs '
+                             'the optional 3D layer (pip install -e ".[cad]") and --face-width.')
     parser.add_argument('--dxf-reference', action='store_true',
                         help='Headless: add a REFERENCE layer to the DXF with the operating pitch '
                              'circles, the gear centres and the line of centres.')
@@ -528,7 +546,8 @@ def main(argv: Optional[list[str]] = None) -> None:
                      'cutter_shift': args.cutter_shift}
         sys.exit(run_headless_mode(args.output_dir, args.fillet_method, args.cutter_teeth, args.name,
                                    (args.pin_diameter, args.pin_diameter_2), args.tip_shortening,
-                                   args.params, overrides, args.dxf_reference, args.dxf_sections))
+                                   args.params, overrides, args.dxf_reference, args.dxf_sections,
+                                   args.step))
 
     try:
         import tkinter as tk

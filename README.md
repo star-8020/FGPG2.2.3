@@ -91,7 +91,7 @@ override the file: `--module`, `--z1`, `--z2`, `--x1`, `--x2`, `--center-distanc
 `--backlash`, `--addendum`, `--dedendum`, `--hob-edge`, `--tooth-edge`, `--mating-allowance`,
 `--fillet-method-2`, `--cutter-tip-radius`, `--cutter-protuberance`, `--cutter-shift`, `--fillet-method`,
 `--cutter-teeth`, `--tip-shortening`, `--pin-diameter`, `--pin-diameter-2`, `--dxf-reference`,
-`--dxf-sections`, `--speed`, `--torque`, `--elastic-modulus`, `--poisson` (and `-2`), the ISO 6336 inputs (`--ka`, `--kv`, `--khb`, `--fby`, `--kha`, `--fpb`, `--ya`, `--sigma-hlim`, `--sigma-flim`, `--znt`, `--ynt` (and `-2`), `--z-other`, `--y-other`, `--sh-min`, `--sf-min`), `--profile-slope`, `--profile-crowning`, `--profile-crowning-diameter` (and `-2`),
+`--dxf-sections`, `--step`, `--speed`, `--torque`, `--elastic-modulus`, `--poisson` (and `-2`), the ISO 6336 inputs (`--ka`, `--kv`, `--khb`, `--fby`, `--kha`, `--fpb`, `--ya`, `--sigma-hlim`, `--sigma-flim`, `--znt`, `--ynt` (and `-2`), `--z-other`, `--y-other`, `--sh-min`, `--sf-min`), `--profile-slope`, `--profile-crowning`, `--profile-crowning-diameter` (and `-2`),
 `--face-width-2`, `--axial-offset`, `--bore`, `--bore-2`, `--rim-diameter`. A pin diameter
 saved in the file is used unless `--pin-diameter`/`--pin-diameter-2` is given, and headless
 run records now store the pin diameters too.
@@ -116,6 +116,28 @@ The DXF holds each gear on its own layer, so either can be hidden, locked or rec
 chain of splines and arcs (every entity end meets the next one within 1e-6 mm). Headless
 `--dxf-reference` adds a grey `REFERENCE` layer with the operating pitch circles, the two gear
 centres and the line of centres. `tests/test_dxf_layers.py` reads the files back with ezdxf.
+
+### 3D solids as STEP
+
+Headless `--step` (or **STEP 3D Solids** in the GUI) also writes the gear solids as STEP files
+in millimetres, with the same base name:
+
+```
+<name>.step         both gears in mesh, as the DXF places them (parts "Gear 1" and "Gear 2")
+<name>_gear1.step   gear 1 alone, in its own frame
+<name>_gear2.step   gear 2 alone, in its own frame
+```
+
+Each gear's axis is z, its datum face I faces +z and the gear extends over its face width to -z
+(see [3D model inputs](#3d-model-inputs)). The solids carry the bore or rim and the flank line
+modifications. It needs the optional 3D layer ([Optional CAD layer](#optional-cad-layer)) and the
+face width (`--face-width`, the GUI's *Face Width*); without the layer a headless run stops with
+the install hint before writing anything, and the GUI writes the 2D files and says why no STEP
+file was written. A helical pair takes a few seconds more.
+
+```
+python -m fine_gear_profile_generator.main --headless --face-width 10 --helix-angle 15 --step
+```
 
 For a helical pair, headless `--dxf-sections` also writes `<name>_sections.dxf` with the
 transverse, normal and axial sections of one tooth space of each gear (ISO 21771-1, Annex E):
@@ -371,8 +393,7 @@ checks that.
 
 ## Known limitations
 
-- 3D model: so far only from Python (`cad.solid`); options in the command line and the GUI follow.
-  Topographic modifications and triangular end relief (ISO 21771-1, 8.5.1, 8.5.2) are not
+- 3D model: topographic modifications and triangular end relief (ISO 21771-1, 8.5.1, 8.5.2) are not
   modelled. The shaper fillet of a helical gear uses a full elliptical
   tip but an offset protuberance flank, like the spur model.
 - `Y_F·Y_S` is an estimate for comparing fillets of one tooth and is not given for an internal

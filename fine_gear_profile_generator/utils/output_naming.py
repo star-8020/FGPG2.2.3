@@ -16,7 +16,7 @@ from typing import Dict, Iterable, Optional, Sequence
 from ..core.inspection import InspectionDimensions
 from ..core.models import RATING_FIELDS, GearPairParameters, GearPairResult
 
-RESULT_EXTENSIONS = ('.png', '.dxf', '.json')
+RESULT_EXTENSIONS = ('.png', '.dxf', '.json', '.step')
 
 
 def _num(value: float) -> str:
@@ -71,7 +71,7 @@ def write_run_record(
     path: str,
     inputs: Dict[str, object],
     result: GearPairResult,
-    files: Dict[str, str],
+    files: Dict[str, object],
     inspection: Optional[Sequence[InspectionDimensions]] = None,
 ) -> None:
     """Write the inputs and key results of one run as JSON.

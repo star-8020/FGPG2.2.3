@@ -19,7 +19,7 @@ from ..core import gear_core, inspection
 from ..core.models import (DEFAULT_MATING_ALLOWANCE, FILLET_METHODS, HELIX_HANDS, RATING_FIELDS,
                            GearPairParameters, GearSpec, SegmentationSettings, optional_float, parse_flag,
                            parse_flank_lines)
-from ..io import dxf_exporter, image_exporter
+from ..io import dxf_exporter, image_exporter, step_exporter
 from ..utils import config_manager, output_naming
 
 SPEC_FIELDS = [
@@ -69,7 +69,7 @@ _ADVANCED_PLACE_KEYS = ("hob_protuberance_angle", "tip_chamfer_angle", "tip_reli
                         "elastic_modulus_e", "poisson_ratio_nu")
 
 # On/off settings shown as check boxes ('on' / 'off' in the variables).
-CHECKBOX_KEYS = ("tip_shortening", "dxf_reference", "dxf_sections")
+CHECKBOX_KEYS = ("tip_shortening", "dxf_reference", "dxf_sections", "step_output")
 
 
 MATING_FIELDS = [
@@ -475,10 +475,11 @@ class GearApp(tk.Tk):
             default_val = self.defaults.get(key)
             self.create_entry(frame, i, key, label, default_val, unit)
 
-        # DXF output options (the CLI's --dxf-reference and --dxf-sections).
+        # Output options (the CLI's --dxf-reference, --dxf-sections and --step).
         options = (
             ('dxf_reference', "DXF Reference Layer (pitch circles, centres)"),
             ('dxf_sections', "DXF Helical Sections (<name>_sections.dxf)"),
+            ('step_output', "STEP 3D Solids (<name>.step, needs face width and the 3D layer)"),
         )
         for i, (key, text) in enumerate(options, len(GRAPHIC_FIELDS)):
             var = tk.StringVar(value='on' if parse_flag(self.defaults.get(key)) else 'off')
@@ -779,6 +780,14 @@ class GearApp(tk.Tk):
                 else:
                     outputs['dxf_sections'] = os.path.basename(sections_path)
                     saved += " _sections.dxf"
+            if parse_flag(self.vars['step_output'].get()):
+                try:
+                    step_paths = step_exporter.export_gear_pair_to_step(working_dir, params, result, base)
+                except (ImportError, ValueError) as error:
+                    notes.append(f"STEP: no STEP file was written. {error}")
+                else:
+                    outputs['step'] = [os.path.basename(path) for path in step_paths]
+                    saved += " .step"
             output_naming.write_run_record(
                 os.path.join(working_dir, base + '.json'),
                 self._ui_values(),

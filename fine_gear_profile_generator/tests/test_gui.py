@@ -295,6 +295,32 @@ class TestGearAppGui(unittest.TestCase):
         self.assertEqual(record['files']['dxf_sections'], base + '_sections.dxf')
         self.assertEqual(record['inputs']['dxf_sections'], 'on')
 
+    def test_step_checkbox(self):
+        import json
+        self.assertEqual(self.app.vars['step_output'].get(), 'off')
+        self.app.vars['step_output'].set('on')
+        # Without the 3D layer (or a face width) the 2D files are still written, with a note.
+        with mock.patch.object(self.fgpg_gui.step_exporter, 'export_gear_pair_to_step',
+                               side_effect=ImportError("The 3D model needs the optional CAD layer")):
+            self.app.run_calculation()
+        self.assertEqual(self.errors, [])
+        base = self.app.last_output_base
+        self.assertTrue(os.path.exists(os.path.join(self._tmp.name, base + '.dxf')))
+        self.assertIn('STEP: no STEP file was written. The 3D model needs', self.app.warning_var.get())
+        # With it: <base>.step, _gear1.step, _gear2.step, named in the status and the record.
+        names = ['x.step', 'x_gear1.step', 'x_gear2.step']
+        with mock.patch.object(self.fgpg_gui.step_exporter, 'export_gear_pair_to_step',
+                               return_value=[os.path.join(self._tmp.name, n) for n in names]) as export:
+            self.app.vars['face_width'].set('10')
+            self.app.run_calculation()
+        self.assertEqual(self.errors, [])
+        self.assertEqual(export.call_args.args[3], self.app.last_output_base)
+        self.assertIn('.step', self.app.status_var.get())
+        with open(os.path.join(self._tmp.name, self.app.last_output_base + '.json'), encoding='utf-8') as handle:
+            record = json.load(handle)
+        self.assertEqual(record['files']['step'], names)
+        self.assertEqual(record['inputs']['step_output'], 'on')
+
     def test_load_normalises_check_box_values(self):
         # A hand-written parameter file may store JSON true/false (or "1", "yes"...)
         # for a check box; the variable must hold the box's own 'on'/'off', or the
