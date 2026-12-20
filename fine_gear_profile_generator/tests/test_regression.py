@@ -111,6 +111,24 @@ CASES: Dict[str, GearPairParameters] = {
                                     driven_elastic_modulus=110000.0, driven_poisson_ratio=0.34),
     "internal_contact_stress": _pair(28, 0.4098, -85, -0.6678, backlash=0.065, face_width=20.0,
                                      torque_t1=5.0),
+    # ISO 6336 load capacity (issue #44, reference values): spur with K_H_beta and K_H_alpha
+    # worked out from F_beta_y and f_pb, helical with given factors, a wider gear 2 and its
+    # own limits, and an internal pair (contact only for the ring).
+    "spur_load_capacity": _pair(18, 0.2, 36, 0.0, face_width=10.0, torque_t1=2.0,
+                                application_factor=1.25, mesh_misalignment=10.0,
+                                base_pitch_deviation=8.0, running_in_allowance=1.0,
+                                contact_limit=1500.0, bending_limit=430.0, contact_life_factor=1.1,
+                                driven_bending_life_factor=0.95, min_safety_contact=1.0,
+                                min_safety_bending=1.4),
+    "helical_load_capacity": _pair(18, 0.2, 36, 0.0, helix_angle=20.0, face_width=20.0,
+                                   driven_face_width=26.0, torque_t1=5.0, application_factor=1.5,
+                                   dynamic_factor=1.1, face_load_factor=1.3, transverse_load_factor=1.1,
+                                   contact_limit=1300.0, driven_contact_limit=600.0, bending_limit=350.0,
+                                   driven_bending_limit=150.0, contact_other_factors=0.95,
+                                   bending_other_factors=0.98, min_safety_contact=1.0,
+                                   min_safety_bending=1.4),
+    "internal_load_capacity": _pair(28, 0.4098, -85, -0.6678, backlash=0.065, face_width=20.0,
+                                    torque_t1=5.0, contact_limit=1200.0, bending_limit=400.0),
 }
 
 
@@ -213,6 +231,9 @@ def summarise(params: GearPairParameters) -> Dict[str, object]:
         contact = result.contact.to_dict()
         contact.pop("curve_d1_d2_sigma_H")
         summary["contact_stress"] = json.loads(json.dumps(contact), parse_float=lambda text: _num(float(text)))
+    if result.rating is not None:  # only with an ISO 6336 input; other cases keep their keys
+        summary["load_capacity"] = json.loads(json.dumps(result.rating.to_dict()),
+                                              parse_float=lambda text: _num(float(text)))
     return summary
 
 
@@ -326,6 +347,16 @@ class RegressionBaselineTest(unittest.TestCase):
         for name in ("spur_contact_stress", "helical_contact_stress", "internal_contact_stress"):
             self.assertGreater(b[name]["contact_stress"]["sigma_H_max_MPa"], 0, name)
             self.assertGreater(b[name]["contact_stress"]["relief_recommendation"]["deflection_one_pair_mm"], 0)
+        # ISO 6336 rating only where one of its inputs is given; the ring has no root rating.
+        for name in CASES:
+            if not name.endswith("_load_capacity"):
+                self.assertNotIn("load_capacity", b[name], name)
+        for name in ("spur_load_capacity", "helical_load_capacity", "internal_load_capacity"):
+            gears = b[name]["load_capacity"]["gears"]
+            self.assertGreater(gears[0]["S_H"], 0, name)
+            self.assertGreater(gears[0]["S_F"], 0, name)
+            self.assertIn("not yet checked", b[name]["load_capacity"]["reference_only"])
+        self.assertIsNone(b["internal_load_capacity"]["load_capacity"]["gears"][1]["S_F"])
         for gear in ("gear1", "gear2"):
             hob = b["spur_protuberance_hob"][gear]
             self.assertIn("protuberance hob undercut", " ".join(hob["notes"]))

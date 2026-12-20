@@ -14,7 +14,7 @@ from datetime import datetime
 from typing import Dict, Iterable, Optional, Sequence
 
 from ..core.inspection import InspectionDimensions
-from ..core.models import GearPairParameters, GearPairResult
+from ..core.models import RATING_FIELDS, GearPairParameters, GearPairResult
 
 RESULT_EXTENSIONS = ('.png', '.dxf', '.json')
 
@@ -138,6 +138,8 @@ def write_run_record(
         record["results"]["basic_data"] = result.basic.to_dict()
     if getattr(result, "contact", None) is not None:
         record["results"]["contact_stress"] = result.contact.to_dict()
+    if getattr(result, "rating", None) is not None:
+        record["results"]["load_capacity"] = result.rating.to_dict()
     if inspection is not None:
         record["results"]["gear1_inspection"] = inspection[0].to_dict()
         record["results"]["gear2_inspection"] = inspection[1].to_dict()
@@ -181,6 +183,7 @@ def inputs_from_parameters(params: GearPairParameters) -> Dict[str, object]:
         'poisson_ratio_nu': params.poisson_ratio,
         'elastic_modulus_e2': _blank(params.driven_elastic_modulus),
         'poisson_ratio_nu2': _blank(params.driven_poisson_ratio),
+        **{f.config_key: _blank(getattr(params, f.attr)) for f in RATING_FIELDS},
         'center_distance_aw': '' if params.center_distance is None else params.center_distance,
         'addendum_factor_a2': _blank(params.driven_addendum_factor),
         'dedendum_factor_d2': _blank(params.driven_dedendum_factor),

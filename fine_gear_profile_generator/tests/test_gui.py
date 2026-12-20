@@ -329,7 +329,7 @@ class TestGearAppGui(unittest.TestCase):
     def test_advanced_inputs_fold_and_open_on_load(self):
         import json
         sections = self.app.advanced_sections
-        self.assertEqual(len(sections), 2)
+        self.assertEqual(len(sections), 3)  # gear 1, gear 2, ISO 6336 load capacity
         for section in sections:
             self.assertFalse(section['open'])
             self.assertFalse(any(w.winfo_manager() for w in section['widgets']))
@@ -348,17 +348,42 @@ class TestGearAppGui(unittest.TestCase):
         with open(path, 'w', encoding='utf-8') as handle:
             json.dump({'module_m': '2'}, handle)
         self.app.load_params_from_file(path)
-        self.assertEqual([s['open'] for s in sections], [False, False])
+        self.assertEqual([s['open'] for s in sections], [False, False, False])
         with open(path, 'w', encoding='utf-8') as handle:
             json.dump({'tip_relief_caa': '0.01', 'tip_relief_dca': '19.5'}, handle)
         self.app.load_params_from_file(path)
         self.assertEqual(self.errors, [])
-        self.assertEqual([s['open'] for s in sections], [True, False])
+        self.assertEqual([s['open'] for s in sections], [True, False, False])
         # Folded fields still take part in the run.
         sections[0]['button'].invoke()
         self.app.run_calculation()
         self.assertEqual(self.errors, [])
         self.assertEqual(self.app._ui_values()['tip_relief_caa'], '0.01')
+
+    def test_load_capacity_inputs(self):
+        # ISO 6336 inputs (issue #44): their own folded section, opened by a loaded file
+        # that uses them, and a Load capacity part in the report when given.
+        import json
+        section = self.app.advanced_sections[2]
+        self.assertIn('contact_limit_shlim', section['keys'])
+        self.assertIn('min_safety_sfmin', section['keys'])
+        self.assertTrue(all(self.app.vars[k].get() == '' for k in section['keys']))
+        self.app.run_calculation()
+        self.assertEqual(self.errors, [])
+        self.assertNotIn('Load capacity', self.app.warning_var.get())
+        path = os.path.join(self._tmp.name, 'rating.json')
+        with open(path, 'w', encoding='utf-8') as handle:
+            json.dump({'torque_t1': '2', 'face_width': '10', 'application_factor_ka': '1.25',
+                       'contact_limit_shlim': '1500', 'bending_limit_sflim': '430'}, handle)
+        self.app.load_params_from_file(path)
+        self.assertEqual(self.errors, [])
+        self.assertTrue(section['open'])
+        self.app.run_calculation()
+        self.assertEqual(self.errors, [])
+        report = self.app.warning_var.get()
+        self.assertIn('Load capacity: ISO 6336 rating, reference values', report)
+        self.assertIn('Gear 1 root: sigma_F', report)
+        self.assertEqual(self.app._ui_values()['application_factor_ka'], '1.25')
 
     def test_radial_assembly_warning_is_shown(self):
         self.app.vars['teeth_number_z'].set('30')
