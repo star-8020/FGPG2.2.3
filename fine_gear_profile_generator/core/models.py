@@ -535,6 +535,15 @@ class FlankLineModification:
             form to the tip form diameter, by ``-S_beta/2`` and ``+S_beta/2``.
         topography: Topographical modification (8.5.1) added to the others
             (8.6: the modifications of the flank surface combine), or ``None``.
+        triangular_tip, triangular_tip_angle: Triangular end relief (8.5.2)
+            ``C_Ta`` towards the end of roll (the tip): constant along the lines
+            of contact, it starts at the line of contact through the roll angle
+            ``xi_Ta`` (deg, at face I) and grows linearly with the roll angle of
+            the lines of contact to ``C_Ta`` at the corner of the usable flank
+            that the last line reaches (FGPG's choice of the linear growth and
+            of where ``C_Ta`` is given).
+        triangular_root, triangular_root_angle: The same, ``C_Tf`` from
+            ``xi_Tf`` towards the start of roll (the root).
     """
 
     helix_slope: float = 0.0
@@ -549,6 +558,10 @@ class FlankLineModification:
     crowning_shape: str = "parabolic"
     end_relief_shape: str = "linear"
     topography: Optional[TopographicModification] = None
+    triangular_tip: float = 0.0
+    triangular_tip_angle: Optional[float] = None
+    triangular_root: float = 0.0
+    triangular_root_angle: Optional[float] = None
 
     # Shapes that ISO 21771-1 allows (8.4.3 crowning, 8.4.1 end relief); the first is the default.
     CROWNING_SHAPES = ("parabolic", "arc")
@@ -560,19 +573,22 @@ class FlankLineModification:
             ("crowning_centre", "b_C_beta"), ("end_relief_I", "C_beta_I"),
             ("end_relief_length_I", "L_C_beta_I"), ("end_relief_II", "C_beta_II"),
             ("end_relief_length_II", "L_C_beta_II"), ("profile_twist", "S_alpha"),
-            ("flank_line_twist", "S_beta"))
+            ("flank_line_twist", "S_beta"), ("triangular_tip", "C_Ta"), ("triangular_tip_angle", "xi_Ta"),
+            ("triangular_root", "C_Tf"), ("triangular_root_angle", "xi_Tf"))
 
     @property
     def is_zero(self) -> bool:
         return not any((self.helix_slope, self.crowning, self.end_relief_I, self.end_relief_II,
-                        self.profile_twist, self.flank_line_twist)) and (
+                        self.profile_twist, self.flank_line_twist, self.triangular_tip,
+                        self.triangular_root)) and (
             self.topography is None or self.topography.is_zero)
 
     @property
     def varies_along_profile(self) -> bool:
         """True when the amount changes with the profile position (twists, topography)."""
 
-        return bool(self.profile_twist or self.flank_line_twist
+        return bool(self.profile_twist or self.flank_line_twist or self.triangular_tip
+                    or self.triangular_root
                     or (self.topography is not None and not self.topography.is_zero))
 
     def check(self, face_width: float, label: str) -> None:
@@ -588,9 +604,16 @@ class FlankLineModification:
                             ("end relief C_beta_I", self.end_relief_I),
                             ("end relief C_beta_II", self.end_relief_II),
                             ("end relief length L_C_beta_I", self.end_relief_length_I),
-                            ("end relief length L_C_beta_II", self.end_relief_length_II)):
+                            ("end relief length L_C_beta_II", self.end_relief_length_II),
+                            ("triangular end relief C_Ta", self.triangular_tip),
+                            ("triangular end relief C_Tf", self.triangular_root)):
             if not value >= 0:
                 raise ValueError(f"{label}: flank line {name} must not be negative (got {value:g}).")
+        for amount, angle, key in ((self.triangular_tip, self.triangular_tip_angle, "a"),
+                                   (self.triangular_root, self.triangular_root_angle, "f")):
+            if amount > 0 and (angle is None or not angle >= 0):
+                raise ValueError(f"{label}: give the start roll angle xi_T{key} (deg, at face I) of the "
+                                 f"triangular end relief C_T{key}.")
         for amount, length, face in ((self.end_relief_I, self.end_relief_length_I, "I"),
                                      (self.end_relief_II, self.end_relief_length_II, "II")):
             if amount > 0 and not length > 0:
@@ -654,6 +677,25 @@ class FlankLineModification:
         out = out + self.profile_twist * (0.5 - y / b) * u
         out = out + self.flank_line_twist * (u - 0.5) * y / b
         return out + topo
+
+    def triangular_amount(self, zeta, tip_end: float, root_end: float, direction: float = 1.0):
+        """Triangular end relief (mm, 8.5.2) at the line of contact of roll angle ``zeta``
+        (rad); ``tip_end``/``root_end`` are the roll angles of the last lines of contact
+        on the usable flank towards the tip and the root.  ``direction`` is +1 when the
+        roll angle grows towards the tip (external gear), -1 when it falls (ring)."""
+
+        zeta = direction * np.asarray(zeta, dtype=float)
+        tip_end, root_end = direction * tip_end, direction * root_end
+        out = np.zeros(zeta.shape)
+        if self.triangular_tip:
+            start = direction * np.deg2rad(self.triangular_tip_angle)
+            if tip_end > start:
+                out = out + self.triangular_tip * np.clip((zeta - start) / (tip_end - start), 0.0, None)
+        if self.triangular_root:
+            start = direction * np.deg2rad(self.triangular_root_angle)
+            if start > root_end:
+                out = out + self.triangular_root * np.clip((start - zeta) / (start - root_end), 0.0, None)
+        return out
 
     def to_dict(self) -> Dict[str, object]:
         """The values that are set, under their ISO keys (shapes only when not the default)."""

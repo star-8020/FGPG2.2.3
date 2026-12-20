@@ -39,8 +39,12 @@ MODS = {"gear1": {"left": {"C_beta": 0.01, "crowning_shape": "arc", "C_beta_I": 
 CROWNED = replace(HELICAL, flank_lines=MODS)
 CROWNED_SPUR = replace(SPUR, flank_lines=MODS)
 CROWNED_RING = replace(RING, flank_lines={"gear2": {"both": {"C_beta": 0.01, "S_alpha": 0.004}}})
+# Triangular end reliefs (8.5.2) on both flanks of gear 1: a kink along a slanted line of contact.
+TRIANGULAR = replace(HELICAL, flank_lines={"gear1": {"both": {"C_Ta": 0.01, "xi_Ta": 30.0,
+                                                              "C_Tf": 0.008, "xi_Tf": 15.0}}})
 CASES = {"spur": SPUR, "helical": HELICAL, "offset": HELICAL_OFFSET, "ring": RING,
-         "crowned": CROWNED, "crowned spur": CROWNED_SPUR, "crowned ring": CROWNED_RING}
+         "crowned": CROWNED, "crowned spur": CROWNED_SPUR, "crowned ring": CROWNED_RING,
+         "triangular": TRIANGULAR}
 
 
 @pytest.mark.step
@@ -120,7 +124,8 @@ class SolidTests(unittest.TestCase):
         # (Slicing and measuring take a few seconds per section: one or two each.)
         for name, gear_type, count in (("helical", "driver", 1), ("ring", "driven", 1), ("offset", "driver", 1),
                                        ("crowned", "driver", 2), ("crowned", "driven", 1),
-                                       ("crowned spur", "driver", 1), ("crowned ring", "driven", 1)):
+                                       ("crowned spur", "driver", 1), ("crowned ring", "driven", 1),
+                                       ("triangular", "driver", 1)):
             params, result = self._params(name), self.results[name]
             geometry = result.gear2 if gear_type == "driven" else result.gear1
             depths = self.solid.section_depths(params, gear_type)
@@ -141,12 +146,15 @@ class SolidTests(unittest.TestCase):
                     explorer.Next()
                 with self.subTest(name, gear=gear_type, depth=depth):
                     self.assertGreater(points, 100)
-                    self.assertLess(worst, 1e-5)
+                    # Lofting smooths the kink of a triangular end relief, which runs
+                    # slanted across the sections: within 0.3 um there.
+                    self.assertLess(worst, 4e-4 if name == "triangular" else 1e-5)
 
     def test_modifications_take_material_off(self):
         # Every modification here takes material off: the solid is smaller than the
         # unmodified one (the sections test checks where).
-        for name, plain in (("crowned", "helical"), ("crowned spur", "spur"), ("crowned ring", "ring")):
+        for name, plain in (("crowned", "helical"), ("crowned spur", "spur"), ("crowned ring", "ring"),
+                            ("triangular", "helical")):
             for gear_type in self.solid.GEAR_TYPES:
                 if not model3d.has_flank_line_modifications(self._params(name), gear_type):
                     continue

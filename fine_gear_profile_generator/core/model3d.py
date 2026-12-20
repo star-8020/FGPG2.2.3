@@ -221,6 +221,43 @@ def _turned_tangent(tangent, point, angle: float, rate: float) -> Tuple[float, f
     return outline._unit(t)
 
 
+def _check_triangular(mod, side: str, rolls, rb: float, gear_type: str) -> None:
+    """Raise ``ValueError`` when a triangular end relief does not start on the usable flank."""
+
+    label = f"{'Gear 2' if gear_type == 'driven' else 'Gear 1'}, {side} flank"
+    low, high = sorted(np.rad2deg(np.asarray(rolls) / rb))
+    starts = {}
+    for key, amount, angle in (("a", mod.triangular_tip, mod.triangular_tip_angle),
+                               ("f", mod.triangular_root, mod.triangular_root_angle)):
+        if amount:
+            if not low < angle < high:
+                raise ValueError(f"{label}: the triangular end relief C_T{key} must start on the usable "
+                                 f"flank, at a roll angle xi_T{key} between {low:.3f} and {high:.3f} deg "
+                                 f"(got {angle:g}).")
+            starts[key] = angle
+    if len(starts) == 2:
+        tip_side = 1.0 if rolls[1] > rolls[0] else -1.0
+        if not tip_side * (starts["a"] - starts["f"]) > 0:
+            raise ValueError(f"{label}: the triangular end relief towards the tip (xi_Ta) must start "
+                             f"nearer the tip than the one towards the root (xi_Tf).")
+
+
+# Points of a flank with a triangular end relief (it has a kink along a line of contact).
+TRIANGULAR_FLANK_POINTS = 61
+
+
+def _resampled(seg: ProfileSegment, count: int) -> np.ndarray:
+    """``count`` points of a spline curve, evenly along its length: the cubic spline
+    through its vertices (chord length) with its end tangents."""
+
+    from scipy.interpolate import CubicSpline
+
+    pts = seg.points()
+    s = np.concatenate([[0.0], np.cumsum(np.hypot(*np.diff(pts, axis=0).T))])
+    spline = CubicSpline(s, pts, bc_type=((1, np.asarray(seg.start_tangent)), (1, np.asarray(seg.end_tangent))))
+    return spline(np.linspace(0.0, s[-1], count))
+
+
 def modified_pitch(params: GearPairParameters, gear_type: str, profile: StructuredToothProfile,
                    depth: float) -> List[ProfileSegment]:
     """One pitch of the outline chain (:attr:`StructuredToothProfile.segments`) with the
@@ -246,7 +283,7 @@ def modified_pitch(params: GearPairParameters, gear_type: str, profile: Structur
     rb = base_radius(params, gear_type)
     # Material off turns a flank away from the drawn space centre (+x): for the
     # ring the drawn space is a tooth, so the other way.
-    off, rolls = {}, {}
+    off, rolls, unwinds, contact_ends = {}, {}, {}, {}
     for side in FLANK_SIDES:
         flank = [s for s in segments if s.role == "flank" and s.side == side]
         if not flank:
@@ -257,13 +294,30 @@ def modified_pitch(params: GearPairParameters, gear_type: str, profile: Structur
         rho = np.sqrt(np.maximum(np.hypot(*pts.T) ** 2 - rb ** 2, 0.0))
         # Root form at the smaller radius of an external gear, the larger of a ring.
         rolls[side] = (rho.max(), rho.min()) if profile.internal else (rho.min(), rho.max())
+        # Triangular end relief (8.5.2) is constant along the lines of contact: a line
+        # of contact is where the roll angle eps plus (or minus, as the involute
+        # unwinds) the section's helix turn is the same.
+        radii = np.hypot(*pts.T)
+        unwinds[side] = float(np.sign(np.polyfit(radii, np.unwrap(_polar(pts)), 1)[0]))
+        direction = float(np.sign(rolls[side][1] - rolls[side][0]))
+        shifts = direction * unwinds[side] * np.array([0.0, float(section_turn(params, gear_type, width))])
+        tip_end = direction * rolls[side][1] / rb + shifts.max()
+        root_end = direction * rolls[side][0] / rb + shifts.min()
+        contact_ends[side] = (direction * tip_end, direction * root_end, direction)
+        _check_triangular(mods[side], side, rolls[side], rb, gear_type)
+
+    tau = float(section_turn(params, gear_type, depth))
 
     def turn(side, radius):
         radius = np.asarray(radius, dtype=float)
         rho = np.sqrt(np.maximum(radius ** 2 - rb ** 2, 0.0))
         rho_f, rho_a = rolls[side]
         u = np.clip((rho - rho_f) / (rho_a - rho_f), 0.0, 1.0)
-        return off[side] * mods[side].amount(depth, width, u, diameter=2 * radius) / rb
+        amount = mods[side].amount(depth, width, u, diameter=2 * radius)
+        if mods[side].triangular_tip or mods[side].triangular_root:
+            amount = amount + mods[side].triangular_amount(rho / rb + unwinds[side] * tau,
+                                                           *contact_ends[side])
+        return off[side] * amount / rb
 
     def end_turns(seg):
         """Turn at the start and end of a curve that is not a land, and its rate there."""
@@ -325,6 +379,9 @@ def modified_pitch(params: GearPairParameters, gear_type: str, profile: Structur
             curve = Arc(center=(float(centre[0]), float(centre[1])), radius=arc.radius,
                         start_angle=arc.start_angle + angle, end_angle=arc.end_angle + angle)
         else:
+            if seg.role == "flank" and (mods[seg.side].triangular_tip or mods[seg.side].triangular_root):
+                # A triangular end relief starts with a kink inside the flank: more points.
+                pts = _resampled(seg, TRIANGULAR_FLANK_POINTS)
             angles = (turn(seg.side, np.hypot(*pts.T)) if seg.role == "flank"
                       else np.full(len(pts), known[0][0]))
             curve = Spline([tuple(map(float, p)) for p in _rotate(pts, angles)])

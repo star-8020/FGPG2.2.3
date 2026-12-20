@@ -323,6 +323,90 @@ class ModifiedSectionTests(unittest.TestCase):
             np.testing.assert_allclose(depths, np.abs(expected), atol=3e-6)  # distances are unsigned
         self.assertEqual(model3d.modification_breaks(params, 'driver'), [10.0])
 
+    def _contact_line(self, params, gear_type, geometry, side, eps0):
+        """Points (eps at each depth) of the line of contact through roll angle eps0 at
+        face I, found from the involute helicoid itself, and the sign it moves by."""
+
+        rb = model3d.base_radius(params, gear_type)
+        pts = self._flank(geometry.profile.segments, side)
+        radius = np.hypot(*pts.T)
+        unwinds = np.sign(np.polyfit(radius, np.unwrap(np.arctan2(pts[:, 1], pts[:, 0])), 1)[0])
+        return lambda y: eps0 - unwinds * float(model3d.section_turn(params, gear_type, y)), rb
+
+    def test_lines_of_contact_are_generators(self):
+        # The lines of contact of an involute helicoid are straight and tangent to the
+        # base cylinder: eps + (or -) the section turn is constant along them.
+        dense = replace(HELICAL, segmentation=SegmentationSettings(400, 400, 400))
+        result = gear_core.generate_gear_pair(dense)
+        for side in ('left', 'right'):
+            line, rb = self._contact_line(dense, 'driver', result.gear1, side, 0.4)
+            pts = self._flank(result.gear1.profile.segments, side)
+            eps = np.sqrt(np.hypot(*pts.T) ** 2 - rb ** 2) / rb
+            order = np.argsort(eps)
+
+            def point(y, eps_y):
+                x = np.interp(eps_y, eps[order], pts[order, 0])
+                v = np.interp(eps_y, eps[order], pts[order, 1])
+                t = float(model3d.section_turn(dense, 'driver', y))
+                return np.array([x * np.cos(t) - v * np.sin(t), x * np.sin(t) + v * np.cos(t), -y])
+
+            a, m, b = (point(y, line(y)) for y in (0.0, 3.0, 6.0))
+            direction = (b - a) / np.linalg.norm(b - a)
+            self.assertLess(np.linalg.norm(np.cross(m - a, direction)), 1e-6)
+            normal = np.cross(direction, [0.0, 0.0, 1.0])
+            self.assertAlmostEqual(abs(np.dot(a, normal)) / np.linalg.norm(normal), rb, places=5)
+
+    def test_triangular_end_relief(self):
+        # ISO 21771-1, 8.5.2: constant along the lines of contact, growing from the line
+        # through the start roll angle towards the tip (C_Ta) or the root (C_Tf).
+        mods = {'both': {'C_Ta': 0.01, 'xi_Ta': 30.0, 'C_Tf': 0.008, 'xi_Tf': 15.0}}
+        params = replace(HELICAL, flank_lines={'gear1': mods})
+        dense = replace(HELICAL, segmentation=SegmentationSettings(400, 400, 400))
+        plain = gear_core.generate_gear_pair(dense).gear1.profile.segments
+        geometry = gear_core.generate_gear_pair(params).gear1
+        rb = model3d.base_radius(params, 'driver')
+        for side in ('left', 'right'):
+            reliefs = []
+            for eps0 in (np.deg2rad(35.0), np.deg2rad(9.0), np.deg2rad(22.0)):
+                line, _ = self._contact_line(params, 'driver', geometry, side, eps0)
+                along = []
+                for y in (0.0, 0.5, 1.0):
+                    modified = self._flank(model3d.modified_pitch(params, 'driver', geometry.profile, y), side)
+                    eps = np.sqrt(np.hypot(*modified.T) ** 2 - rb ** 2) / rb
+                    if not eps.min() + 0.03 < line(y) < eps.max() - 0.03:  # clear of the flank ends
+                        continue
+                    depth = _dense_distance(modified[1:-1], self._flank(plain, side))
+                    order = np.argsort(eps[1:-1])
+                    along.append(float(np.interp(line(y), eps[1:-1][order], depth[order])))
+                with self.subTest(side, eps0=np.rad2deg(eps0)):
+                    self.assertGreaterEqual(len(along), 2)
+                    np.testing.assert_allclose(along, along[0], atol=2e-5)  # one line, one amount
+                reliefs.append(along[0])
+            self.assertGreater(reliefs[0], 5e-4)  # towards the tip
+            self.assertGreater(reliefs[1], 5e-4)  # towards the root
+            self.assertLess(reliefs[2], 1e-6)  # between the start lines: none
+        # Spur gears: the lines of contact are axial, so it is linear in the roll angle.
+        spur = replace(BASE, face_width=10.0, flank_lines={'gear1': {'right': {'C_Ta': 0.01, 'xi_Ta': 30.0}}})
+        geometry = gear_core.generate_gear_pair(spur).gear1
+        flank = model3d.modified_pitch(spur, 'driver', geometry.profile, 3.0)
+        plain = gear_core.generate_gear_pair(replace(spur, flank_lines={},
+                                                     segmentation=SegmentationSettings(400, 400, 400)))
+        pts = self._flank(flank, 'right')[1:-1]
+        rb = model3d.base_radius(spur, 'driver')
+        eps = np.sqrt(np.hypot(*pts.T) ** 2 - rb ** 2) / rb
+        eps_a = np.sqrt(np.hypot(*self._flank(geometry.profile.segments, 'right')[-1]) ** 2 - rb ** 2) / rb
+        expected = 0.01 * np.clip((eps - np.deg2rad(30.0)) / (eps_a - np.deg2rad(30.0)), 0.0, None)
+        np.testing.assert_allclose(_dense_distance(pts, self._flank(plain.gear1.profile.segments, 'right')),
+                                   expected, atol=2e-5)
+        with self.assertRaisesRegex(ValueError, 'usable flank'):
+            model3d.modified_pitch(replace(spur, flank_lines={'gear1': {'right': {'C_Ta': 0.01, 'xi_Ta': 60.0}}}),
+                                   'driver', geometry.profile, 0.0)
+        with self.assertRaisesRegex(ValueError, 'nearer the tip'):
+            model3d.modified_pitch(replace(spur, flank_lines={'gear1': {'right': {
+                'C_Ta': 0.01, 'xi_Ta': 15.0, 'C_Tf': 0.01, 'xi_Tf': 30.0}}}), 'driver', geometry.profile, 0.0)
+        with self.assertRaisesRegex(ValueError, 'xi_Ta'):
+            replace(spur, flank_lines={'gear1': {'right': {'C_Ta': 0.01}}})
+
     def test_ring_flanks_turn_towards_the_space(self):
         params = _internal(replace(self.CROWNED, flank_lines={'gear2': {'both': {'C_beta': 0.01}}}))
         result = gear_core.generate_gear_pair(params)
