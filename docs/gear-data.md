@@ -152,6 +152,66 @@ Not worked out: the load sharing and the contact stress with the relief, the tra
 the start diameters against the single contact points of the basic data, and draw the suggested
 reliefs.
 
+## ISO 6336 load capacity (reference values)
+
+With a torque `T1`, a face width and at least one of the ISO 6336 inputs below, the run also
+rates the pair for pitting and tooth root bending (issue #44; GUI and headless `Load capacity`
+lines, run record `load_capacity`). Nothing changes without such an input. **All of it is a
+reference value:** the ISO 6336 texts were not at hand, so the formulas are their generally known
+forms and every item to verify is listed in [ISO 6336 check list](iso6336-check.md). The report
+says so on its first line, and lists every factor that was taken as 1 because it was not given.
+
+Inputs (all blank by default; GUI gear 2 frame, folded section *Load capacity, ISO 6336*;
+headless options in brackets; parameter file keys in `RATING_FIELDS`, `core/models.py`):
+
+| Input | Symbol | Blank means |
+|---|---|---|
+| Application factor (`--ka`) | `K_A` | 1 |
+| Dynamic factor (`--kv`) | `K_v` | 1 |
+| Face load factor (`--khb`) or effective mesh misalignment in µm (`--fby`) | `K_Hβ`, `F_βy` | from `F_βy`, else 1 |
+| Transverse load factor (`--kha`), or base pitch deviation and running-in allowance in µm (`--fpb`, `--ya`) | `K_Hα`, `f_pb`, `y_α` | from `f_pb`, else 1 |
+| Contact and bending stress limits of each gear in MPa (`--sigma-hlim`, `--sigma-flim`, `-2` for gear 2) | `σ_Hlim`, `σ_Flim` | no safety factor (gear 2: gear 1 value) |
+| Life factors of each gear (`--znt`, `--ynt`, `-2`) | `Z_NT`, `Y_NT` | 1 (gear 2: gear 1 value) |
+| Other factors, one product each (`--z-other`, `--y-other`) | `Z_L·Z_v·Z_R·Z_W·Z_X`, `Y_δrelT·Y_RrelT·Y_X` | 1 |
+| Minimum safety factors (`--sh-min`, `--sf-min`) | `S_Hmin`, `S_Fmin` | not checked |
+
+How the factors are worked out when not given directly (ISO 6336-1 method B forms; `c_γα` is the
+mesh stiffness of the [relief suggestion](#relief-suggestion), `c_γβ = 0.85·c_γα`,
+`F_m/b = F_t·K_A·K_v/b`):
+
+- `K_Hβ = 1 + F_βy·c_γβ/(2·F_m/b)` while that ratio is below 1, else `√(2·F_βy·c_γβ/(F_m/b))`.
+- `K_Fβ = K_Hβ^N_F`, `N_F = (b/h)²/(1 + b/h + (b/h)²)`, `b/h` the smaller of the two gears (at
+  least 3).
+- `K_Hα`, `K_Fα` from `F_tH/b = F_m/b·K_Hβ`: `ε_γ/2·(0.9 + 0.4·c_γα·(f_pb − y_α)/(F_tH/b))` for
+  `ε_γ ≤ 2`, `0.9 + 0.4·√(2(ε_γ − 1)/ε_γ)·c_γα·(f_pb − y_α)/(F_tH/b)` above; at least 1, at most
+  `ε_γ/(ε_α·Z_ε²)` (`K_Hα`) and `ε_γ/(0.25·ε_α + 0.75)` (`K_Fα`). A `K_Hα` given directly is used
+  for `K_Fα` too.
+
+Stresses and safety factors:
+
+- Contact: `σ_H = Z_B,D·σ_H0·√(K_A·K_v·K_Hβ·K_Hα)` with `σ_H0`, `Z_B`, `Z_D` of the
+  [contact stress report](#hertz-contact-stress) (`Z_B` for the ISO pinion, the gear with fewer
+  teeth; taken as 1 where they are not worked out, as for an internal pair, with a note);
+  `σ_HG = σ_Hlim·Z_NT·(Z_L·Z_v·Z_R·Z_W·Z_X)`, `S_H = σ_HG/σ_H`.
+- Root: `σ_F = F_t/(b_F·m_n)·Y_F·Y_S·Y_β·K_A·K_v·K_Fβ·K_Fα` with `Y_F`, `Y_S` of the drawn fillet
+  ([root strength](fillets.md)), `Y_β = 1 − ε_β·β/120°` (`ε_β` at most 1, `β` at most 30°),
+  `Y_B = Y_DT = 1`, and `b_F` the gear's own face width, at most the common width plus one normal
+  module each side; `σ_FG = σ_Flim·Y_ST·Y_NT·(Y_δrelT·Y_RrelT·Y_X)` with `Y_ST = 2`,
+  `S_F = σ_FG/σ_F`. A ring gear has no `Y_F`, `Y_S` in FGPG, so it gets no root rating.
+- With `S_Hmin`, `S_Fmin` the report gives the permissible stresses `σ_HP = σ_HG/S_Hmin`,
+  `σ_FP = σ_FG/S_Fmin` and says whether each safety factor is at least the minimum.
+
+Not worked out yet (see the [check list](iso6336-check.md)): `K_v` from the speed and accuracy,
+life factors from the number of load cycles, the other factors one by one, a thin rim and the deep
+tooth factor. FGPG holds no table values of ISO 6336-5, so the material limits are always inputs.
+
+Example (default pair, regression case `spur_load_capacity`): `T1` = 2 N·m, `b` = 10 mm,
+`K_A` = 1.25, `F_βy` = 10 µm, `f_pb` = 8 µm, `y_α` = 1 µm, `σ_Hlim` = 1500 MPa, `σ_Flim` = 430 MPa,
+`Z_NT` = 1.1 gives `K_Hβ` = 3.27 (a light line load, `F_m/b` = 27.8 N/mm, makes a given
+misalignment count a lot), `K_Hα` = 1.06, `σ_H` = 1266 MPa and `S_H` = 1.30 on gear 1, `σ_F` =
+266 MPa and `S_F` = 3.23. `tests/test_load_capacity.py` checks each factor against a hand
+calculation and rebuilds the stresses from the contact stress report and `Y_F`, `Y_S`.
+
 ---
 
 ## Helical gears

@@ -18,7 +18,7 @@ from dataclasses import replace
 from typing import Optional
 
 from .core import gear_core, inspection
-from .core.models import FILLET_METHODS, HELIX_HANDS, ShaperCutterParameters
+from .core.models import FILLET_METHODS, HELIX_HANDS, RATING_FIELDS, ShaperCutterParameters
 from .io import dxf_exporter, image_exporter
 from .utils import config_manager, output_naming
 
@@ -80,6 +80,8 @@ FIELD_OVERRIDES = (
     ('poisson_ratio', 'poisson_ratio'),
     ('driven_elastic_modulus', 'elastic_modulus2'),
     ('driven_poisson_ratio', 'poisson_ratio2'),
+    # ISO 6336 load capacity inputs (issue #44): override name = the field name.
+    *((f.attr, f.attr) for f in RATING_FIELDS),
     ('center_distance', 'center_distance'),
     ('driven_addendum_factor', 'a2'),
     ('driven_dedendum_factor', 'd2'),
@@ -297,6 +299,9 @@ def run_headless_mode(
     if result.contact is not None:
         for line in result.contact.lines():
             print(f"Contact stress  : {line}")
+    if result.rating is not None:
+        for line in result.rating.lines():
+            print(f"Load capacity   : {line}")
     print(f"Gear 1 undercut : {result.gear1.undercut_status}")
     print(f"Gear 2 undercut : {result.gear2.undercut_status}")
     for label, gear in (("Gear 1", result.gear1), ("Gear 2", result.gear2)):
@@ -360,6 +365,10 @@ def main(argv: Optional[list[str]] = None) -> None:
                         help="Headless: Poisson's ratio of gear 1 (default 0.3, steel).")
     parser.add_argument('--poisson-2', dest='poisson_ratio2', type=float,
                         help="Headless: Poisson's ratio of gear 2 (default: gear 1).")
+    for rating in RATING_FIELDS:  # ISO 6336 load capacity (issue #44), reference values
+        parser.add_argument(f'--{rating.option}', dest=rating.attr, type=float,
+                            help=f'Headless, ISO 6336 load capacity (reference values): '
+                                 f'{rating.label} {rating.unit}.'.replace('%', '%%'))
     parser.add_argument('--center-distance', type=float,
                         help='Headless: given centre distance a_w [mm]; sets the profile shift of '
                              'gear 2 (x2 is then not used). ISO 21771-1, 5.3.4.')
@@ -485,6 +494,7 @@ def main(argv: Optional[list[str]] = None) -> None:
                      'poisson_ratio': args.poisson_ratio,
                      'elastic_modulus2': args.elastic_modulus2,
                      'poisson_ratio2': args.poisson_ratio2,
+                     **{f.attr: getattr(args, f.attr) for f in RATING_FIELDS},
                      'center_distance': args.center_distance,
                      'a2': args.a2, 'd2': args.d2, 'c2': args.c2, 'e2': args.e2,
                      'esns': args.esns, 'esni': args.esni, 'esns2': args.esns2,

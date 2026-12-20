@@ -16,8 +16,8 @@ except ImportError:
     PIL_AVAILABLE = False
 
 from ..core import gear_core, inspection
-from ..core.models import (DEFAULT_MATING_ALLOWANCE, FILLET_METHODS, HELIX_HANDS, GearPairParameters,
-                           GearSpec, SegmentationSettings, optional_float, parse_flag,
+from ..core.models import (DEFAULT_MATING_ALLOWANCE, FILLET_METHODS, HELIX_HANDS, RATING_FIELDS,
+                           GearPairParameters, GearSpec, SegmentationSettings, optional_float, parse_flag,
                            parse_flank_lines)
 from ..io import dxf_exporter, image_exporter
 from ..utils import config_manager, output_naming
@@ -101,6 +101,9 @@ MATING_FIELDS = [
     ("elastic_modulus_e2", "Modulus of Elasticity, E2", "[MPa] (blank = gear 1)"),
     ("poisson_ratio_nu2", "Poisson's Ratio, nu2", "(blank = gear 1)"),
 ]
+
+# ISO 6336 load capacity inputs (issue #44), in their own folded section.
+RATING_GUI_FIELDS = [(f.config_key, f.label, f.unit) for f in RATING_FIELDS]
 
 SHAPER_FIELDS = [
     ("n0", "Shaper Teeth, n0", "[ea], (>=5)"),
@@ -434,6 +437,9 @@ class GearApp(tk.Tk):
         self._mating_allowance_row = row_index + 2
         self._add_advanced_section(frame, row_index + 3, advanced,
                                    "Tolerances, hob and profile modifications (gear 2)")
+        # ISO 6336 load capacity (issue #44): pair inputs, all blank by default.
+        self._add_advanced_section(frame, row_index + 4 + len(advanced), RATING_GUI_FIELDS,
+                                   "Load capacity, ISO 6336 (reference values)")
 
     def create_analysis_widgets(self, parent: ttk.Frame) -> None:
         """Create static fields for presenting calculation results."""
@@ -654,6 +660,7 @@ class GearApp(tk.Tk):
                 poisson_ratio=_float_or(self.vars['poisson_ratio_nu'].get(), 0.3),
                 driven_elastic_modulus=optional_float(self.vars['elastic_modulus_e2'].get()),
                 driven_poisson_ratio=optional_float(self.vars['poisson_ratio_nu2'].get()),
+                **{f.attr: optional_float(self.vars[f.config_key].get()) for f in RATING_FIELDS},
                 center_distance=optional_float(self.vars['center_distance_aw'].get()),
                 driven_addendum_factor=optional_float(self.vars['addendum_factor_a2'].get()),
                 driven_dedendum_factor=optional_float(self.vars['dedendum_factor_d2'].get()),
@@ -813,6 +820,8 @@ class GearApp(tk.Tk):
             lines += [f"\u2139 Mesh: {line}" for line in result.basic.mesh.lines()]
             if result.contact is not None:
                 lines += [f"\u2139 Contact stress: {line}" for line in result.contact.lines()]
+            if result.rating is not None:
+                lines += [f"\u2139 Load capacity: {line}" for line in result.rating.lines()]
             for label, gear in (("Gear 1", gear1), ("Gear 2", gear2)):
                 if gear.fillet_info is not None:
                     lines += [f"\u2139 {label} fillet: {line}" for line in gear.fillet_info.lines(params.module)]

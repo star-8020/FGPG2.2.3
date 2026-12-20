@@ -85,7 +85,7 @@ override the file: `--module`, `--z1`, `--z2`, `--x1`, `--x2`, `--center-distanc
 `--backlash`, `--addendum`, `--dedendum`, `--hob-edge`, `--tooth-edge`, `--mating-allowance`,
 `--fillet-method-2`, `--cutter-tip-radius`, `--cutter-protuberance`, `--cutter-shift`, `--fillet-method`,
 `--cutter-teeth`, `--tip-shortening`, `--pin-diameter`, `--pin-diameter-2`, `--dxf-reference`,
-`--dxf-sections`, `--speed`, `--torque`, `--elastic-modulus`, `--poisson` (and `-2`), `--profile-slope`, `--profile-crowning`, `--profile-crowning-diameter` (and `-2`),
+`--dxf-sections`, `--speed`, `--torque`, `--elastic-modulus`, `--poisson` (and `-2`), the ISO 6336 inputs (`--ka`, `--kv`, `--khb`, `--fby`, `--kha`, `--fpb`, `--ya`, `--sigma-hlim`, `--sigma-flim`, `--znt`, `--ynt` (and `-2`), `--z-other`, `--y-other`, `--sh-min`, `--sf-min`), `--profile-slope`, `--profile-crowning`, `--profile-crowning-diameter` (and `-2`),
 `--face-width-2`, `--axial-offset`, `--bore`, `--bore-2`, `--rim-diameter`. A pin diameter
 saved in the file is used unless `--pin-diameter`/`--pin-diameter-2` is given, and headless
 run records now store the pin diameters too.
@@ -194,6 +194,14 @@ stops the run with a message that names the field):
   > 0 MPa and Poisson's ratio 0 ≤ `poisson_ratio_nu` < 0.5 (steel, 206000 MPa and 0.3, by
   default; `_e2`, `_nu2` for gear 2, blank = gear 1), used only for the contact stress and the
   relief suggestion.
+- ISO 6336 load capacity inputs (all blank by default, so no rating): load factors
+  `application_factor_ka`, `dynamic_factor_kv`, `face_load_factor_khb`, `transverse_load_factor_kha`
+  (> 0), deviations `mesh_misalignment_fby`, `base_pitch_deviation_fpb`, `running_in_allowance_ya`
+  (µm, ≥ 0), limits `contact_limit_shlim`, `bending_limit_sflim` (MPa, > 0; `…2` for gear 2), life
+  factors `life_factor_znt`, `life_factor_ynt` (`…2` for gear 2), `other_factors_z`,
+  `other_factors_y` and minimum safety factors `min_safety_shmin`, `min_safety_sfmin` (> 0); see
+  [ISO 6336 load capacity](docs/gear-data.md#iso-6336-load-capacity-reference-values). Reference
+  values until checked against the standard.
 
 ## More documentation
 
@@ -205,8 +213,10 @@ The details behind the inputs and results are in `docs/`:
   was validated (external and internal gears), the mating-optimised fillet, and `Y_F·Y_S` of
   every fillet method.
 - [Gear data, helical gears, checks and inspection](docs/gear-data.md): basic gear data
-  (ISO 21771-1), Hertz contact stress and relief suggestion, helical gears, tooth tip and warnings, tip-to-root clearance, contact ratio,
+  (ISO 21771-1), Hertz contact stress and relief suggestion, ISO 6336 load capacity (reference values), helical gears, tooth tip and warnings, tip-to-root clearance, contact ratio,
   inspection dimensions and tooth thickness limits, checks against published examples.
+- [ISO 6336 check list](docs/iso6336-check.md): every formula and factor of the load capacity
+  report to verify against ISO 6336-1, -2, -3 and -5.
 - [References](docs/REFERENCES.md): the sources and where to obtain them.
 
 ## Project structure
@@ -227,6 +237,8 @@ fine_gear_profile_generator/
     mating_fillet.py      fillet optimised against the mating gear (issue #21)
     internal_mating_fillet.py  fillet of an internal pair optimised against the mating gear
     root_strength.py      Y_F, Y_S estimate (ISO 6336-3 method B) from a drawn outline
+    contact_stress.py     Hertz contact stress, stiffness and relief suggestion (issue #40)
+    load_capacity.py      ISO 6336 load factors, stresses and safety factors (issue #44, reference values)
     transformations.py    mirror / rotate / translate helpers
     gear_core.py          orchestrates a gear pair
     inspection.py         span measurement W, measurement over/between pins M
@@ -323,8 +335,11 @@ checks that.
 
 - Helical gears: no 3D model is made. The shaper fillet of a helical gear uses a full elliptical tip but an offset
   protuberance flank, like the spur model.
-- `Y_F·Y_S` is an estimate for comparing fillets of one tooth, not a full ISO 6336 rating, and
-  is not given for an internal gear.
+- `Y_F·Y_S` is an estimate for comparing fillets of one tooth and is not given for an internal
+  gear. The ISO 6336 load capacity report built on it gives reference values only: its formulas
+  are written without the standard at hand and wait for the checks in
+  [docs/iso6336-check.md](docs/iso6336-check.md); `K_v` and the life factors are inputs, and a ring
+  gear gets no root rating.
 - The Hertz contact stress takes the load as uniform across the face width and shared equally
   by the pairs in contact; profile and flank line modifications, tooth deflection and the load
   factors of ISO 6336 are not counted (see [Hertz contact stress](docs/gear-data.md#hertz-contact-stress)).

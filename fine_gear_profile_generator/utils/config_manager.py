@@ -7,6 +7,7 @@ import os
 from typing import Dict, Tuple
 
 from ..core.models import (
+    RATING_FIELDS,
     GearPairParameters,
     GearSpec,
     SegmentationSettings,
@@ -63,6 +64,10 @@ FALLBACK_DEFAULTS = {
     'poisson_ratio_nu': 0.3,
     'elastic_modulus_e2': None,
     'poisson_ratio_nu2': None,
+    # ISO 6336 load capacity (issue #44, reference values): load factors, material
+    # limits in MPa, life and other factors, minimum safety factors; None = not
+    # given (see RATING_FIELDS in core/models.py).
+    **{f.config_key: None for f in RATING_FIELDS},
     'center_distance_aw': None,
     # Basic rack of gear 2; None = the gear 1 value.
     'addendum_factor_a2': None,
@@ -252,6 +257,7 @@ def get_default_gear_pair_parameters(config_data: Dict[str, object] | None = Non
         poisson_ratio=_or_default(optional_float(defaults.get('poisson_ratio_nu')), 0.3),
         driven_elastic_modulus=optional_float(defaults.get('elastic_modulus_e2')),
         driven_poisson_ratio=optional_float(defaults.get('poisson_ratio_nu2')),
+        **{f.attr: optional_float(defaults.get(f.config_key)) for f in RATING_FIELDS},
         center_distance=optional_float(defaults.get('center_distance_aw')),
         driven_addendum_factor=optional_float(defaults.get('addendum_factor_a2')),
         driven_dedendum_factor=optional_float(defaults.get('dedendum_factor_d2')),

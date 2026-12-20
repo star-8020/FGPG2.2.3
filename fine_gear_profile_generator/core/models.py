@@ -312,6 +312,71 @@ DEFAULT_CHAMFER_ANGLE = 30.0
 HELIX_HANDS = ("right", "left")
 
 
+@dataclass(frozen=True)
+class RatingField:
+    """One optional input of the ISO 6336 load capacity report (issue #44).
+
+    ``attr`` is the :class:`GearPairParameters` field, ``params_key`` its key in
+    parameter files, ``config_key`` its key in ``config.json`` and the run
+    record, ``option`` the command-line option (without ``--``).  ``kind`` is
+    ``'factor'`` (a positive factor), ``'stress'`` (a positive stress in MPa) or
+    ``'micron'`` (a deviation in um, zero or more).  For a ``driven_`` field
+    ``None`` means the gear 1 value.
+    """
+
+    attr: str
+    params_key: str
+    config_key: str
+    option: str
+    label: str
+    unit: str
+    kind: str
+
+
+# Inputs of the ISO 6336 load capacity report; all ``None`` (not given) by
+# default, and the report is made only when one of them is given.
+RATING_FIELDS = (
+    RatingField('application_factor', 'KA', 'application_factor_ka', 'ka',
+                "Application Factor, K_A", "(blank = 1)", 'factor'),
+    RatingField('dynamic_factor', 'KV', 'dynamic_factor_kv', 'kv',
+                "Dynamic Factor, K_v", "(blank = 1)", 'factor'),
+    RatingField('face_load_factor', 'KHB', 'face_load_factor_khb', 'khb',
+                "Face Load Factor, K_H_beta", "(blank = from F_beta_y, or 1)", 'factor'),
+    RatingField('mesh_misalignment', 'FBY', 'mesh_misalignment_fby', 'fby',
+                "Mesh Misalignment, F_beta_y", "[um] (blank = none)", 'micron'),
+    RatingField('transverse_load_factor', 'KHA', 'transverse_load_factor_kha', 'kha',
+                "Transverse Load Factor, K_H_alpha", "(blank = from f_pb, or 1)", 'factor'),
+    RatingField('base_pitch_deviation', 'FPB', 'base_pitch_deviation_fpb', 'fpb',
+                "Base Pitch Deviation, f_pb", "[um] (blank = none)", 'micron'),
+    RatingField('running_in_allowance', 'YA', 'running_in_allowance_ya', 'ya',
+                "Running-in Allowance, y_alpha", "[um] (blank = 0)", 'micron'),
+    RatingField('contact_limit', 'SHLIM', 'contact_limit_shlim', 'sigma-hlim',
+                "Contact Limit, sigma_Hlim1", "[MPa] (blank = none)", 'stress'),
+    RatingField('driven_contact_limit', 'SHLIM2', 'contact_limit_shlim2', 'sigma-hlim-2',
+                "Contact Limit, sigma_Hlim2", "[MPa] (blank = gear 1)", 'stress'),
+    RatingField('bending_limit', 'SFLIM', 'bending_limit_sflim', 'sigma-flim',
+                "Bending Limit, sigma_Flim1", "[MPa] (blank = none)", 'stress'),
+    RatingField('driven_bending_limit', 'SFLIM2', 'bending_limit_sflim2', 'sigma-flim-2',
+                "Bending Limit, sigma_Flim2", "[MPa] (blank = gear 1)", 'stress'),
+    RatingField('contact_life_factor', 'ZNT', 'life_factor_znt', 'znt',
+                "Life Factor, Z_NT1", "(blank = 1)", 'factor'),
+    RatingField('driven_contact_life_factor', 'ZNT2', 'life_factor_znt2', 'znt-2',
+                "Life Factor, Z_NT2", "(blank = gear 1)", 'factor'),
+    RatingField('bending_life_factor', 'YNT', 'life_factor_ynt', 'ynt',
+                "Life Factor, Y_NT1", "(blank = 1)", 'factor'),
+    RatingField('driven_bending_life_factor', 'YNT2', 'life_factor_ynt2', 'ynt-2',
+                "Life Factor, Y_NT2", "(blank = gear 1)", 'factor'),
+    RatingField('contact_other_factors', 'ZOTHER', 'other_factors_z', 'z-other',
+                "Z_L Z_v Z_R Z_W Z_X", "(product, blank = 1)", 'factor'),
+    RatingField('bending_other_factors', 'YOTHER', 'other_factors_y', 'y-other',
+                "Y_delta_relT Y_R_relT Y_X", "(product, blank = 1)", 'factor'),
+    RatingField('min_safety_contact', 'SHMIN', 'min_safety_shmin', 'sh-min',
+                "Min. Safety, S_Hmin", "(blank = not checked)", 'factor'),
+    RatingField('min_safety_bending', 'SFMIN', 'min_safety_sfmin', 'sf-min',
+                "Min. Safety, S_Fmin", "(blank = not checked)", 'factor'),
+)
+
+
 def parse_flag(value: object) -> bool:
     """Read an on/off setting from config, GUI or parameter files.
 
@@ -590,6 +655,30 @@ class GearPairParameters:
     poisson_ratio: float = 0.3
     driven_elastic_modulus: Optional[float] = None
     driven_poisson_ratio: Optional[float] = None
+    # ISO 6336 load capacity (issue #44, report only; see core/load_capacity.py
+    # and RATING_FIELDS): load factors, material limits, life and other factors
+    # and minimum safety factors.  All ``None`` (not given) by default; the
+    # report is made only when one of them is given, and needs T1 and the face
+    # width.  A ``driven_`` value of ``None`` is the gear 1 value.
+    application_factor: Optional[float] = None
+    dynamic_factor: Optional[float] = None
+    face_load_factor: Optional[float] = None
+    mesh_misalignment: Optional[float] = None
+    transverse_load_factor: Optional[float] = None
+    base_pitch_deviation: Optional[float] = None
+    running_in_allowance: Optional[float] = None
+    contact_limit: Optional[float] = None
+    driven_contact_limit: Optional[float] = None
+    bending_limit: Optional[float] = None
+    driven_bending_limit: Optional[float] = None
+    contact_life_factor: Optional[float] = None
+    driven_contact_life_factor: Optional[float] = None
+    bending_life_factor: Optional[float] = None
+    driven_bending_life_factor: Optional[float] = None
+    contact_other_factors: Optional[float] = None
+    bending_other_factors: Optional[float] = None
+    min_safety_contact: Optional[float] = None
+    min_safety_bending: Optional[float] = None
     # Given centre distance a_w (mm, magnitude; ISO 21771-1, 5.3.4).  When set,
     # the profile shift of gear 2 is derived from it (the sum of the shifts
     # follows from a_w), and the gear 2 shift given above is not used.  ``None``
@@ -756,6 +845,15 @@ class GearPairParameters:
                 raise ValueError(f"Modulus of elasticity of {label} must be positive (got {modulus:g} MPa).")
             if ratio is not None and not 0 <= ratio < 0.5:
                 raise ValueError(f"Poisson's ratio of {label} must be at least 0 and below 0.5 (got {ratio:g}).")
+        for rating in RATING_FIELDS:
+            value = getattr(self, rating.attr)
+            if value is None:
+                continue
+            ok = value >= 0 if rating.kind == 'micron' else value > 0
+            if not ok:
+                need = "zero or more" if rating.kind == 'micron' else "positive"
+                raise ValueError(f"{rating.label} must be {need} (got {value:g}); "
+                                 "leave it blank when not given.")
         if self.center_distance is not None and not self.center_distance > 0:
             raise ValueError(
                 f"Centre distance must be positive (got {self.center_distance:g}); "
@@ -781,6 +879,21 @@ class GearPairParameters:
                     float(self.poisson_ratio if self.driven_poisson_ratio is None
                           else self.driven_poisson_ratio))
         return float(self.elastic_modulus), float(self.poisson_ratio)
+
+    def rating_input(self, attr: str, gear_type: str = 'driver') -> Optional[float]:
+        """An ISO 6336 input of ``gear_type``: the ``driven_`` value of gear 2, or gear 1's."""
+
+        if gear_type == 'driven':
+            value = getattr(self, 'driven_' + attr, None)
+            if value is not None:
+                return float(value)
+        value = getattr(self, attr)
+        return None if value is None else float(value)
+
+    def rating_requested(self) -> bool:
+        """Whether any ISO 6336 load capacity input is given."""
+
+        return any(getattr(self, f.attr) is not None for f in RATING_FIELDS)
 
     def gear_face_width(self, gear_type: str) -> float:
         """Face width (mm) of ``'driver'`` or ``'driven'``; 0 = not given."""
@@ -972,6 +1085,7 @@ class GearPairParameters:
             "POISSON": self.poisson_ratio,
             "YOUNG2": self.driven_elastic_modulus,
             "POISSON2": self.driven_poisson_ratio,
+            **{f.params_key: getattr(self, f.attr) for f in RATING_FIELDS},
             "CENTER_DISTANCE": self.center_distance,
             "A2": self.driven_addendum_factor,
             "D2": self.driven_dedendum_factor,
@@ -1052,6 +1166,7 @@ class GearPairParameters:
                                 is not None else 0.3),
             driven_elastic_modulus=optional_float(params.get("YOUNG2")),
             driven_poisson_ratio=optional_float(params.get("POISSON2")),
+            **{f.attr: optional_float(params.get(f.params_key)) for f in RATING_FIELDS},
             center_distance=optional_float(params.get("CENTER_DISTANCE")),
             driven_addendum_factor=optional_float(params.get("A2")),
             driven_dedendum_factor=optional_float(params.get("D2")),
@@ -1163,6 +1278,9 @@ class GearPairResult:
     # Hertz contact stress along the path of contact when a torque is given;
     # report only, see core/contact_stress.py.
     contact: Optional[object] = None
+    # ISO 6336 load capacity (safety factors) when one of its inputs is given;
+    # report only, see core/load_capacity.py.
+    rating: Optional[object] = None
 
     def to_dict(self) -> Dict[str, Dict[str, object]]:
         """Expose the result as a dictionary for backward compatibility."""
