@@ -318,6 +318,15 @@ conventions.
   4.2.8.2 seen from the datum face; `both` gives both. The 2D section is not changed: these values
   are for the 3D model, and `FlankLineModification.amount()` gives the modification at any point
   of the flank.
+- **Modified sections (`model3d.modified_section`):** a modification is a depth normal to the
+  involute in the transverse section (ISO 21771-1, 8.1), so the section at depth y turns each
+  flank point by `C(y, u) / r_b` about the axis, away from the tooth (material off); `u` is the
+  profile position along the length of roll, 0 at the root form and 1 at the tip form diameter.
+  The root fillet moves with the flank's root end and the tip round or chamfer with its tip end
+  (FGPG's choice: the curves that bound a flank go with it, as when the whole tooth space is cut
+  to the modified flank); lands keep their circles, and a mating-optimised fillet that spans the
+  space blends the two flanks' turns. A twist (`S_alpha`, `S_beta`) leaves a small corner where
+  the flank meets the fillet and the tip round.
 
 ### Optional CAD layer
 
@@ -332,15 +341,17 @@ checks that.
 - `cad/occ_outline.py` turns the outline chain into edges: arcs exactly, splines interpolated
   with the chain's end tangents, so tangent joins stay tangent; then wires and the section face
   with its bore or rim.
-- `cad/solid.py` builds the gear solids (issue #42): a spur gear is its face I section swept along
-  -z over its face width; a helical gear is lofted through the face I section turned along the
-  helix (a section at least every 5° of turn, at least 5 sections; the solid's sections lie within
-  0.01 µm of the true ones). The bore or rim is a loop of the same section, so each gear is one
+- `cad/solid.py` builds the gear solids (issue #42): a spur gear without flank line modifications
+  is its face I section swept along -z over its face width; otherwise the gear is lofted through
+  its transverse sections, each the face I section with the flank line modifications of its depth
+  (`model3d.modified_section`) and turned along the helix (a section at least every 5° of turn, at
+  least 5 sections in each piece of the face width between the ends of the end reliefs; the
+  solid's sections lie within 0.01 µm of the true ones). The bore or rim is a loop of the same section, so each gear is one
   solid sewn from its faces. `placed_solid()` puts a gear in mesh as the DXF does (with an axial
   offset, a helical gear 2 is turned along its helix by the offset so the pair meshes over the
   whole face width), and `write_steps(params, dir, name)` writes `name.step` (both gears in mesh,
   parts "Gear 1" and "Gear 2"), `name_gear1.step` and `name_gear2.step` (each gear in its own
-  frame), in millimetres. Flank line modifications are not built in yet.
+  frame), in millimetres.
 - `cad/validation.py` checks a shape (BRepCheck validity, solid and face counts, volume, area,
   bounds) and round-trips it through a STEP file written in millimetres.
 - `tests/test_cad.py` (marker `step`) builds the face I section of spur, internal, undercut,
@@ -352,12 +363,17 @@ checks that.
   narrower, offset gear 2 and a bore) and internal helical pairs: one valid solid of the section
   area times the face width, sections between the lofted ones within 0.01 µm of the turned face I
   section, no overlap in mesh and the normal backlash as the closest gap, and STEP files that read
-  back with the same volumes, the part names and the mm unit.
+  back with the same volumes, the part names and the mm unit. With flank line modifications
+  (crowning, helix slope, end reliefs and both twists, spur, helical and internal), the solid's
+  sections match the modified sections within 0.01 µm and the solid is smaller than the plain one;
+  `tests/test_model3d.py` checks the modified sections themselves (the depth normal to the
+  involute, its direction, the profile position, closed outlines).
 
 ## Known limitations
 
-- 3D model: so far only from Python (`cad.solid`), without flank line modifications; options in
-  the command line and the GUI follow. The shaper fillet of a helical gear uses a full elliptical
+- 3D model: so far only from Python (`cad.solid`); options in the command line and the GUI follow.
+  Topographic modifications and triangular end relief (ISO 21771-1, 8.5.1, 8.5.2) are not
+  modelled. The shaper fillet of a helical gear uses a full elliptical
   tip but an offset protuberance flank, like the spur model.
 - `Y_F·Y_S` is an estimate for comparing fillets of one tooth and is not given for an internal
   gear. The ISO 6336 load capacity report built on it gives reference values only: its formulas
