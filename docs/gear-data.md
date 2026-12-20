@@ -79,6 +79,49 @@ the closed formulas of the clauses above, and `Σl` against a sampled zone of ac
 
 ---
 
+## Hertz contact stress
+
+With a torque on gear 1 (`torque_t1` in N·m: GUI *Torque, T1*, headless `--torque`; 0, the
+default, gives none) and a face width, every run also reports the Hertz contact stress along the
+path of contact (GUI and headless `Contact stress` lines, run record `contact_stress`). It is a
+report only and a first estimate for comparing designs (issue #40), not a load capacity rating.
+
+- The force on the base circle `F_bt = 2000·T1 / d_b1` acts along the line of action; in the
+  normal plane `F_bn = F_bt / cos β_b`. It is spread evenly over all contact lines in mesh,
+  giving the line load `w = F_bn / Σl` (N/mm). For spur gears `Σl` is the face width times
+  the number of tooth pairs in contact, so the load is shared equally in double contact (A to B
+  and D to E) and carried by one pair from B to D. For helical gears the least sum of the contact
+  lines (`Σl` min, ISO 21771-1, 5.5.10) is used at every point, an upper bound.
+- `σ_H = Z_E·√(w / ρ_red)` with the equivalent radius of curvature `ρ_red` in the normal plane
+  (ISO 21771-1, 7.4; a ring flank is concave) and
+  `Z_E = √(1 / (π·((1 − ν1²)/E1 + (1 − ν2²)/E2)))`. The material of each gear is its modulus of
+  elasticity `elastic_modulus_e` (MPa) and Poisson's ratio `poisson_ratio_nu`; steel (206000 MPa,
+  0.3, `Z_E` = 189.8 √MPa) unless given. `elastic_modulus_e2` and `poisson_ratio_nu2` (GUI
+  gear 2 frame, headless `--elastic-modulus-2`, `--poisson-2`) default to the gear 1 values.
+- Reported: `F_bt`, `F_bn`, `Z_E`, the number of pairs in contact (spur) or `Σl` min (helical),
+  `σ_H` at A to E and its largest value along the path with the diameters on both gears where it
+  occurs. The run record also holds the curve `(d1, d2, σ_H)` from A to E.
+- Not counted: the load distribution across the face width (lead crowning, end relief,
+  misalignment; this needs the 3D model, issues #42 and #43), the effect of profile
+  modifications and tooth deflection on the load sharing (a relief at the tip unloads A and E),
+  and the load factors `K` of ISO 6336.
+
+For comparison the nominal flank stress of ISO 6336-2 is given with all `K` factors 1:
+`σ_H0 = Z_H·Z_E·Z_ε·Z_β·√(F_t/(d_1·b)·(u + 1)/u)`, with the zone factor `Z_H`, the contact ratio
+factor `Z_ε`, the helix angle factor `Z_β = 1/√cos β` and the single pair tooth contact factors
+`Z_B`, `Z_D` (from `M_1`, `M_2`). FGPG takes `ε_α` and `M_1`, `M_2` from the drawn flanks (the
+standard writes `M_1`, `M_2` with the tip diameters) and gives no `Z_B`, `Z_D` for internal
+pairs. These are the well-known formulas of ISO 6336-2, written without the standard at hand; they
+are a first step towards an ISO 6336 rating (issue #44), not that rating.
+
+Default pair with `T1` = 2 N·m and `b` = 10 mm: `σ_H` at A/B/C/D/E = 623.6/662.5/625.8/595.9/
+421.9 MPa (largest at B, `d1` = 17.737 mm), `σ_H0` = 573.8 MPa, `Z_B` = 1.059.
+`tests/test_contact_stress.py` checks the pressure at C against the Hertz formula for two
+cylinders, the single contact pressure against `σ_H0 / Z_ε` and the ratio of the pressures at B
+and C against `M_1`.
+
+---
+
 ## Helical gears
 
 Set the helix angle `β` (GUI *Helix Angle β*, `--helix-angle`, `helix_angle_beta` in

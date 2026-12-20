@@ -55,6 +55,14 @@ FALLBACK_DEFAULTS = {
     'flank_line_modifications': None,
     # Rotational speed of gear 1 in rpm, for the mesh velocities; 0 = not given.
     'speed_n1': 0.0,
+    # Torque on gear 1 in N m, for the Hertz contact stress (needs the face width);
+    # 0 = not given.  Material: modulus of elasticity in MPa and Poisson's ratio of
+    # gear 1 (steel) and gear 2 (None = gear 1).
+    'torque_t1': 0.0,
+    'elastic_modulus_e': 206000.0,
+    'poisson_ratio_nu': 0.3,
+    'elastic_modulus_e2': None,
+    'poisson_ratio_nu2': None,
     'center_distance_aw': None,
     # Basic rack of gear 2; None = the gear 1 value.
     'addendum_factor_a2': None,
@@ -108,6 +116,11 @@ SHAPER_FALLBACK_DEFAULTS = {
     'protuberance_factor': 0.0,
     'profile_shift_x0': 0.0,
 }
+
+
+def _or_default(value, default: float) -> float:
+    """``value``, or ``default`` when it is ``None`` (0 stays 0)."""
+    return default if value is None else float(value)
 
 
 def get_config_path(filename: str = DEFAULT_CONFIG_FILENAME) -> str:
@@ -234,6 +247,11 @@ def get_default_gear_pair_parameters(config_data: Dict[str, object] | None = Non
         rim_diameter=optional_float(defaults.get('rim_diameter')),
         flank_lines=parse_flank_lines(defaults.get('flank_line_modifications')),
         speed_n1=float(defaults.get('speed_n1') or 0.0),
+        torque_t1=float(defaults.get('torque_t1') or 0.0),
+        elastic_modulus=float(defaults.get('elastic_modulus_e') or 206000.0),
+        poisson_ratio=_or_default(optional_float(defaults.get('poisson_ratio_nu')), 0.3),
+        driven_elastic_modulus=optional_float(defaults.get('elastic_modulus_e2')),
+        driven_poisson_ratio=optional_float(defaults.get('poisson_ratio_nu2')),
         center_distance=optional_float(defaults.get('center_distance_aw')),
         driven_addendum_factor=optional_float(defaults.get('addendum_factor_a2')),
         driven_dedendum_factor=optional_float(defaults.get('dedendum_factor_d2')),

@@ -136,6 +136,8 @@ def write_run_record(
             record["results"][key] = gear.root_strength.to_dict()
     if result.basic is not None:
         record["results"]["basic_data"] = result.basic.to_dict()
+    if getattr(result, "contact", None) is not None:
+        record["results"]["contact_stress"] = result.contact.to_dict()
     if inspection is not None:
         record["results"]["gear1_inspection"] = inspection[0].to_dict()
         record["results"]["gear2_inspection"] = inspection[1].to_dict()
@@ -174,6 +176,11 @@ def inputs_from_parameters(params: GearPairParameters) -> Dict[str, object]:
         'rim_diameter': _blank(params.rim_diameter),
         'flank_line_modifications': params.flank_lines_dict() or None,
         'speed_n1': params.speed_n1,
+        'torque_t1': params.torque_t1,
+        'elastic_modulus_e': params.elastic_modulus,
+        'poisson_ratio_nu': params.poisson_ratio,
+        'elastic_modulus_e2': _blank(params.driven_elastic_modulus),
+        'poisson_ratio_nu2': _blank(params.driven_poisson_ratio),
         'center_distance_aw': '' if params.center_distance is None else params.center_distance,
         'addendum_factor_a2': _blank(params.driven_addendum_factor),
         'dedendum_factor_d2': _blank(params.driven_dedendum_factor),

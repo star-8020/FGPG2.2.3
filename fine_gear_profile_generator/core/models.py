@@ -581,6 +581,15 @@ class GearPairParameters:
     # Rotational speed n1 of gear 1 in rpm (ISO 21771-1, 5.7.1), for the
     # velocities of the mesh (report only); 0 = not given.
     speed_n1: float = 0.0
+    # Torque T1 on gear 1 in N m, for the contact stress (Hertz) along the path
+    # of contact (report only); 0 = not given.  The contact stress also needs
+    # the face width.  Material of each gear: modulus of elasticity E (MPa) and
+    # Poisson's ratio (steel by default; None for gear 2 = the gear 1 value).
+    torque_t1: float = 0.0
+    elastic_modulus: float = 206000.0
+    poisson_ratio: float = 0.3
+    driven_elastic_modulus: Optional[float] = None
+    driven_poisson_ratio: Optional[float] = None
     # Given centre distance a_w (mm, magnitude; ISO 21771-1, 5.3.4).  When set,
     # the profile shift of gear 2 is derived from it (the sum of the shifts
     # follows from a_w), and the gear 2 shift given above is not used.  ``None``
@@ -739,6 +748,14 @@ class GearPairParameters:
                                                        f"{label} {side} flank")
         if not self.speed_n1 >= 0:
             raise ValueError(f"Speed n1 must not be negative (got {self.speed_n1:g}; 0 = not given).")
+        if not self.torque_t1 >= 0:
+            raise ValueError(f"Torque T1 must not be negative (got {self.torque_t1:g}; 0 = not given).")
+        for label, modulus, ratio in (("gear 1", self.elastic_modulus, self.poisson_ratio),
+                                      ("gear 2", self.driven_elastic_modulus, self.driven_poisson_ratio)):
+            if modulus is not None and not modulus > 0:
+                raise ValueError(f"Modulus of elasticity of {label} must be positive (got {modulus:g} MPa).")
+            if ratio is not None and not 0 <= ratio < 0.5:
+                raise ValueError(f"Poisson's ratio of {label} must be at least 0 and below 0.5 (got {ratio:g}).")
         if self.center_distance is not None and not self.center_distance > 0:
             raise ValueError(
                 f"Centre distance must be positive (got {self.center_distance:g}); "
@@ -754,6 +771,16 @@ class GearPairParameters:
                 f"Unknown root fillet method '{self.root_fillet_method}'. "
                 f"Expected one of {', '.join(FILLET_METHODS)}."
             )
+
+    def material(self, gear_type: str) -> Tuple[float, float]:
+        """Modulus of elasticity (MPa) and Poisson's ratio of ``'driver'`` or ``'driven'``."""
+
+        if gear_type == 'driven':
+            return (float(self.elastic_modulus if self.driven_elastic_modulus is None
+                          else self.driven_elastic_modulus),
+                    float(self.poisson_ratio if self.driven_poisson_ratio is None
+                          else self.driven_poisson_ratio))
+        return float(self.elastic_modulus), float(self.poisson_ratio)
 
     def gear_face_width(self, gear_type: str) -> float:
         """Face width (mm) of ``'driver'`` or ``'driven'``; 0 = not given."""
@@ -940,6 +967,11 @@ class GearPairParameters:
             "RIM_DIAMETER": self.rim_diameter,
             "FLANK_LINES": self.flank_lines_dict(),
             "N1": self.speed_n1,
+            "T1": self.torque_t1,
+            "YOUNG": self.elastic_modulus,
+            "POISSON": self.poisson_ratio,
+            "YOUNG2": self.driven_elastic_modulus,
+            "POISSON2": self.driven_poisson_ratio,
             "CENTER_DISTANCE": self.center_distance,
             "A2": self.driven_addendum_factor,
             "D2": self.driven_dedendum_factor,
@@ -1014,6 +1046,12 @@ class GearPairParameters:
             rim_diameter=optional_float(params.get("RIM_DIAMETER")),
             flank_lines=parse_flank_lines(params.get("FLANK_LINES")),
             speed_n1=float(params.get("N1") or 0.0),
+            torque_t1=float(params.get("T1") or 0.0),
+            elastic_modulus=float(params.get("YOUNG") or 206000.0),
+            poisson_ratio=float(optional_float(params.get("POISSON")) if optional_float(params.get("POISSON"))
+                                is not None else 0.3),
+            driven_elastic_modulus=optional_float(params.get("YOUNG2")),
+            driven_poisson_ratio=optional_float(params.get("POISSON2")),
             center_distance=optional_float(params.get("CENTER_DISTANCE")),
             driven_addendum_factor=optional_float(params.get("A2")),
             driven_dedendum_factor=optional_float(params.get("D2")),
@@ -1122,6 +1160,9 @@ class GearPairResult:
     # Basic gear data in ISO 21771-1 terms (diameters, tip thickness,
     # clearances, backlash, sliding); report only, see core/basic_data.py.
     basic: Optional[object] = None
+    # Hertz contact stress along the path of contact when a torque is given;
+    # report only, see core/contact_stress.py.
+    contact: Optional[object] = None
 
     def to_dict(self) -> Dict[str, Dict[str, object]]:
         """Expose the result as a dictionary for backward compatibility."""

@@ -75,6 +75,11 @@ FIELD_OVERRIDES = (
     ('driven_bore_diameter', 'bore2'),
     ('rim_diameter', 'rim_diameter'),
     ('speed_n1', 'speed_n1'),
+    ('torque_t1', 'torque_t1'),
+    ('elastic_modulus', 'elastic_modulus'),
+    ('poisson_ratio', 'poisson_ratio'),
+    ('driven_elastic_modulus', 'elastic_modulus2'),
+    ('driven_poisson_ratio', 'poisson_ratio2'),
     ('center_distance', 'center_distance'),
     ('driven_addendum_factor', 'a2'),
     ('driven_dedendum_factor', 'd2'),
@@ -289,6 +294,9 @@ def run_headless_mode(
             print(f"Warning ({label}): {note}")
     for line in result.basic.mesh.lines():
         print(f"Basic data (mesh): {line}")
+    if result.contact is not None:
+        for line in result.contact.lines():
+            print(f"Contact stress  : {line}")
     print(f"Gear 1 undercut : {result.gear1.undercut_status}")
     print(f"Gear 2 undercut : {result.gear2.undercut_status}")
     for label, gear in (("Gear 1", result.gear1), ("Gear 2", result.gear2)):
@@ -341,6 +349,17 @@ def main(argv: Optional[list[str]] = None) -> None:
     parser.add_argument('--speed', dest='speed_n1', type=float,
                         help='Headless: rotational speed n1 of gear 1 [rpm], for the mesh '
                              'velocities (ISO 21771-1, 5.7).')
+    parser.add_argument('--torque', dest='torque_t1', type=float,
+                        help='Headless: torque T1 on gear 1 [N m], for the Hertz contact stress '
+                             'along the path of contact (needs --face-width).')
+    parser.add_argument('--elastic-modulus', type=float,
+                        help='Headless: modulus of elasticity of gear 1 [MPa] (default 206000, steel).')
+    parser.add_argument('--elastic-modulus-2', dest='elastic_modulus2', type=float,
+                        help='Headless: modulus of elasticity of gear 2 [MPa] (default: gear 1).')
+    parser.add_argument('--poisson', dest='poisson_ratio', type=float,
+                        help="Headless: Poisson's ratio of gear 1 (default 0.3, steel).")
+    parser.add_argument('--poisson-2', dest='poisson_ratio2', type=float,
+                        help="Headless: Poisson's ratio of gear 2 (default: gear 1).")
     parser.add_argument('--center-distance', type=float,
                         help='Headless: given centre distance a_w [mm]; sets the profile shift of '
                              'gear 2 (x2 is then not used). ISO 21771-1, 5.3.4.')
@@ -461,6 +480,11 @@ def main(argv: Optional[list[str]] = None) -> None:
                      'face_width2': args.face_width2, 'axial_offset': args.axial_offset,
                      'bore': args.bore, 'bore2': args.bore2, 'rim_diameter': args.rim_diameter,
                      'speed_n1': args.speed_n1,
+                     'torque_t1': args.torque_t1,
+                     'elastic_modulus': args.elastic_modulus,
+                     'poisson_ratio': args.poisson_ratio,
+                     'elastic_modulus2': args.elastic_modulus2,
+                     'poisson_ratio2': args.poisson_ratio2,
                      'center_distance': args.center_distance,
                      'a2': args.a2, 'd2': args.d2, 'c2': args.c2, 'e2': args.e2,
                      'esns': args.esns, 'esni': args.esni, 'esns2': args.esns2,

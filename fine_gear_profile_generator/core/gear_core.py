@@ -7,7 +7,7 @@ from typing import Dict, Union
 
 import numpy as np
 
-from . import basic_data, gear_math, geometry_generator, helical, model3d
+from . import basic_data, contact_stress, gear_math, geometry_generator, helical, model3d
 from .models import (
     GearPairAnalysis,
     GearPairParameters,
@@ -170,6 +170,8 @@ def generate_gear_pair(
     for gear_type in ('driver', 'driven'):  # bore and rim of the 3D model
         model3d.check_body(given, gear_type, profiles[gear_type][0])
 
+    basic = basic_data.pair_basic_data(
+        given, p, (profiles['driver'][0], profiles['driven'][0]), center_dist, _clearances)
     return GearPairResult(
         analysis=GearPairAnalysis(
             contact_ratio=contact_ratio, center_distance=center_dist, mesh_warnings=mesh_warnings,
@@ -185,6 +187,6 @@ def generate_gear_pair(
         gear1=geometry('driver'),
         gear2=geometry('driven'),
         section=p,
-        basic=basic_data.pair_basic_data(
-            given, p, (profiles['driver'][0], profiles['driven'][0]), center_dist, _clearances),
+        basic=basic,
+        contact=contact_stress.pair_contact_stress(given, p, basic),
     )
