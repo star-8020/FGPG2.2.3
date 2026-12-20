@@ -30,7 +30,12 @@ MODS = {"gear1": {"left": {"C_beta": 0.01, "crowning_shape": "arc", "C_beta_I": 
                            "end_relief_shape": "parabolic"},
                   "right": {"C_beta": 0.008, "C_H_beta": 0.005, "S_alpha": 0.01, "S_beta": 0.006,
                             "C_beta_II": 0.02, "L_C_beta_II": 3.0}},
-        "gear2": {"both": {"C_beta": 0.01}}}
+        # Gear 2's right flank also has a topographical modification (8.5.1).
+        "gear2": {"left": {"C_beta": 0.01},
+                  "right": {"C_beta": 0.01,
+                            "topography": {"b_y": [0.0, 4.0, 10.0], "d_y": [36.5, 38.5, 40.2],
+                                           "C": [[0.002, 0.004, 0.006], [0.003, 0.003, 0.003],
+                                                 [0.006, 0.004, 0.002]]}}}}
 CROWNED = replace(HELICAL, flank_lines=MODS)
 CROWNED_SPUR = replace(SPUR, flank_lines=MODS)
 CROWNED_RING = replace(RING, flank_lines={"gear2": {"both": {"C_beta": 0.01, "S_alpha": 0.004}}})
@@ -164,7 +169,9 @@ class SolidTests(unittest.TestCase):
         pieces = self.solid.section_pieces(CROWNED_SPUR, "driver")
         self.assertEqual([(p[0], p[-1]) for p in pieces], [(0.0, 2.0), (2.0, 7.0), (7.0, 10.0)])
         self.assertTrue(all(len(p) >= self.solid.MIN_SECTIONS for p in pieces))
-        self.assertEqual(len(self.solid.section_pieces(CROWNED_SPUR, "driven")), 1)
+        # Gear 2: pieces between the transverse sections of the topographical grid.
+        self.assertEqual([(p[0], p[-1]) for p in self.solid.section_pieces(CROWNED_SPUR, "driven")],
+                         [(0.0, 4.0), (4.0, 10.0)])
 
     def test_pair_in_mesh(self):
         # Placed in mesh, the gears do not overlap, and (the mesh being the same in

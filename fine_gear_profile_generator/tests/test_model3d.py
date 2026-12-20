@@ -7,7 +7,8 @@ import numpy as np
 
 from fine_gear_profile_generator.core import gear_core, model3d, outline, projection
 from fine_gear_profile_generator.core.models import (FlankLineModification, GearPairParameters,
-                                                     SegmentationSettings, parse_flank_lines)
+                                                     SegmentationSettings, TopographicModification,
+                                                     parse_flank_lines)
 from fine_gear_profile_generator.main import _apply_overrides
 from fine_gear_profile_generator.utils import config_manager, output_naming
 
@@ -173,6 +174,40 @@ class FlankLineTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'end_relief_shape'):
             replace(HELICAL, flank_lines={'gear1': {'left': {'end_relief_shape': 'cubic'}}})
 
+    def test_topography_grid(self):
+        # ISO 21771-1, 8.5.1: C_i,j at the transverse sections i and flank lines j;
+        # interpolated between them (NOTE), the edge values beyond.
+        grid = TopographicModification(positions=(0.0, 5.0, 10.0, 20.0), diameters=(18.0, 19.5, 21.0),
+                                       amounts=((0.0, 0.002, 0.004), (0.001, 0.0, 0.003),
+                                                (0.002, 0.001, 0.0), (0.005, 0.004, 0.006)))
+        for i, y in enumerate(grid.positions):
+            for j, d in enumerate(grid.diameters):
+                self.assertAlmostEqual(float(grid.amount(y, d)), grid.amounts[i][j], places=12)
+        self.assertAlmostEqual(float(grid.amount(25.0, 30.0)), 0.006, places=12)
+        self.assertAlmostEqual(float(grid.amount(-1.0, 10.0)), 0.0, places=12)
+        flank = FlankLineModification(crowning=0.01, topography=grid)
+        self.assertAlmostEqual(float(flank.amount(5.0, 20.0, 0.5, diameter=19.5)),
+                               float(FlankLineModification(crowning=0.01).amount(5.0, 20.0)), places=12)
+        self.assertAlmostEqual(float(flank.amount(5.0, 20.0, 0.5, diameter=21.0)),
+                               float(FlankLineModification(crowning=0.01).amount(5.0, 20.0)) + 0.003, places=12)
+        self.assertTrue(flank.varies_along_profile)
+        with self.assertRaisesRegex(ValueError, 'diameter'):
+            flank.amount(5.0, 20.0)
+        self.assertTrue(FlankLineModification(topography=replace(grid, amounts=((0.0,) * 3,) * 4)).is_zero)
+        with self.assertRaisesRegex(ValueError, 'increasing'):
+            TopographicModification(positions=(0.0, 0.0), diameters=(18.0, 19.0), amounts=((0, 0), (0, 0)))
+        with self.assertRaisesRegex(ValueError, 'rows'):
+            TopographicModification(positions=(0.0, 5.0), diameters=(18.0, 19.0), amounts=((0, 0),))
+        # Parameter files: under 'topography', with b_y, d_y and C as ISO names them.
+        values = {'gear1': {'right': {'topography': grid.to_dict()}}}
+        params = replace(HELICAL, flank_lines=values)
+        self.assertEqual(params.flank_line('driver', 'right').topography, grid)
+        self.assertEqual(params.flank_lines_dict(), values)
+        with self.assertRaisesRegex(ValueError, 'face width'):
+            replace(HELICAL, face_width=15.0, flank_lines=values)  # b_y up to 20 mm
+        with self.assertRaisesRegex(ValueError, 'b_y'):
+            parse_flank_lines({'gear1': {'left': {'topography': {'b_y': [0, 1], 'd_y': [18, 19]}}}})
+
     def test_twists_follow_iso_definitions(self):
         b = 20.0
         sa = FlankLineModification(profile_twist=0.003)
@@ -269,6 +304,24 @@ class ModifiedSectionTests(unittest.TestCase):
             plain_angles = {side: np.mean(np.arctan2(*self._flank(plain, side).T[::-1])) for side in sides}
             for side in sides:  # turned away from the space centre (+x)
                 self.assertGreater(abs(angles[side]), abs(plain_angles[side]))
+
+    def test_topography_in_the_sections(self):
+        # The flank of the section at y is off the plain flank by the interpolated C(y, d).
+        grid = {'b_y': [0.0, 10.0, 20.0], 'd_y': [18.0, 19.5, 21.5],
+                'C': [[0.0, 0.004, 0.008], [0.002, 0.003, 0.0], [0.006, 0.0, 0.004]]}
+        params = replace(HELICAL, flank_lines={'gear1': {'left': {'topography': grid}}})
+        dense = replace(HELICAL, segmentation=SegmentationSettings(400, 400, 400))
+        _, plain = self._pitch(dense, 'driver', 0.0)
+        result = gear_core.generate_gear_pair(params)
+        flank = params.flank_line('driver', 'left')
+        for depth in (0.0, 7.0, 20.0):
+            modified = model3d.modified_pitch(params, 'driver', result.gear1.profile, depth)
+            points = self._flank(modified, 'left')[1:-1]
+            depths = _dense_distance(points, self._flank(plain, 'left'))
+            # (the point moved along the involute normal, so its diameter is nearly the plain one's)
+            expected = flank.amount(depth, 20.0, 0.5, diameter=2 * np.hypot(*points.T))
+            np.testing.assert_allclose(depths, np.abs(expected), atol=3e-6)  # distances are unsigned
+        self.assertEqual(model3d.modification_breaks(params, 'driver'), [10.0])
 
     def test_ring_flanks_turn_towards_the_space(self):
         params = _internal(replace(self.CROWNED, flank_lines={'gear2': {'both': {'C_beta': 0.01}}}))

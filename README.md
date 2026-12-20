@@ -338,7 +338,10 @@ conventions.
   passes through the centre and `C_beta` at the farther face), end reliefs
   `C_beta_I`/`L_C_beta_I` and `C_beta_II`/`L_C_beta_II` with `end_relief_shape` `linear`
   (default) or `parabolic` ("linear or parabolic", 8.4.1; the parabola starts tangent to the
-  flank line at `L_C_beta`), and the twists `S_alpha =
+  flank line at `L_C_beta`), a topographical modification `topography` (8.5.1: `b_y`, the
+  transverse sections in mm from face I; `d_y`, the flank lines as diameters in mm; `C`, one row of
+  amounts per `b_y` with one value per `d_y`, in mm; cubic-spline interpolation between the grid
+  points, the edge values beyond it), and the twists `S_alpha =
   C_H_alpha_I - C_H_alpha_II` and `S_beta = C_H_beta_Na - C_H_beta_Nf` (ISO leaves the sign of a
   twist open; FGPG's is set by these formulas). `left`/`right` are the flanks of ISO 21771-1,
   4.2.8.2 seen from the datum face; `both` gives both. The 2D section is not changed: these values
@@ -351,8 +354,10 @@ conventions.
   The root fillet moves with the flank's root end and the tip round or chamfer with its tip end
   (FGPG's choice: the curves that bound a flank go with it, as when the whole tooth space is cut
   to the modified flank); lands keep their circles, and a mating-optimised fillet that spans the
-  space blends the two flanks' turns. A twist (`S_alpha`, `S_beta`) leaves a small corner where
-  the flank meets the fillet and the tip round.
+  space blends the two flanks' turns. The modifications of a flank add up (8.6). A twist or a
+  topographical modification, which change along the profile, leaves a corner where the flank
+  meets the fillet and the tip round (about 1.2° at the fillet for `S_alpha` = 10 µm on a module 1,
+  18-tooth gear).
 
 ### Optional CAD layer
 

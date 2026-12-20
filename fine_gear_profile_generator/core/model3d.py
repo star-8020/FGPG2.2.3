@@ -187,7 +187,8 @@ def has_flank_line_modifications(params: GearPairParameters, gear_type: str) -> 
 
 def modification_breaks(params: GearPairParameters, gear_type: str) -> List[float]:
     """Depths (mm from face I) strictly inside the face width where a flank line
-    modification has a kink: the ends of the end reliefs."""
+    modification has a kink (the ends of the end reliefs) or a knot (the grid of a
+    topographical modification, ISO 21771-1, 8.5.1)."""
 
     width = params.gear_face_width(gear_type)
     breaks = set()
@@ -197,6 +198,8 @@ def modification_breaks(params: GearPairParameters, gear_type: str) -> List[floa
             breaks.add(float(mod.end_relief_length_I))
         if mod.end_relief_II:
             breaks.add(float(width - mod.end_relief_length_II))
+        if mod.topography is not None and not mod.topography.is_zero:
+            breaks.update(float(y) for y in mod.topography.positions)
     return sorted(y for y in breaks if 1e-9 < y < width - 1e-9)
 
 
@@ -256,10 +259,11 @@ def modified_pitch(params: GearPairParameters, gear_type: str, profile: Structur
         rolls[side] = (rho.max(), rho.min()) if profile.internal else (rho.min(), rho.max())
 
     def turn(side, radius):
-        rho = np.sqrt(np.maximum(np.asarray(radius, dtype=float) ** 2 - rb ** 2, 0.0))
+        radius = np.asarray(radius, dtype=float)
+        rho = np.sqrt(np.maximum(radius ** 2 - rb ** 2, 0.0))
         rho_f, rho_a = rolls[side]
         u = np.clip((rho - rho_f) / (rho_a - rho_f), 0.0, 1.0)
-        return off[side] * mods[side].amount(depth, width, u) / rb
+        return off[side] * mods[side].amount(depth, width, u, diameter=2 * radius) / rb
 
     def end_turns(seg):
         """Turn at the start and end of a curve that is not a land, and its rate there."""
@@ -275,8 +279,9 @@ def modified_pitch(params: GearPairParameters, gear_type: str, profile: Structur
                 rate = float(turn(seg.side, radius + h) - turn(seg.side, radius - h)) / (2 * h) * dr_ds
                 out.append((float(turn(seg.side, radius)), rate))
             return out
-        u = 0.0 if seg.role == "root_fillet" else 1.0
-        value = float(off[seg.side] * mods[seg.side].amount(depth, width, u) / rb)
+        # The root form (u = 0) or tip form (u = 1) end of the flank.
+        rho = rolls[seg.side][0 if seg.role == "root_fillet" else 1]
+        value = float(turn(seg.side, np.hypot(rho, rb)))
         return [(value, 0.0), (value, 0.0)]
 
     ends = [None if s.role in ("top_land", "bottom_land") else end_turns(s) for s in segments]
