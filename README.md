@@ -192,7 +192,8 @@ stops the run with a message that names the field):
 - speed `speed_n1` ≥ 0 rpm (0 = not given), used only for the velocities in the basic data;
 - torque `torque_t1` ≥ 0 N·m on gear 1 (0 = not given), modulus of elasticity `elastic_modulus_e`
   > 0 MPa and Poisson's ratio 0 ≤ `poisson_ratio_nu` < 0.5 (steel, 206000 MPa and 0.3, by
-  default; `_e2`, `_nu2` for gear 2, blank = gear 1), used only for the contact stress.
+  default; `_e2`, `_nu2` for gear 2, blank = gear 1), used only for the contact stress and the
+  relief suggestion.
 
 ## More documentation
 
@@ -204,7 +205,7 @@ The details behind the inputs and results are in `docs/`:
   was validated (external and internal gears), the mating-optimised fillet, and `Y_F·Y_S` of
   every fillet method.
 - [Gear data, helical gears, checks and inspection](docs/gear-data.md): basic gear data
-  (ISO 21771-1), Hertz contact stress, helical gears, tooth tip and warnings, tip-to-root clearance, contact ratio,
+  (ISO 21771-1), Hertz contact stress and relief suggestion, helical gears, tooth tip and warnings, tip-to-root clearance, contact ratio,
   inspection dimensions and tooth thickness limits, checks against published examples.
 - [References](docs/REFERENCES.md): the sources and where to obtain them.
 
@@ -327,6 +328,8 @@ checks that.
 - The Hertz contact stress takes the load as uniform across the face width and shared equally
   by the pairs in contact; profile and flank line modifications, tooth deflection and the load
   factors of ISO 6336 are not counted (see [Hertz contact stress](docs/gear-data.md#hertz-contact-stress)).
+  The relief suggestion is the deflection of one tooth pair at that load (ISO 6336-1 stiffness),
+  not the result of a loaded tooth contact analysis.
 - For a spur pair whose contact ratio over the drawn flanks is 2 or more, `Y_F·Y_S` is still
   taken with the load at SAP + one base pitch, and the deep tooth factor `Y_DT` is not applied;
   a note says so. Below 1 there is no single tooth contact and no estimate is given.

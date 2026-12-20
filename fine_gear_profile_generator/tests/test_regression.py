@@ -325,6 +325,7 @@ class RegressionBaselineTest(unittest.TestCase):
         self.assertNotIn("contact_stress", b["default_pair"])
         for name in ("spur_contact_stress", "helical_contact_stress", "internal_contact_stress"):
             self.assertGreater(b[name]["contact_stress"]["sigma_H_max_MPa"], 0, name)
+            self.assertGreater(b[name]["contact_stress"]["relief_recommendation"]["deflection_one_pair_mm"], 0)
         for gear in ("gear1", "gear2"):
             hob = b["spur_protuberance_hob"][gear]
             self.assertIn("protuberance hob undercut", " ".join(hob["notes"]))
