@@ -211,7 +211,7 @@ class TestEllipticalRingCutter(unittest.TestCase):
             grid = np.linspace(theta_deep - 0.15, theta_deep + 0.15, 1201)
             values = [level(t, p) for t in grid]
             j = int(np.argmin(values))
-            res = minimize_scalar(lambda t: level(t, p), bounds=(grid[j - 1], grid[j + 1]),
+            res = minimize_scalar(lambda t, p=p: level(t, p), bounds=(grid[j - 1], grid[j + 1]),
                                   method='bounded', options={'xatol': 1e-12})
             self.assertAlmostEqual(res.fun, 1.0, delta=1e-6)
 

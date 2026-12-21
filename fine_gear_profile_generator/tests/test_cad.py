@@ -97,7 +97,7 @@ class CadTests(unittest.TestCase):
 
     def test_section_faces(self):
         for name, params in CASES.items():
-            for gear_type, gear, shape in _sections(params):
+            for gear_type, _gear, shape in _sections(params):
                 with self.subTest(name, gear=gear_type):
                     face = self.occ.outline_face(shape)
                     report = self.validation.check_shape(face)
@@ -122,7 +122,7 @@ class CadTests(unittest.TestCase):
 
     def test_prism_solids_and_step_round_trip(self):
         for name in ("rack", "mating", "undercut z8", "bore", "ring"):
-            for gear_type, gear, shape in _sections(CASES[name]):
+            for gear_type, _gear, shape in _sections(CASES[name]):
                 with self.subTest(name, gear=gear_type):
                     face = self.occ.outline_face(shape)
                     solid = self.Prism(face, self.Vec(0, 0, -WIDTH)).Shape()

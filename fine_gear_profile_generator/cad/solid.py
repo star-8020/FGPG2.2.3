@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import math
 import os
+from itertools import pairwise
 from typing import List, Optional, Sequence, Tuple
 
 import numpy as np
@@ -88,7 +89,7 @@ def section_pieces(params: GearPairParameters, gear_type: str) -> List[np.ndarra
         return [np.array([0.0, width])]
     edges = [0.0] + model3d.modification_breaks(params, gear_type) + [width]
     pieces = []
-    for start, end in zip(edges[:-1], edges[1:]):
+    for start, end in pairwise(edges):
         piece_turn = turn * (end - start) / width
         count = max(MIN_SECTIONS, math.ceil(piece_turn / SECTION_TURN_STEP) + 1)
         pieces.append(np.linspace(start, end, count))
@@ -253,7 +254,7 @@ def write_steps(params: GearPairParameters, output_dir: str, base_name: str,
     """
 
     result = result if result is not None else gear_core.generate_gear_pair(params)
-    solids = dict(zip(GEAR_TYPES, (s for _, s in pair_solids(params, result))))
+    solids = dict(zip(GEAR_TYPES, (s for _, s in pair_solids(params, result)), strict=True))
     paths = [write_named_step([(_label(g), placed_solid(params, g, solids[g], result))
                                for g in GEAR_TYPES],
                               os.path.join(output_dir, f"{base_name}.step"))]

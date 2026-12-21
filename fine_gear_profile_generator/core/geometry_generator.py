@@ -7,6 +7,7 @@ strength reports in :mod:`.strength_report`; this module draws the outline.
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
+from itertools import pairwise
 from typing import List, Optional, Tuple, Union
 
 import numpy as np
@@ -76,7 +77,7 @@ def _outline_parts(params, relief, base_radius, theta_start, theta_end, flank_en
         cuts = [int(np.searchsorted(rolls, r)) for r in corners]
         bounds = [rho0] + corners + [rho1]
         flanks = []
-        for k, (lo, hi) in enumerate(zip(bounds, bounds[1:])):
+        for k, (lo, hi) in enumerate(pairwise(bounds)):
             first = 0 if k == 0 else cuts[k - 1]
             last = len(flank_vertices) - 1 if k == len(cuts) else cuts[k]
             eps = 1e-9 * (hi - lo)  # one-sided at a corner

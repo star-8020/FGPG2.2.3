@@ -110,7 +110,7 @@ class RingTooth:
         length = np.hypot(seg[:, 0], seg[:, 1])
         step = max(length.sum() / 6000.0, 1e-9)
         dense = [part[:1]]
-        for p, d, n in zip(part[:-1], seg, np.maximum(np.ceil(length / step), 1).astype(int)):
+        for p, d, n in zip(part[:-1], seg, np.maximum(np.ceil(length / step), 1).astype(int), strict=True):
             dense.append(p + d * (np.arange(1, n + 1) / n)[:, None])
         self._tree = cKDTree(np.vstack(dense))
 

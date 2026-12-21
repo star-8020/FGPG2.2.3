@@ -255,7 +255,7 @@ def compare(expected, actual, path: str = "") -> List[str]:
         if len(expected) != len(actual):
             return [f"{path}: length {len(actual)}, expected {len(expected)}"]
         diffs = []
-        for i, (e, v) in enumerate(zip(expected, actual)):
+        for i, (e, v) in enumerate(zip(expected, actual, strict=True)):
             diffs += compare(e, v, f"{path}[{i}]")
         return diffs
     if (isinstance(expected, float) or isinstance(actual, float)) and \

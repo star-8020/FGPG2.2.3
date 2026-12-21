@@ -8,6 +8,7 @@ import os
 import tempfile
 import unittest
 from dataclasses import replace
+from itertools import pairwise
 from unittest import mock
 
 import numpy as np
@@ -108,8 +109,8 @@ class TestFlank(unittest.TestCase):
         r, dev = deviation(pts, rb, start)
         relieved = dev > 0.002
         self.assertGreater(relieved.sum(), 5)
-        for point, amount in zip(pts[relieved], dev[relieved]):
-            def distance(t):
+        for point, amount in zip(pts[relieved], dev[relieved], strict=True):
+            def distance(t, point=point):
                 phi = start + t - np.arctan(t)
                 return np.hypot(*(point - rb * np.hypot(1, t) * np.array([np.cos(phi),
                                                                           np.sin(phi)])))
@@ -196,7 +197,7 @@ class TestFlank(unittest.TestCase):
                     return [c + el.radius * np.array([np.cos(t), np.sin(t)])
                             for t in (el.start_angle, el.end_angle)]
 
-                for a, b in zip(elements, elements[1:]):
+                for a, b in pairwise(elements):
                     gap = min(np.linalg.norm(p - q) for p in ends(a) for q in ends(b))
                     self.assertLess(gap, 1e-9)
 
@@ -214,7 +215,7 @@ class TestPair(unittest.TestCase):
         same = gear_core.generate_gear_pair(
             replace(params, tip_relief_diameter=40.0, root_relief_diameter=39.0)).gear1.profile
         self.assertEqual(len(plain.elements), len(same.elements))
-        for a, b in zip(plain.elements, same.elements):
+        for a, b in zip(plain.elements, same.elements, strict=True):
             self.assertEqual(a, b)
         self.assertFalse(any("8.3.2" in n for n in plain.notes))
 

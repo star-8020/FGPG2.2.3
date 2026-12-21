@@ -171,7 +171,7 @@ class SpurRatingTest(unittest.TestCase):
         k_f = 1.25 * 1.1 * 1.2 ** n_f * 1.05
         self.assertAlmostEqual(report.factors["K_F_beta"].value, 1.2 ** n_f)
         self.assertEqual(report.factors["K_F_alpha"].value, 1.05)
-        for b, g in zip(base.gears, report.gears):
+        for b, g in zip(base.gears, report.gears, strict=True):
             self.assertAlmostEqual(g.contact_stress, b.contact_stress * np.sqrt(k_h))
             self.assertAlmostEqual(g.root_stress, b.root_stress * k_f)
         self.assertNotIn("K_A", report.assumed)

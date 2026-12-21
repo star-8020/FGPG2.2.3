@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from itertools import pairwise
 from typing import Dict, List, Optional, Tuple, Union
 
 import numpy as np
@@ -463,7 +464,7 @@ class TopographicModification:
         object.__setattr__(self, "diameters", diameters)
         object.__setattr__(self, "amounts", amounts)
         for name, values in (("b_y", positions), ("d_y", diameters)):
-            if len(values) < 2 or not all(b > a for a, b in zip(values, values[1:])):
+            if len(values) < 2 or not all(b > a for a, b in pairwise(values)):
                 raise ValueError(f"Topographical modification: give at least two increasing {name} values.")
         if len(amounts) != len(positions) or any(len(row) != len(diameters) for row in amounts):
             raise ValueError(f"Topographical modification: C needs {len(positions)} rows (one per b_y) "
@@ -1103,7 +1104,7 @@ class GearPairParameters:
             return own
         given = (self.driven_addendum_factor, self.driven_dedendum_factor,
                  self.driven_hob_edge_radius, self.driven_tooth_edge_radius)
-        return tuple(float(o) if g is None else float(g) for o, g in zip(own, given))
+        return tuple(float(o) if g is None else float(g) for o, g in zip(own, given, strict=True))
 
     def _check_protuberance(self, gear: str, pr: float, angle: float, q: float) -> None:
         if not pr >= 0:
@@ -1174,7 +1175,7 @@ class GearPairParameters:
         if gear_type != 'driven':
             return tuple(float(v) for v in own)
         given = (self.driven_tip_chamfer_height, self.driven_tip_chamfer_angle_deg)
-        return tuple(float(o) if g is None else float(g) for o, g in zip(own, given))
+        return tuple(float(o) if g is None else float(g) for o, g in zip(own, given, strict=True))
 
     def protuberance(self, gear_type: str) -> Tuple[float, float, float]:
         """Protuberance hob ``(pr, alpha_pr [deg], q)`` of ``'driver'`` or ``'driven'``.
@@ -1187,7 +1188,7 @@ class GearPairParameters:
             return tuple(float(v) for v in own)
         given = (self.driven_hob_protuberance, self.driven_hob_protuberance_angle_deg,
                  self.driven_hob_allowance)
-        return tuple(float(o) if g is None else float(g) for o, g in zip(own, given))
+        return tuple(float(o) if g is None else float(g) for o, g in zip(own, given, strict=True))
 
     def thickness_deviations(self, gear_type: str) -> Optional[Tuple[float, float]]:
         """``(E_sns, E_sni)`` of ``'driver'`` or ``'driven'`` in mm, or ``None`` when not given."""

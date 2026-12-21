@@ -9,6 +9,7 @@ import re
 import tempfile
 import unittest
 from dataclasses import replace
+from itertools import pairwise
 from unittest import mock
 
 import numpy as np
@@ -146,7 +147,7 @@ class TestGeometry(unittest.TestCase):
                     return [c + el.radius * np.array([np.cos(t), np.sin(t)])
                             for t in (el.start_angle, el.end_angle)]
 
-                for a, b in zip(elements, elements[1:]):
+                for a, b in pairwise(elements):
                     gap = min(np.linalg.norm(p - q) for p in ends(a) for q in ends(b))
                     self.assertLess(gap, 1e-9)
 

@@ -32,6 +32,7 @@ material lies outside the tooth loop, up to its rim.
 from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
+from itertools import pairwise
 from typing import List, Optional, Sequence, Tuple, Union
 
 import numpy as np
@@ -207,7 +208,7 @@ def half_pitch(parts: Sequence[Part]) -> List[ProfileSegment]:
                 and known[i + 1][0] is not None:
             known[i][1] = known[i + 1][0]
     chain = []
-    for (curve, reverse), (start_t, end_t), part in zip(curves, known, parts):
+    for (curve, reverse), (start_t, end_t), part in zip(curves, known, parts, strict=True):
         if start_t is None or end_t is None:
             fit = points_tangents(curve.vertices)
             start_t = fit[0] if start_t is None else start_t
@@ -335,5 +336,5 @@ def gear_outline(profile: StructuredToothProfile, teeth: int, pitch_angle: float
 def chain_gap(chain: Sequence[ProfileSegment], closed: bool = False) -> float:
     """Largest distance (mm) between the end of a curve and the start of the next."""
 
-    pairs = list(zip(chain, chain[1:])) + ([(chain[-1], chain[0])] if closed else [])
+    pairs = list(pairwise(chain)) + ([(chain[-1], chain[0])] if closed else [])
     return max((float(np.hypot(*(a.end - b.start))) for a, b in pairs), default=0.0)

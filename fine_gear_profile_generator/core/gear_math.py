@@ -603,7 +603,7 @@ def tip_root_clearance(
 
     values = (clearance(z1, ra1, z2, rf2), clearance(z2, ra2, z1, rf1))
     warnings: List[str] = []
-    for (tip_label, root_label), value in zip((("gear 1", "gear 2"), ("gear 2", "gear 1")), values):
+    for (tip_label, root_label), value in zip((("gear 1", "gear 2"), ("gear 2", "gear 1")), values, strict=True):
         if value < -1e-9:
             warnings.append(
                 f"Tip interference: the tip of {tip_label} reaches {-value:.4f} mm past the root "

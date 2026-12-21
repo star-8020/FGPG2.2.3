@@ -341,7 +341,7 @@ class AngularBacklashTest(unittest.TestCase):
             params = make_params(**case)
             with self.subTest(**case):
                 mesh = gear_core.generate_gear_pair(params).basic.mesh
-                for phi, spec in zip(mesh.angular_backlash_deg, (params.driver, params.driven)):
+                for phi, spec in zip(mesh.angular_backlash_deg, (params.driver, params.driven), strict=True):
                     expected = 2 * mesh.backlash_normal / (
                         params.module * abs(spec.teeth) * np.cos(np.radians(params.pressure_angle_deg)))
                     self.assertAlmostEqual(np.radians(phi), expected, places=12)

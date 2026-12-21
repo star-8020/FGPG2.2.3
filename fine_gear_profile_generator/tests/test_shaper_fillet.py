@@ -2,6 +2,7 @@
 """Tests for the shaper-cutter root fillet (core/shaper_fillet.py) and its integration."""
 
 import unittest
+from itertools import pairwise
 
 import numpy as np
 from scipy.spatial.distance import cdist
@@ -98,7 +99,7 @@ class TestShaperFilletGeometry(unittest.TestCase):
     def test_fewer_cutter_teeth_raise_the_start_of_involute(self):
         g = _gear_data(36, 0.0)
         soi = [_shaper(g, n0).soi_radius for n0 in (20, 50, 200, 5000)]
-        self.assertTrue(all(a > b for a, b in zip(soi, soi[1:])), soi)
+        self.assertTrue(all(a > b for a, b in pairwise(soi)), soi)
 
     def test_undercut_matches_rack_intersection(self):
         g = _gear_data(10, 0.0)
@@ -348,7 +349,7 @@ class TestShaperFilletIntegration(unittest.TestCase):
             return [np.array(el.center) + el.radius * np.array([np.cos(a), np.sin(a)])
                     for a in (el.start_angle, el.end_angle)]
 
-        for first, second in zip(profile.elements, profile.elements[1:]):
+        for first, second in pairwise(profile.elements):
             gap = min(np.hypot(*(p - q)) for p in ends(first) for q in ends(second))
             self.assertLess(gap, 1e-9, f"gap between {type(first).__name__} and {type(second).__name__}")
 

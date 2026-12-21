@@ -228,7 +228,7 @@ class SolidTests(unittest.TestCase):
             volumes = {g: self.validation.check_shape(self.solids["offset"][g]).volume
                        for g in self.solid.GEAR_TYPES}
             for path, expected in zip(paths, (sum(volumes.values()), volumes["driver"],
-                                              volumes["driven"])):
+                                              volumes["driven"]), strict=True):
                 with self.subTest(os.path.basename(path)):
                     self.assertEqual(self.validation.step_unit(path), "mm")
                     report = self.validation.check_shape(self.validation.read_step(path))
