@@ -442,6 +442,11 @@ checks that.
   protuberance angle is given (then a secondary involute, ISO 21771-1 11.1.3, for external
   gears and rings; where the round stands is FGPG's convention, see
   [Shaper-cutter fillet](docs/fillets.md#shaper-cutter-fillet-how-it-works)).
+- Machining-centre mode (issue #41): the end mill's fit, neck access and passes are checked
+  for an external spur pair with the mating-optimised fillet only (a helical pair gets a note,
+  a ring is not checked), in the transverse section with the tool axis in it. The tool holder and the neck
+  length are not checked, and the tool path is the ball centre per pass, not a full CAM program
+  (see [Machining centre](docs/fillets.md#machining-centre-the-fillet-within-a-ball-end-mill-issue-41)).
 
 ## Reference
 
