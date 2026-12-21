@@ -89,7 +89,7 @@ override the file: `--module`, `--z1`, `--z2`, `--x1`, `--x2`, `--center-distanc
 `--addendum-2`, `--dedendum-2`, `--hob-edge-2`, `--tooth-edge-2`, `--thickness-upper`,
 `--thickness-lower`, `--thickness-upper-2`, `--thickness-lower-2`, `--pressure-angle`,
 `--backlash`, `--addendum`, `--dedendum`, `--hob-edge`, `--tooth-edge`, `--mating-allowance`,
-`--fillet-method-2`, `--cutter-tip-radius`, `--cutter-protuberance`, `--cutter-shift`, `--fillet-method`,
+`--fillet-method-2`, `--cutter-tip-radius`, `--cutter-protuberance`, `--cutter-protuberance-angle`, `--cutter-shift`, `--fillet-method`,
 `--cutter-teeth`, `--tip-shortening`, `--pin-diameter`, `--pin-diameter-2`, `--dxf-reference`,
 `--dxf-sections`, `--step`, `--speed`, `--torque`, `--elastic-modulus`, `--poisson` (and `-2`), the ISO 6336 inputs (`--ka`, `--kv`, `--khb`, `--fby`, `--kha`, `--fpb`, `--ya`, `--sigma-hlim`, `--sigma-flim`, `--znt`, `--ynt` (and `-2`), `--z-other`, `--y-other`, `--sh-min`, `--sf-min`), `--profile-slope`, `--profile-crowning`, `--profile-crowning-diameter` (and `-2`),
 `--face-width-2`, `--axial-offset`, `--bore`, `--bore-2`, `--rim-diameter`. A pin diameter
@@ -416,8 +416,6 @@ checks that.
 
 - 3D model: near the start line of a triangular end relief the solid is within about 0.3 µm of the
   true flank (elsewhere 0.01 µm).
-- The shaper fillet of a helical gear uses a full elliptical tip but an offset protuberance flank,
-  like the spur model.
 - `Y_F·Y_S` is an estimate for comparing fillets of one tooth and is not given for an internal
   gear. The ISO 6336 load capacity report built on it gives reference values only: its formulas
   are written without the standard at hand and wait for the checks in
@@ -434,8 +432,10 @@ checks that.
 - A ring gear with the rack fillet (`rack_trochoid`) gets a note: a real ring gear is cut by a
   shaper cutter (ISO 21771-1, clause 11), so the rack root is an approximation. Use
   `shaper_trochoid` for the generated root.
-- Protuberance is modelled as a tip round shifted towards the flank. The finite length of a
-  real protuberance flank is not modelled.
+- A shaper cutter's protuberance is a tip round shifted towards the flank unless its
+  protuberance angle is given (then a secondary involute, ISO 21771-1 11.1.3, external gears
+  only; where the round stands is FGPG's convention, see
+  [Shaper-cutter fillet](docs/fillets.md#shaper-cutter-fillet-how-it-works)).
 
 ## Reference
 

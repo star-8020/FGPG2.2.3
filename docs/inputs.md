@@ -227,7 +227,8 @@ at `d_Fa` (a negative slope can be combined with a chamfer).
   "n0": 50,
   "tip_radius_factor": null,
   "protuberance_factor": 0.0,
-  "profile_shift_x0": 0.0
+  "profile_shift_x0": 0.0,
+  "protuberance_angle": null
 }
 ```
 
@@ -237,6 +238,7 @@ at `d_Fa` (a negative slope can be combined with a chamfer).
 | `tip_radius_factor` | Cutter tip radius `rho0 / m`. `null` uses the hob edge radius factor `c`, so both methods use the same tool tip radius. |
 | `protuberance_factor` | Protuberance `delta0 / m` (0 = plain cutter). |
 | `profile_shift_x0` | Profile shift of the cutter. |
+| `protuberance_angle` (*Protuberance Angle, alpha_pr0*, `--cutter-protuberance-angle`) | Normal pressure angle `α_pr0` of the protuberance flank in degrees, above 0 and below the pressure angle: the protuberance is a secondary involute (ISO 21771-1, 11.1.3). `null` or blank (the default): the tip round runs into the main flank offset by `delta0`. See [Shaper-cutter fillet](fillets.md#shaper-cutter-fillet-how-it-works). |
 
 The cutter has the module and pressure angle of the gear. Its outside diameter is derived
 so that it cuts the gear's root circle `m·(z/2 + x − d)`; for a ring gear the cutter meshes

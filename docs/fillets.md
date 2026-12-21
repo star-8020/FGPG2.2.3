@@ -21,6 +21,22 @@ transverse plane.
 4. **Undercut and protuberance.** If the fillet cuts into the involute, the profile follows
    the fillet up to its intersection with the involute and is reported as
    "Undercut (profile corrected)". This is the same treatment as the rack method.
+5. **Protuberance flank (optional).** With a protuberance angle `α_pr0` (`protuberance_angle`,
+   normal, in degrees) the protuberance is a secondary involute (ISO 21771-1, 11.1.3, B.3.2,
+   Figure 53) of base radius `r0·cos α_tpr0` (`tan α_tpr0 = tan α_pr0 / cos β`). The tip round
+   still stands `delta0` out of the main flank, normal to it; the secondary involute is laid
+   tangent to the round (for a helical cutter, to the transverse ellipse) and ends where it
+   meets the main involute, at the corner K, as for the protuberance hob. The space is cut by
+   the round's envelope, the envelope of the secondary involute (each point where its normal
+   passes through the pitch point of the generating mesh) and the path of K; the outline is
+   the outermost of these cuts at each radius, and the main flank cuts the involute from the
+   point K generates upwards. Without the angle (the default) the round runs into the main
+   flank offset by `delta0`, as before. Where the round stands relative to the main flank is
+   FGPG's convention, the same as the hob's, since the text of ISO 21771-1 defines the
+   protuberance of a pinion-type cutter only through its figures. As `n0` grows the fillet
+   tends to that of the protuberance hob with the same `pr`, `α_pr` and tip radius
+   (`tests/test_shaper_protuberance_angle.py`). External gears only: a ring keeps the offset
+   model, with a note.
 
 ### Validation (measured by `fine_gear_profile_generator/tests/test_shaper_fillet.py`)
 

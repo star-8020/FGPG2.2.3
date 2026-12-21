@@ -110,6 +110,7 @@ SHAPER_FIELDS = [
     ("tip_radius_factor", "Tip Radius, rho0/m", "(blank = c)"),
     ("protuberance_factor", "Protuberance, delta0/m", "(0 = none)"),
     ("profile_shift_x0", "Cutter Offset, x0", ""),
+    ("protuberance_angle", "Protuberance Angle, alpha_pr0", "[deg] (blank = offset flank)"),
 ]
 
 SAME_AS_GEAR1 = "same as gear 1"

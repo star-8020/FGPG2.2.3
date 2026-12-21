@@ -107,6 +107,7 @@ def generate_shaper_fillet(
     samples: int = 30,
     helix_angle_rad: float = 0.0,
     dense_samples: int = 0,
+    protuberance_angle_rad: Optional[float] = None,
 ) -> ShaperFilletResult:
     """Generate the root fillet of flank 1 cut by a shaper cutter.
 
@@ -127,6 +128,13 @@ def generate_shaper_fillet(
         samples: Number of points of the returned fillet polyline.
         dense_samples: When above 0, also return the fillet with that many
             points (``dense_points``), without searching its ends again.
+        protuberance_angle_rad: Transverse pressure angle of the cutter's
+            protuberance flank, a secondary involute (ISO 21771-1, 11.1.3 and
+            B.3.2), or ``None``: the tip round then runs into the main flank
+            offset by ``protuberance`` (the earlier model).  With an angle the
+            round still stands ``protuberance`` out of the main flank, normal
+            to it, and runs into the secondary involute, which meets the main
+            flank at a corner K (see :func:`_secondary_involute_fillet`).
         helix_angle_rad: Helix angle ``beta`` of a helical gear and cutter on
             the reference circle; the other values are then transverse ones
             (``tip_radius`` and ``protuberance`` as the transverse section shows
@@ -201,54 +209,17 @@ def generate_shaper_fillet(
     # Gear rotation at which the tip-round centre is deepest (cutter rotated by +gamma).
     theta_deep = -(n0 / z) * gamma
 
-    if elliptical:
-        contact, arc_position, arc_end = _elliptical_envelope(kin, s, rho, float(tip_stretch),
-                                                              rb0, cutter_half_base, protuberance)
-    else:
-        # Direction (cutter frame) from the tip-round centre to the flank tangency
-        # point: the involute normal through S is tangent to the base circle.
-        flank_dir = _flank_tangency_direction(s, rb0, cutter_half_base, protuberance, rho)
-        od_dir = s / np.linalg.norm(s)
+    if protuberance_angle_rad is not None and protuberance > 0 and rho > 0:
+        return _secondary_involute_fillet(
+            kin=kin, theta_deep=theta_deep, z=z, n0=n0, module=m, rb=rb, rb0=rb0, r0=r0,
+            rs0=rs0, ra0=ra0, alpha_w=alpha_w, rho=rho, stretch=float(tip_stretch),
+            elliptical=elliptical, cutter_half_base=cutter_half_base,
+            alpha_pr=float(protuberance_angle_rad), root_radius=float(root_radius),
+            flank_base_angle=float(flank_base_angle), samples=samples)
 
-        def envelope(theta):
-            c = kin.center(theta)
-            t = kin.velocity(theta)
-            n = _J @ t
-            n /= np.linalg.norm(n)
-            return c, n
-
-        c_d, n_d = envelope(theta_deep)
-        sigma = -np.sign(np.dot(n_d, c_d))  # pick the branch facing the gear centre
-
-        def contact(theta):
-            c, n = envelope(theta)
-            return c + sigma * rho * n, sigma * n
-
-        def arc_position(theta):
-            """Signed angle of the contact direction measured from od_dir towards flank_dir."""
-            _, w = contact(theta)
-            w0 = kin.to_cutter_frame(theta, w)
-            return np.arctan2(_cross(od_dir, w0), np.dot(od_dir, w0))
-
-        arc_end = np.arctan2(_cross(od_dir, flank_dir), np.dot(od_dir, flank_dir))
-
-    # Direction of the sweep that moves the contact point towards the flank.
-    step = 1e-4
-    direction = 1.0 if np.sign(arc_position(theta_deep + step)) == np.sign(arc_end) else -1.0
-
-    if rho == 0.0:
-        theta_end = theta_deep
-    else:
-        # March until the contact point passes the flank tangency, then refine.
-        delta = direction * 0.01 / max(z, 1)
-        t_prev, t_cur = theta_deep, theta_deep + delta
-        for _ in range(100000):
-            if abs(arc_position(t_cur)) >= abs(arc_end):
-                break
-            t_prev, t_cur = t_cur, t_cur + delta
-        else:  # pragma: no cover - defensive
-            raise RuntimeError("Could not locate the end of the shaper fillet.")
-        theta_end = brentq(lambda t: abs(arc_position(t)) - abs(arc_end), t_prev, t_cur, xtol=1e-14)
+    contact, theta_end, direction = _round_envelope(
+        kin, s, rho, float(tip_stretch), elliptical, rb0, cutter_half_base, protuberance,
+        theta_deep, z)
 
     # Signed distance (arc length) of a fillet point from the generated involute
     # of flank 1: > 0 means the fillet cuts into the involute (undercut or
@@ -489,3 +460,242 @@ def _elliptical_envelope(kin, s, rho, stretch, rb0, cutter_half_base, protuberan
         return point, _rot(-theta) @ (_rot(theta0) @ n)
 
     return contact, parameter, arc_end
+
+
+def _round_envelope(kin, s, rho, stretch, elliptical, rb_flank, half_flank, offset_flank,
+                    theta_deep, z):
+    """Envelope of the cutter's tip round from the root circle to where it meets a flank.
+
+    The round (a circle, or the transverse ellipse of a helical cutter) runs
+    into the cutter flank ``half_flank - inv(arccos(rb_flank / r)) +
+    offset_flank / rb_flank`` (angle from the tooth axis at radius ``r``).
+    Returns ``(contact, theta_end, direction)``: the envelope point and normal
+    at gear rotation ``theta``, the rotation where the round meets that flank,
+    and the sign of the sweep from ``theta_deep`` towards it.
+    """
+    if elliptical:
+        contact, arc_position, arc_end = _elliptical_envelope(kin, s, rho, stretch,
+                                                              rb_flank, half_flank, offset_flank)
+    else:
+        # Direction (cutter frame) from the tip-round centre to the flank tangency
+        # point: the involute normal through S is tangent to the base circle.
+        flank_dir = _flank_tangency_direction(s, rb_flank, half_flank, offset_flank, rho)
+        od_dir = s / np.linalg.norm(s)
+
+        def envelope(theta):
+            c = kin.center(theta)
+            t = kin.velocity(theta)
+            n = _J @ t
+            n /= np.linalg.norm(n)
+            return c, n
+
+        c_d, n_d = envelope(theta_deep)
+        sigma = -np.sign(np.dot(n_d, c_d))  # pick the branch facing the gear centre
+
+        def contact(theta):
+            c, n = envelope(theta)
+            return c + sigma * rho * n, sigma * n
+
+        def arc_position(theta):
+            """Signed angle of the contact direction measured from od_dir towards flank_dir."""
+            _, w = contact(theta)
+            w0 = kin.to_cutter_frame(theta, w)
+            return np.arctan2(_cross(od_dir, w0), np.dot(od_dir, w0))
+
+        arc_end = np.arctan2(_cross(od_dir, flank_dir), np.dot(od_dir, flank_dir))
+
+    # Direction of the sweep that moves the contact point towards the flank.
+    step = 1e-4
+    direction = 1.0 if np.sign(arc_position(theta_deep + step)) == np.sign(arc_end) else -1.0
+
+    if rho == 0.0:
+        theta_end = theta_deep
+    else:
+        # March until the contact point passes the flank tangency, then refine.
+        delta = direction * 0.01 / max(z, 1)
+        t_prev, t_cur = theta_deep, theta_deep + delta
+        for _ in range(100000):
+            if abs(arc_position(t_cur)) >= abs(arc_end):
+                break
+            t_prev, t_cur = t_cur, t_cur + delta
+        else:  # pragma: no cover - defensive
+            raise RuntimeError("Could not locate the end of the shaper fillet.")
+        theta_end = brentq(lambda t: abs(arc_position(t)) - abs(arc_end), t_prev, t_cur, xtol=1e-14)
+    return contact, theta_end, direction
+
+
+def _cutter_flank_point(r, half, rb_flank):
+    """Point (cutter frame) at radius ``r`` of the flank ``half - inv(arccos(rb_flank / r))``."""
+    psi = half - _inv(np.arccos(np.clip(rb_flank / r, -1.0, 1.0)))
+    return np.stack([r * np.cos(np.pi - psi), r * np.sin(np.pi - psi)], axis=-1)
+
+
+def _generated_points(kin, points, normals, theta_ref):
+    """Gear points enveloped by cutter points with the given normals (cutter frame).
+
+    A cutter point generates the gear where its normal passes through the
+    pitch point of the generating mesh (radius ``r_w0`` from the cutter
+    centre): with the cutter turned by ``theta0``, ``r_w0 sin(theta0 + phi_n) =
+    n x q`` (``phi_n`` the direction of the unit normal ``n``).  Of the two
+    solutions the one nearest ``theta_ref`` (a gear rotation) is taken.
+    """
+    C, ratio = kin.C, kin.ratio
+    r_w0 = C / (1.0 - ratio)  # C n0 / (z + n0)
+    q = np.asarray(points, dtype=float)
+    n = np.asarray(normals, dtype=float)
+    n = n / np.linalg.norm(n, axis=1, keepdims=True)
+    phi_n = np.arctan2(n[:, 1], n[:, 0])
+    value = (n[:, 0] * q[:, 1] - n[:, 1] * q[:, 0]) / r_w0
+    if np.any(np.abs(value) > 1):
+        raise ValueError("Could not find where the cutter's protuberance flank cuts the gear.")
+    ref0 = ratio * theta_ref
+    first = np.arcsin(value) - phi_n
+    second = np.pi - np.arcsin(value) - phi_n
+    candidates = np.stack([first, second])
+    # Nearest to the reference cutter rotation, modulo full turns.
+    candidates = ref0 + (candidates - ref0 + np.pi) % (2 * np.pi) - np.pi
+    pick = np.argmin(np.abs(candidates - ref0), axis=0)
+    theta0 = candidates[pick, np.arange(len(q))]
+    theta = theta0 / ratio
+    c0, s0 = np.cos(theta0), np.sin(theta0)
+    fixed = np.column_stack([C + c0 * q[:, 0] - s0 * q[:, 1], s0 * q[:, 0] + c0 * q[:, 1]])
+    c, sn = np.cos(-theta), np.sin(-theta)
+    return np.column_stack([c * fixed[:, 0] - sn * fixed[:, 1], sn * fixed[:, 0] + c * fixed[:, 1]])
+
+
+def _generated_path(kin, point, thetas):
+    """Path of one cutter point (cutter frame) in the gear frame over gear rotations ``thetas``."""
+    theta0 = kin.ratio * thetas
+    c0, s0 = np.cos(theta0), np.sin(theta0)
+    fx, fy = kin.C + c0 * point[0] - s0 * point[1], s0 * point[0] + c0 * point[1]
+    c, sn = np.cos(thetas), np.sin(thetas)
+    return np.column_stack([c * fx + sn * fy, -sn * fx + c * fy])
+
+
+def _secondary_involute_fillet(*, kin, theta_deep, z, n0, module, rb, rb0, r0, rs0, ra0, alpha_w,
+                               rho, stretch, elliptical, cutter_half_base, alpha_pr,
+                               root_radius, flank_base_angle, samples) -> ShaperFilletResult:
+    """Fillet of a pinion-type cutter whose protuberance is a secondary involute.
+
+    ISO 21771-1, 11.1.3, B.3.2 and Figure 53: the cutter flank near the tip is
+    a secondary involute of the smaller pressure angle ``alpha_pr`` (base
+    radius ``r0 cos(alpha_pr)``, transverse values) between the tip round and
+    the main involute.  FGPG places the tip round as without the angle (it
+    stands the protuberance out of the main flank, normal to it), lays the
+    secondary involute tangent to it and ends it where it meets the main
+    involute, at the corner K, as for the protuberance hob.  The space is cut
+    by the round, the secondary involute and the corner; the outline is the
+    outermost of their cuts at each radius, and the main flank cuts the
+    involute from the point K generates upwards.  The fillet always meets the
+    involute at a corner or a crossing.
+    """
+
+    s = kin.s
+    rbp = r0 * np.cos(alpha_pr)
+    if not 0 < alpha_pr < np.arccos(rb0 / r0):
+        raise ValueError("The cutter's protuberance angle must be above 0 and below the "
+                         "pressure angle.")
+    if rs0 <= rbp:
+        raise ValueError("The cutter's tip round lies inside the base circle of its protuberance "
+                         "flank; give a larger protuberance angle or more cutter teeth.")
+    gamma = np.pi - np.arctan2(s[1], s[0])
+
+    # Secondary involute tangent to the tip round: its half angle constant.
+    half_p = gamma + _inv(np.arccos(rbp / rs0)) + rho / rbp
+    if elliptical:
+        def excess(half):
+            return _ellipse_flank_contact(rs0, rho, stretch, rbp, half, 0.0, gamma)[0]
+
+        lo, hi = half_p - 2 * rho * stretch / rbp, half_p + 2 * rho * stretch / rbp
+        half_p = float(brentq(excess, lo, hi, xtol=1e-15))
+        t_tan = _ellipse_flank_contact(rs0, rho, stretch, rbp, half_p, 0.0, gamma)[1]
+        tangent_point = _ellipse(s, rho, stretch, t_tan)[0]
+    else:
+        tangent_point = s + rho * _flank_tangency_direction(s, rbp, half_p, 0.0, rho)
+    r_t = float(np.linalg.norm(tangent_point))
+    out = float(_flank_excess(tangent_point, rb0, cutter_half_base, 0.0))
+    if out <= 1e-9 * module:
+        raise ValueError("The cutter's protuberance flank does not stand out of the main flank: "
+                         "give a larger protuberance or a smaller protuberance angle.")
+
+    # Corner K where the secondary involute meets the main involute (below T).
+    def corner_gap(r):
+        main = cutter_half_base - _inv(np.arccos(rb0 / r))
+        secondary = half_p - _inv(np.arccos(rbp / r))
+        return secondary - main
+
+    r_low = rbp * (1 + 1e-12)
+    if corner_gap(r_low) >= 0:
+        raise ValueError("The cutter's protuberance flank does not meet the main flank above its "
+                         "base circle; give a larger protuberance angle.")
+    r_k = float(brentq(corner_gap, r_low, r_t, xtol=1e-14 * r0))
+    corner = _cutter_flank_point(r_k, cutter_half_base, rb0)
+
+    # Cuts: the round's envelope, the secondary involute's envelope and the corner's path.
+    contact, theta_round, _ = _round_envelope(kin, s, rho, stretch, elliptical, rbp, half_p, 0.0,
+                                              theta_deep, z)
+    round_cut = np.array([contact(t)[0] for t in np.linspace(theta_deep, theta_round, 401)])
+    radii_p = np.linspace(r_t, r_k, 401)
+    flank_points = _cutter_flank_point(radii_p, half_p, rbp)
+    tan_p = np.tan(np.arccos(rbp / radii_p))
+    tangents = (flank_points / radii_p[:, None]
+                + tan_p[:, None] * (flank_points @ _J.T) / radii_p[:, None])
+    sec_cut = _generated_points(kin, flank_points, tangents @ _J.T, theta_round)
+    window = 2 * np.pi / z
+    theta_k = np.linspace(theta_deep - 1.5 * window, theta_deep + 1.5 * window, 6001)
+    corner_path = _generated_path(kin, corner, theta_k)
+
+    # The main flank cuts the involute from the radius K generates upwards.
+    gear_roll = kin.C * np.sin(alpha_w) - np.sqrt(max(r_k ** 2 - rb0 ** 2, 0.0))
+    r_main = float(np.hypot(rb, max(gear_roll, 0.0)))
+    r_top = r_main + 2.0 * module
+    corner_path = corner_path[np.hypot(corner_path[:, 0], corner_path[:, 1]) <= r_top]
+
+    def involute_angle(radius):
+        theta = np.sqrt(np.maximum((radius / rb) ** 2 - 1.0, 0.0))
+        return flank_base_angle + theta - np.arctan(theta)
+
+    pieces = [round_cut, sec_cut, corner_path]
+    w = np.linspace(0.0, 1.0, 2001)[1:]
+    radii = root_radius + (r_top - root_radius) * w ** 2
+    cut = _outermost_angle(pieces, radii)
+    main = np.where(radii >= r_main, involute_angle(radii), -np.inf)
+    above = np.nonzero((radii > r_main) & (cut - main > 1e-10))[0]
+    r_start = r_main
+    if len(above):
+        i = int(above[-1])
+        if i >= len(radii) - 1:
+            raise ValueError("The cutter's protuberance relief reaches the tooth tip.")
+
+        def gap(radius):
+            return float(_outermost_angle(pieces, np.array([radius]))[0] - involute_angle(radius))
+
+        r_start = float(brentq(gap, radii[i], radii[i + 1], xtol=1e-13 * rb))
+    keep = radii < r_start
+    outline_r = np.concatenate([[root_radius], radii[keep], [r_start]])
+    root_angle = float(np.arctan2(round_cut[0, 1], round_cut[0, 0]))
+    outline_a = np.concatenate([[root_angle], np.maximum(cut[keep], main[keep]),
+                                [involute_angle(r_start)]])
+    if not np.all(np.isfinite(outline_a)):
+        raise ValueError("Could not find the outline of the cutter's protuberance fillet.")
+    xy = np.column_stack([outline_r * np.cos(outline_a), outline_r * np.sin(outline_a)])
+    length = np.concatenate([[0.0], np.cumsum(np.hypot(*np.diff(xy, axis=0).T))])
+    at = np.linspace(0.0, length[-1], max(int(samples), 2))
+    points = np.column_stack([np.interp(at, length, xy[:, 0]), np.interp(at, length, xy[:, 1])])
+    return ShaperFilletResult(
+        points=points,
+        root_radius=float(root_radius),
+        root_angle=root_angle,
+        soi_radius=float(r_start),
+        tangent_to_involute=False,
+        center_distance=float(kin.C),
+        operating_pressure_angle=float(alpha_w),
+        cutter_outside_radius=float(ra0),
+    )
+
+
+def _outermost_angle(curves, radii: np.ndarray) -> np.ndarray:
+    """Greatest polar angle at which any of ``curves`` crosses each radius (-inf: none)."""
+    from .helical import _outermost_angle as outermost
+    return outermost(curves, radii)
+

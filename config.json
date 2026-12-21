@@ -96,6 +96,7 @@
     "n0": 50,
     "tip_radius_factor": null,
     "protuberance_factor": 0.0,
-    "profile_shift_x0": 0.0
+    "profile_shift_x0": 0.0,
+    "protuberance_angle": null
   }
 }

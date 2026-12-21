@@ -424,12 +424,17 @@ class ShaperCutterParameters:
             comparable with the rack method.
         protuberance_factor: Protuberance ``delta0 / m`` (0 for a plain cutter).
         profile_shift: Profile shift coefficient ``x0`` of the cutter.
+        protuberance_angle_deg: Normal pressure angle ``alpha_pr0`` of the
+            protuberance flank, a secondary involute (ISO 21771-1, 11.1.3,
+            B.3.2), in degrees; ``None`` keeps the tip round running into the
+            main flank offset by ``delta0`` (no secondary involute).
     """
 
     teeth: int = 50
     tip_radius_factor: Optional[float] = None
     protuberance_factor: float = 0.0
     profile_shift: float = 0.0
+    protuberance_angle_deg: Optional[float] = None
 
     def __post_init__(self) -> None:
         if int(self.teeth) != self.teeth or self.teeth < 5:
@@ -439,6 +444,9 @@ class ShaperCutterParameters:
             raise ValueError("Shaper cutter tip radius factor must be non-negative.")
         if self.protuberance_factor < 0:
             raise ValueError("Shaper cutter protuberance factor must be non-negative.")
+        if self.protuberance_angle_deg is not None and not 0 < self.protuberance_angle_deg < 90:
+            raise ValueError("Shaper cutter protuberance angle must be above 0 deg "
+                             "(and below the pressure angle).")
 
 
 FLANK_SIDES = ("left", "right")
