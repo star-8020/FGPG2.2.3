@@ -177,6 +177,12 @@ def _build_root_fillet(params: GearPairParameters, gear_type: str, tooth: Resolv
             raise _UseRackFillet(f"Internal gear: the shaper-cutter fillet is not possible "
                                  f"({exc}). The rack fillet is used.") from None
         notes.extend(ring_fillet.warnings)
+        cutter = params.shaper_cutter or ShaperCutterParameters()
+        if cutter.protuberance_angle_deg is not None and cutter.protuberance_factor > 0:
+            label = "Gear 1" if gear_type == 'driver' else "Gear 2"
+            notes.append(f"{label}: the cutter's protuberance angle is used for external gears "
+                         "only; the ring's root is cut with the protuberance as an offset of the "
+                         "main flank.")
 
     if method == 'shaper_trochoid' and ring_fillet is None:
         cutter = params.shaper_cutter or ShaperCutterParameters()
@@ -186,6 +192,11 @@ def _build_root_fillet(params: GearPairParameters, gear_type: str, tooth: Resolv
                                                   cutter.profile_shift, 0.0)
         if params.transverse:
             tip, protuberance, cutter_shift, helix = _helical_cutter(params, tooth, cutter, tip)
+        protuberance_angle = None
+        if cutter.protuberance_angle_deg is not None and protuberance > 0:
+            # Transverse pressure angle of the secondary involute (ISO 21771-1, B.2).
+            protuberance_angle = float(np.arctan(np.tan(np.deg2rad(cutter.protuberance_angle_deg))
+                                                 / np.cos(helix)))
         shaper_args = dict(
             module=params.module,
             teeth=teeth_calc,
@@ -197,6 +208,7 @@ def _build_root_fillet(params: GearPairParameters, gear_type: str, tooth: Resolv
             protuberance=protuberance,
             cutter_profile_shift=cutter_shift,
             helix_angle_rad=float(helix),
+            protuberance_angle_rad=protuberance_angle,
         )
         fillet = shaper_fillet_generator.generate_shaper_fillet(
             samples=params.segmentation.root_round,

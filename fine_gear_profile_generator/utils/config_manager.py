@@ -120,6 +120,9 @@ SHAPER_FALLBACK_DEFAULTS = {
     'tip_radius_factor': None,
     'protuberance_factor': 0.0,
     'profile_shift_x0': 0.0,
+    # Normal pressure angle of the protuberance flank in degrees (ISO 21771-1,
+    # 11.1.3); None/blank: the tip round runs into the offset main flank.
+    'protuberance_angle': None,
 }
 
 
@@ -206,6 +209,7 @@ def build_shaper_cutter_parameters(values: Dict[str, object]) -> ShaperCutterPar
         tip_radius_factor=None if tip is None else float(tip),
         protuberance_factor=float(values.get('protuberance_factor', 0.0) or 0.0),
         profile_shift=float(values.get('profile_shift_x0', 0.0) or 0.0),
+        protuberance_angle_deg=optional_float(values.get('protuberance_angle')),
     )
 
 

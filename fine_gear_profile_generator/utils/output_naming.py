@@ -232,5 +232,7 @@ def inputs_from_parameters(params: GearPairParameters) -> Dict[str, object]:
             'shaper_tip_radius_factor': '' if cutter.tip_radius_factor is None else cutter.tip_radius_factor,
             'shaper_protuberance_factor': cutter.protuberance_factor,
             'shaper_profile_shift_x0': cutter.profile_shift,
+            'shaper_protuberance_angle': ('' if cutter.protuberance_angle_deg is None
+                                          else cutter.protuberance_angle_deg),
         })
     return values

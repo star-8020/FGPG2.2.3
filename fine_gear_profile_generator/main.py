@@ -124,6 +124,7 @@ CUTTER_OVERRIDES = (
     ('tip_radius_factor', 'cutter_tip_radius'),
     ('protuberance_factor', 'cutter_protuberance'),
     ('profile_shift', 'cutter_shift'),
+    ('protuberance_angle_deg', 'cutter_protuberance_angle'),
 )
 
 
@@ -474,6 +475,10 @@ def main(argv: Optional[list[str]] = None) -> None:
                         help='Headless: shaper cutter protuberance delta0/m.')
     parser.add_argument('--cutter-shift', type=float,
                         help='Headless: shaper cutter profile shift x0.')
+    parser.add_argument('--cutter-protuberance-angle', type=float,
+                        help='Headless: normal pressure angle alpha_pr0 (deg) of the shaper '
+                             "cutter's protuberance flank, a secondary involute (ISO 21771-1, "
+                             '11.1.3); default: the tip round runs into the offset main flank.')
     parser.add_argument('--cutter-teeth', type=int,
                         help='Headless: shaper cutter tooth count (overrides config.json).')
     parser.add_argument('--dxf-sections', action='store_true',
@@ -543,7 +548,8 @@ def main(argv: Optional[list[str]] = None) -> None:
                      'fillet_method_2': args.fillet_method_2,
                      'cutter_tip_radius': args.cutter_tip_radius,
                      'cutter_protuberance': args.cutter_protuberance,
-                     'cutter_shift': args.cutter_shift}
+                     'cutter_shift': args.cutter_shift,
+                     'cutter_protuberance_angle': args.cutter_protuberance_angle}
         sys.exit(run_headless_mode(args.output_dir, args.fillet_method, args.cutter_teeth, args.name,
                                    (args.pin_diameter, args.pin_diameter_2), args.tip_shortening,
                                    args.params, overrides, args.dxf_reference, args.dxf_sections,
