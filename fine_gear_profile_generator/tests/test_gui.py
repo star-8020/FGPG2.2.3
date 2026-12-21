@@ -354,8 +354,9 @@ class TestGearAppGui(unittest.TestCase):
 
     def test_advanced_inputs_fold_and_open_on_load(self):
         import json
-        sections = self.app.advanced_sections
-        self.assertEqual(len(sections), 3)  # gear 1, gear 2, ISO 6336 load capacity
+        # gear 1, gear 2, ISO 6336 load capacity (the flank line sections: their own test)
+        sections = [s for s in self.app.advanced_sections if 'Flank line' not in s['title']]
+        self.assertEqual(len(sections), 3)
         for section in sections:
             self.assertFalse(section['open'])
             self.assertFalse(any(w.winfo_manager() for w in section['widgets']))
@@ -390,7 +391,7 @@ class TestGearAppGui(unittest.TestCase):
         # ISO 6336 inputs (issue #44): their own folded section, opened by a loaded file
         # that uses them, and a Load capacity part in the report when given.
         import json
-        section = self.app.advanced_sections[2]
+        section = self.app.advanced_sections[-1]
         self.assertIn('contact_limit_shlim', section['keys'])
         self.assertIn('min_safety_sfmin', section['keys'])
         self.assertTrue(all(self.app.vars[k].get() == '' for k in section['keys']))
@@ -410,6 +411,78 @@ class TestGearAppGui(unittest.TestCase):
         self.assertIn('Load capacity: ISO 6336 rating, reference values', report)
         self.assertIn('Gear 1 root: sigma_F', report)
         self.assertEqual(self.app._ui_values()['application_factor_ka'], '1.25')
+
+    def test_flank_line_fields(self):
+        # Flank line modifications of the 3D model (issue #43): one folded section per
+        # gear, the values on both flanks, saved under flank_line_modifications.
+        import json
+        gui = self.fgpg_gui
+        sections = {s['title']: s for s in self.app.advanced_sections if 'Flank line' in s['title']}
+        self.assertEqual(sorted(sections), ['Flank line modifications, 3D',
+                                            'Flank line modifications, 3D (gear 2)'])
+        self.assertTrue(all(not s['open'] for s in sections.values()))
+        key = gui.flank_line_key
+        self.assertNotIn(key('gear1', 'C_beta'), self.app._ui_values())
+        self.assertNotIn('flank_line_modifications', self.app._ui_values())
+        self.app.vars['helix_angle_beta'].set('15')
+        self.app.vars['face_width'].set('20')
+        self.app.vars[key('gear1', 'C_beta')].set('0.01')
+        self.app.vars[key('gear1', 'crowning_shape')].set('arc')
+        self.app.vars[key('gear1', 'C_beta_I')].set('0.005')
+        self.app.vars[key('gear1', 'L_C_beta_I')].set('3')
+        self.app.vars[key('gear2', 'S_beta')].set('0.004')
+        params = self.app._params_from_ui()
+        self.assertEqual(self.errors, [])
+        for side in ('left', 'right'):
+            mod = params.flank_line('driver', side)
+            self.assertEqual((mod.crowning, mod.crowning_shape, mod.end_relief_I,
+                              mod.end_relief_length_I), (0.01, 'arc', 0.005, 3.0))
+            self.assertEqual(params.flank_line('driven', side).flank_line_twist, 0.004)
+        saved = self.app._ui_values()['flank_line_modifications']
+        self.assertEqual(saved, {'gear1': {'both': {'C_beta': '0.01', 'crowning_shape': 'arc',
+                                                    'C_beta_I': '0.005', 'L_C_beta_I': '3'}},
+                                 'gear2': {'both': {'S_beta': '0.004'}}})
+        # Save and load again: the fields come back and their sections open.
+        path = os.path.join(self._tmp.name, 'flank.json')
+        self.app.save_params_to_file(path)
+        self.app.vars[key('gear1', 'C_beta')].set('')
+        self.app.load_params_from_file(path)
+        self.assertEqual(self.errors, [])
+        self.assertEqual(self.app.vars[key('gear1', 'C_beta')].get(), '0.01')
+        self.assertEqual(self.app.vars[key('gear1', 'crowning_shape')].get(), 'arc')
+        self.assertEqual(self.app.vars[key('gear2', 'S_beta')].get(), '0.004')
+        self.assertTrue(all(s['open'] for s in sections.values()))
+        # A bad value is refused by the run.
+        self.app.vars[key('gear1', 'crowning_shape')].set('round')
+        self.app.run_calculation()
+        self.assertTrue(self.errors)
+        self.errors.clear()
+        # Different flanks or a topography: the gear's fields are cleared and
+        # disabled, and the file's values are kept as given.
+        per_flank = {'gear1': {'left': {'C_beta': 0.01}, 'right': {'C_beta': 0.02}},
+                     'gear2': {'both': {'C_H_beta': 0.003}}}
+        with open(path, 'w', encoding='utf-8') as handle:
+            json.dump({'helix_angle_beta': '15', 'face_width': '20',
+                       'flank_line_modifications': per_flank}, handle)
+        self.app.load_params_from_file(path)
+        self.assertEqual(self.errors, [])
+        self.assertEqual(self.app.vars[key('gear1', 'C_beta')].get(), '')
+        self.assertEqual(str(self.app.entries[key('gear1', 'C_beta')].cget('state')), 'disabled')
+        self.assertEqual(self.app.flank_line_notes['gear1'].get(), gui.FLANK_LINE_FILE_NOTE)
+        self.assertEqual(self.app.vars[key('gear2', 'C_H_beta')].get(), '0.003')
+        self.assertEqual(str(self.app.entries[key('gear2', 'C_H_beta')].cget('state')), 'normal')
+        self.assertEqual(self.app.flank_line_notes['gear2'].get(), '')
+        self.assertEqual(self.app._ui_values()['flank_line_modifications'],
+                         {'gear1': per_flank['gear1'], 'gear2': {'both': {'C_H_beta': '0.003'}}})
+        params = self.app._params_from_ui()
+        self.assertEqual(params.flank_line('driver', 'right').crowning, 0.02)
+        # A file without them clears and enables the fields again.
+        with open(path, 'w', encoding='utf-8') as handle:
+            json.dump({'module_m': '2'}, handle)
+        self.app.load_params_from_file(path)
+        self.assertEqual(str(self.app.entries[key('gear1', 'C_beta')].cget('state')), 'normal')
+        self.assertEqual(self.app.flank_line_notes['gear1'].get(), '')
+        self.assertNotIn('flank_line_modifications', self.app._ui_values())
 
     def test_radial_assembly_warning_is_shown(self):
         self.app.vars['teeth_number_z'].set('30')

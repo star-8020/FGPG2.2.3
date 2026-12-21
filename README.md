@@ -330,7 +330,7 @@ conventions.
   Without a rim diameter the rim is 3 m beyond the root circle (FGPG's default, not from a
   standard). A bore must be below the root diameter and a rim above it.
 - **Flank line modifications (ISO 21771-1, 8.4, 8.5.3)** of each flank, in `config.json` or a
-  parameter file (no GUI fields yet), for example
+  parameter file, for example
   `"flank_line_modifications": {"gear1": {"both": {"C_beta": 0.005}, "left": {"C_H_beta": 0.002}}}`.
   Keys: `C_H_beta` helix angle modification (0 at face I, the amount at face II), `C_beta`
   crowning with its centre `b_C_beta` (mm from face I, default the middle) and
@@ -350,7 +350,9 @@ conventions.
   twist open; FGPG's is set by these formulas). `left`/`right` are the flanks of ISO 21771-1,
   4.2.8.2 seen from the datum face; `both` gives both. The 2D section is not changed: these values
   are for the 3D model, and `FlankLineModification.amount()` gives the modification at any point
-  of the flank.
+  of the flank. In the GUI each gear has a folded section *Flank line modifications, 3D* with
+  these keys for both flanks (issue #43); a file with different left and right flanks or a
+  topography keeps that gear's values as given, and its fields are disabled with a note.
 - **Modified sections (`model3d.modified_section`):** a modification is a depth normal to the
   involute in the transverse section (ISO 21771-1, 8.1), so the section at depth y turns each
   flank point by `C(y, u) / r_b` about the axis, away from the tooth (material off); `u` is the
