@@ -93,17 +93,22 @@ The `...2` keys (`--protuberance-2`, `--protuberance-angle-2`, `--allowance-2`) 
 own values; blank uses the gear 1 values.
 
 FGPG draws the **finished** flank: the involute is the one after finishing, and the root is the
-one the hob leaves. The undercut left on the finished gear is `q_Fs ≈ pr − q` (8.2.1), and only
-`pr − q` matters for the drawing, so `pr = 0.08, q = 0.03` gives the same tooth as
-`pr = 0.05, q = 0`. The hob's tip round moves `pr − q` towards the flank, and the protuberance
-flank meets it tangentially. The root fillet is the cut of the round, the protuberance flank and
+one the hob leaves. The hob roughs with the allowance `q` left on each flank, that is at a profile
+shift larger by `q / (m_n sin α_n)` (ISO 21771-1, 9.2.2 and 9.3), so its tip line and the root
+circle stand `q / sin α_n` higher (radially) than a hob at the finishing position; a note gives the
+change of the root diameter. Measured from the finished flank, the protuberance flank stands
+`pr − q` inside it, and the undercut left on the finished gear is `q_Fs ≈ pr − q` (8.2.1). So
+`pr = 0.08, q = 0.03` gives the same undercut as `pr = 0.05, q = 0`, with the root
+`2 · 0.03 / sin 20° = 0.175` mm larger in diameter. The hob's tip round moves `pr − q` towards
+the finished flank, and the protuberance flank meets it tangentially. The root fillet is the cut of the round, the protuberance flank and
 the corner where that flank meets the main hob flank. It joins the involute at the root form
 diameter `d_Ff`. A note gives `q_Fs` and `d_Ff`. The protuberance must leave the corner below the
 tooth tip, and a protuberance so small that the corner lies inside the round is refused.
 
 Example: the default pair with `pr = 0.1` mm gives `q_Fs = 0.098` mm and `d_Ff = 17.648` mm for
 gear 1, and `Y_F·Y_S` rises from 3.59 to 4.06 (the undercut thins the tooth root). With
-`q = 0.04` mm: `q_Fs = 0.059` mm.
+`q = 0.04` mm: `q_Fs = 0.060` mm, a root diameter of 15.988 mm instead of 15.754 mm and
+`Y_F·Y_S = 3.77`.
 
 The protuberance applies to the rack fillet (`rack_trochoid`) of an external gear, spur or
 helical. It is not used for an internal gear or with the shaper or mating-optimised fillet; a

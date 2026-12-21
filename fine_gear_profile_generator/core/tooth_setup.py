@@ -110,6 +110,10 @@ class ResolvedTooth:
     # Resolved on the flank by generate_tooth_profile(), where the root form
     # diameter is known.
     relief: Optional[Tuple[float, ...]] = None
+    # Rise of the roughing hob's tip line for the machining allowance q
+    # (ISO 21771-1, 9.3), a factor of the module, already taken off ``dedendum``;
+    # 0 without one.
+    allowance_raise: float = 0.0
 
 
 def resolve_tooth(params: GearPairParameters, gear_type: str) -> ResolvedTooth:
@@ -147,6 +151,19 @@ def resolve_tooth(params: GearPairParameters, gear_type: str) -> ResolvedTooth:
         addendum_calc, tooth_edge_calc,
     )
     notes.extend(tip_notes)
+
+    # Machining allowance (ISO 21771-1, 9.2.2 and 9.3): a protuberance hob roughs
+    # with the allowance q left on each flank, i.e. at a profile shift larger by
+    # q / (m_n sin(alpha_n)); its tip line, and so the root it leaves, stands that
+    # much higher than a hob at the finishing position.
+    allowance_raise = _allowance_raise(params, gear_type, gear_spec.teeth, method)
+    if allowance_raise > 0:
+        dedendum_calc -= allowance_raise
+        notes.append(f"{'Gear 1' if gear_type == 'driver' else 'Gear 2'}: machining allowance "
+                     f"q = {params.protuberance(gear_type)[2]:g} mm: the hob roughs at a profile "
+                     f"shift larger by q / (m_n sin(alpha_n)), so the root circle is "
+                     f"{2 * allowance_raise * params.module:.4f} mm larger in diameter than at "
+                     "the finishing position (ISO 21771-1, 9.3).")
 
     if method == 'rack_trochoid' or (method != 'rack_trochoid' and gear_spec.teeth < 0):
         # For an internal gear this is the ring's tip round, which the rack
@@ -196,6 +213,7 @@ def resolve_tooth(params: GearPairParameters, gear_type: str) -> ResolvedTooth:
         involute_theta_end=involute_theta_end, edge_angle=edge_angle, pitch_angle=pitch_angle,
         alignment_angle=alignment_angle, protuberance=protuberance,
         protuberance_angle=protuberance_angle, chamfer=chamfer, relief=relief,
+        allowance_raise=allowance_raise,
     )
 
 
@@ -316,6 +334,21 @@ def _profile_relief(tooth: ResolvedTooth, base_radius: float, roll_start: float,
         crowning_centre=float(rho_c), crowning_half=float(half))
 
 
+def _allowance_raise(params: GearPairParameters, gear_type: str, teeth: int, method: str) -> float:
+    """Rise of the roughing hob's tip line for the machining allowance (ISO 21771-1, 9.3).
+
+    A factor of ``params.module``: ``q / sin(alpha_n)`` radially, the allowance
+    taken as an increase of the profile shift.  0 unless a protuberance hob with
+    ``q > 0`` cuts this (external) gear's rack fillet.
+    """
+
+    pr, _, q = params.protuberance(gear_type)
+    if pr <= 0 or q <= 0 or teeth < 0 or method != 'rack_trochoid':
+        return 0.0
+    _, alpha_n, _ = helical.normal_values(params)
+    return float(q / np.sin(alpha_n) / params.module)
+
+
 def _protuberance(params: GearPairParameters, gear_type: str, teeth: int, method: str,
                   notes: List[str]) -> Tuple[float, float]:
     """Protuberance hob ``((pr - q) / m_n, alpha_pr)`` that cuts this gear (radians).
@@ -338,7 +371,8 @@ def _protuberance(params: GearPairParameters, gear_type: str, teeth: int, method
         return 0.0, 0.0
     if pr - q <= 0:
         notes.append(f"{label}: protuberance pr = machining allowance q, so no undercut is left "
-                     "after finishing; the plain hob fillet is drawn.")
+                     "after finishing; the plain hob fillet is drawn, cut at the roughing "
+                     "position (ISO 21771-1, 9.3).")
         return 0.0, 0.0
     # pr and q are in mm; the rack tool takes normal factors of m_n (the module of
     # transverse parameters is m_n / cos(beta)).

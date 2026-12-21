@@ -504,6 +504,9 @@ def generate_tooth_profile(
         structured_profile.root_radius = mating.root_radius
         structured_profile.fillet_info, structured_profile.root_strength = _fillet_report(
             params, gear_type, tooth, mating, root_radius, base_radius)
+    elif tooth.allowance_raise > 0:
+        # The roughing hob leaves the root higher than the nominal root circle (9.3).
+        structured_profile.root_radius = float(root_radius)
 
     return (structured_profile, float(tooth.teeth), float(tooth.pitch_angle),
             float(tooth.alignment_angle), root.undercut_status)
