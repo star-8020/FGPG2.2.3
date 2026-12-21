@@ -134,6 +134,7 @@ def generate_internal_shaper_fillet(
     ring_tip_radius: Optional[float] = None,
     samples: int = 30,
     helix_angle_rad: float = 0.0,
+    protuberance_angle_rad: Optional[float] = None,
 ) -> InternalShaperFilletResult:
     """Generate the root fillet of an internal gear cut by a pinion-type cutter.
 
@@ -161,6 +162,10 @@ def generate_internal_shaper_fillet(
             ``tip_radius / cos(beta_s)`` across, ``tan(beta_s) = tan(beta) *
             r_s0 / r_0`` at the radius of its centre), as for
             :func:`shaper_fillet.generate_shaper_fillet`.
+        protuberance_angle_rad: Transverse pressure angle of the cutter's
+            protuberance flank, a secondary involute (ISO 21771-1, 11.1.3 and
+            B.3.2), as for :func:`shaper_fillet.generate_shaper_fillet`;
+            ``None`` takes the protuberance as an offset of the main flank.
 
     Raises:
         ValueError: With a reason, if the cutter cannot generate this ring.
@@ -247,6 +252,24 @@ def generate_internal_shaper_fillet(
         flip = np.array([-1.0, 1.0])
         tip_points = shaper._ellipse(s * flip, rho, stretch, np.linspace(0.0, arc_end, 8))[0] * flip
 
+    if protuberance_angle_rad is not None and delta > 0 and rho > 0:
+        points, soi_radius = _secondary_involute_fillet(
+            kin=kin, s=s, gamma=gamma, theta_deep=theta_deep, N=N, m=m, rb=rb, rb0=rb0,
+            r0=0.5 * m * n0, rs0=rs0, alpha_w=alpha_w, rho=rho, stretch=stretch,
+            elliptical=elliptical, psi0=psi0, eta=eta, alpha_pr=float(protuberance_angle_rad),
+            root_radius=float(root_radius), samples=samples)
+        found: List[str] = []
+        if ring_tip_radius is not None:
+            found = _generation_warnings(
+                kin, N, n0, alpha_w, rb, rb0, ra0, rho, gamma, s, psi0, eta,
+                float(ring_tip_radius), soi_radius, m, tip_points)
+        return InternalShaperFilletResult(
+            points=points, root_radius=float(root_radius),
+            root_angle=float(np.arctan2(points[0, 1], points[0, 0])), soi_radius=soi_radius,
+            tangent_to_involute=False, center_distance=float(C),
+            operating_pressure_angle=float(alpha_w), cutter_outside_radius=float(ra0),
+            warnings=found)
+
     step = 1e-5
     direction = 1.0 if np.sign(arc_position(theta_deep + step)) == np.sign(arc_end) else -1.0
     delta_t = direction * 0.01 / N
@@ -314,6 +337,154 @@ def generate_internal_shaper_fillet(
         cutter_outside_radius=float(ra0),
         warnings=warnings,
     )
+
+
+def _secondary_involute_fillet(*, kin, s, gamma, theta_deep, N, m, rb, rb0, r0, rs0, alpha_w,
+                               rho, stretch, elliptical, psi0, eta, alpha_pr, root_radius,
+                               samples):
+    """Ring fillet of a pinion-type cutter whose protuberance is a secondary involute.
+
+    The internal counterpart of :func:`shaper_fillet._secondary_involute_fillet`
+    (ISO 21771-1, 11.1.3, B.3.2): the cutter flank near the tip is an involute
+    of base radius ``r0 cos(alpha_pr)``, tangent to the tip round (placed as
+    without the angle) and meeting the main involute at the corner K.  The
+    ring space is cut by the round, the secondary involute and the corner; the
+    outline is the outermost of their cuts at each radius (local frame: the
+    ring flank on +y at polar angle ``eta - inv``, the tooth beyond it), and
+    the main flank cuts the ring involute from the radius K generates down to
+    the ring tip.  Returns the points (complement frame, from the root circle
+    to the involute) and the radius where the involute starts.
+    """
+
+    rbp = r0 * np.cos(alpha_pr)
+    if not 0 < alpha_pr < np.arccos(rb0 / r0):
+        raise ValueError("the cutter's protuberance angle must be above 0 and below the "
+                         "pressure angle")
+    if rs0 <= rbp:
+        raise ValueError("the cutter's tip round lies inside the base circle of its protuberance "
+                         "flank; give a larger protuberance angle or more cutter teeth")
+    flip = np.array([-1.0, 1.0])
+
+    def flank_point(r, half, base):
+        psi = half - _inv(np.arccos(np.clip(base / r, -1.0, 1.0)))
+        return np.stack([r * np.cos(psi), r * np.sin(psi)], axis=-1)
+
+    # Secondary involute tangent to the tip round (angle from the tooth axis, +x).
+    half_p = gamma + _inv(np.arccos(rbp / rs0)) + rho / rbp
+    if elliptical:
+        def excess(half):
+            return shaper._ellipse_flank_contact(rs0, rho, stretch, rbp, half, 0.0, gamma)[0]
+
+        lo, hi = half_p - 2 * rho * stretch / rbp, half_p + 2 * rho * stretch / rbp
+        half_p = float(brentq(excess, lo, hi, xtol=1e-15))
+        t_tan = shaper._ellipse_flank_contact(rs0, rho, stretch, rbp, half_p, 0.0, gamma)[1]
+        tangent_point = shaper._ellipse(s * flip, rho, stretch, t_tan)[0] * flip
+    else:
+        foot_angle = gamma - np.arccos(rbp / rs0)
+        foot = rbp * np.array([np.cos(foot_angle), np.sin(foot_angle)])
+        tangent_point = s + rho * (s - foot) / np.linalg.norm(s - foot)
+    r_t = float(np.linalg.norm(tangent_point))
+    main_angle = psi0 - _inv(np.arccos(rb0 / r_t))
+    if (np.arctan2(tangent_point[1], tangent_point[0]) - main_angle) * r_t <= 1e-9 * m:
+        raise ValueError("the cutter's protuberance flank does not stand out of the main flank: "
+                         "give a larger protuberance or a smaller protuberance angle")
+
+    # Corner K where the secondary involute meets the main involute (below T).
+    def corner_gap(r):
+        return (half_p - _inv(np.arccos(rbp / r))) - (psi0 - _inv(np.arccos(rb0 / r)))
+
+    r_low = max(rbp, rb0) * (1 + 1e-12)
+    if corner_gap(r_low) >= 0:
+        raise ValueError("the cutter's protuberance flank does not meet the main flank above its "
+                         "base circle; give a larger protuberance angle")
+    r_k = float(brentq(corner_gap, r_low, r_t, xtol=1e-14 * r0))
+    corner = flank_point(r_k, psi0, rb0)
+
+    # The round's envelope up to its tangency with the secondary involute.
+    if elliptical:
+        contact, arc_position, arc_end = shaper._elliptical_envelope(
+            kin, s, rho, stretch, rbp, half_p, 0.0, mirror=True)
+    else:
+        od_dir = s / rs0
+        flank_dir = (tangent_point - s) / rho
+
+        def normal(theta):
+            n = _J @ kin.velocity(theta, s)
+            n = n / np.linalg.norm(n)
+            return n if np.dot(n, kin.point(theta, s)) > 0 else -n
+
+        def contact(theta):
+            n = normal(theta)
+            return kin.point(theta, s) + rho * n, n
+
+        def arc_position(theta):
+            w0 = kin.to_cutter_frame(theta, contact(theta)[1])
+            return np.arctan2(_cross(od_dir, w0), np.dot(od_dir, w0))
+
+        arc_end = np.arctan2(_cross(od_dir, flank_dir), np.dot(od_dir, flank_dir))
+    direction = 1.0 if np.sign(arc_position(theta_deep + 1e-5)) == np.sign(arc_end) else -1.0
+    delta_t = direction * 0.01 / N
+    t_prev, t_cur = theta_deep, theta_deep + delta_t
+    for _ in range(100000):
+        if abs(arc_position(t_cur)) >= abs(arc_end):
+            break
+        t_prev, t_cur = t_cur, t_cur + delta_t
+    else:  # pragma: no cover - defensive
+        raise ValueError("the end of the fillet could not be found")
+    theta_round = brentq(lambda t: abs(arc_position(t)) - abs(arc_end), t_prev, t_cur, xtol=1e-14)
+    round_cut = np.array([contact(t)[0] for t in np.linspace(theta_deep, theta_round, 401)])
+
+    # The secondary involute's envelope (closed form) and the corner's path.
+    radii_p = np.linspace(r_t, r_k, 401)
+    flank_points = flank_point(radii_p, half_p, rbp)
+    tan_p = np.tan(np.arccos(rbp / radii_p))
+    tangents = (flank_points / radii_p[:, None]
+                - tan_p[:, None] * (flank_points @ _J.T) / radii_p[:, None])
+    sec_cut = shaper._generated_points(kin, flank_points, tangents @ _J.T, theta_round)
+    window = 2 * np.pi / N
+    corner_path = shaper._generated_path(
+        kin, corner, np.linspace(theta_deep - 1.5 * window, theta_deep + 1.5 * window, 6001))
+
+    # The main flank cuts the ring involute from the radius K generates down
+    # to the tip: along the line of action, the ring's roll is the cutter's
+    # plus C sin(alpha_w).
+    gear_roll = kin.C * np.sin(alpha_w) + np.sqrt(max(r_k ** 2 - rb0 ** 2, 0.0))
+    r_main = float(np.hypot(rb, gear_roll))
+    r_bottom = max(r_main - 2.0 * m, rb * (1 + 1e-9))
+    corner_path = corner_path[np.hypot(corner_path[:, 0], corner_path[:, 1]) >= r_bottom]
+
+    def involute_angle(radius):
+        return eta - _inv(np.arccos(np.clip(rb / radius, -1.0, 1.0)))
+
+    pieces = [round_cut, sec_cut, corner_path]
+    w = np.linspace(0.0, 1.0, 2001)[1:]
+    radii = root_radius - (root_radius - r_bottom) * w ** 2
+    cut = shaper._outermost_angle(pieces, radii)
+    main = np.where(radii <= r_main, involute_angle(radii), -np.inf)
+    below = np.nonzero((radii < r_main) & (cut - main > 1e-10))[0]
+    r_start = r_main
+    if len(below):
+        i = int(below[-1])
+        if i >= len(radii) - 1:
+            raise ValueError("the cutter's protuberance relief reaches the ring tip")
+
+        def gap(radius):
+            return float(shaper._outermost_angle(pieces, np.array([radius]))[0]
+                         - involute_angle(radius))
+
+        r_start = float(brentq(gap, radii[i + 1], radii[i], xtol=1e-13 * rb))
+    keep = radii > r_start
+    outline_r = np.concatenate([[root_radius], radii[keep], [r_start]])
+    root_angle = float(np.arctan2(round_cut[0, 1], round_cut[0, 0]))
+    outline_a = np.concatenate([[root_angle], np.maximum(cut[keep], main[keep]),
+                                [involute_angle(r_start)]])
+    if not np.all(np.isfinite(outline_a)):
+        raise ValueError("could not find the outline of the cutter's protuberance fillet")
+    xy = np.column_stack([outline_r * np.cos(outline_a), outline_r * np.sin(outline_a)])
+    length = np.concatenate([[0.0], np.cumsum(np.hypot(*np.diff(xy, axis=0).T))])
+    at = np.linspace(0.0, length[-1], max(int(samples), 2))
+    local = np.column_stack([np.interp(at, length, xy[:, 0]), np.interp(at, length, xy[:, 1])])
+    return _to_complement_frame(local, N), float(r_start)
 
 
 def _to_complement_frame(local: np.ndarray, teeth: int) -> np.ndarray:

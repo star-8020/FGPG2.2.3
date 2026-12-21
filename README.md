@@ -439,8 +439,8 @@ checks that.
   shaper cutter (ISO 21771-1, clause 11), so the rack root is an approximation. Use
   `shaper_trochoid` for the generated root.
 - A shaper cutter's protuberance is a tip round shifted towards the flank unless its
-  protuberance angle is given (then a secondary involute, ISO 21771-1 11.1.3, external gears
-  only; where the round stands is FGPG's convention, see
+  protuberance angle is given (then a secondary involute, ISO 21771-1 11.1.3, for external
+  gears and rings; where the round stands is FGPG's convention, see
   [Shaper-cutter fillet](docs/fillets.md#shaper-cutter-fillet-how-it-works)).
 
 ## Reference

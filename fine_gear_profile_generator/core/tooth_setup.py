@@ -502,6 +502,11 @@ def _internal_shaper_fillet(params: GearPairParameters, gear_type: str, tooth: R
                                               cutter.profile_shift, 0.0)
     if params.transverse:
         tip, protuberance, cutter_shift, helix = _helical_cutter(params, tooth, cutter, tip)
+    protuberance_angle = None
+    if cutter.protuberance_angle_deg is not None and protuberance > 0:
+        # Transverse pressure angle of the secondary involute (ISO 21771-1, B.2).
+        protuberance_angle = float(np.arctan(np.tan(np.deg2rad(cutter.protuberance_angle_deg))
+                                             / np.cos(helix)))
     return internal_shaper_generator.generate_internal_shaper_fillet(
         module=m,
         teeth=z,
@@ -515,6 +520,7 @@ def _internal_shaper_fillet(params: GearPairParameters, gear_type: str, tooth: R
         ring_tip_radius=ring_tip_radius,
         samples=params.segmentation.root_round if samples is None else samples,
         helix_angle_rad=float(helix),
+        protuberance_angle_rad=protuberance_angle,
     )
 
 
