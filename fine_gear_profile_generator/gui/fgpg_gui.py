@@ -102,6 +102,58 @@ MATING_FIELDS = [
     ("poisson_ratio_nu2", "Poisson's Ratio, nu2", "(blank = gear 1)"),
 ]
 
+# Flank line modifications of the 3D model (ISO 21771-1, 8.4, 8.5.2, 8.5.3;
+# issue #43), one folded section per gear.  The values apply to both flanks
+# ("both" in the parameter file, as ISO keys); per-flank values and a
+# topographical modification (8.5.1) stay in the parameter file.
+FLANK_LINE_FIELDS = [
+    ("C_H_beta", "Helix Slope, C_H_beta", "[mm] (at face II, 0 = none)"),
+    ("C_beta", "Lead Crowning, C_beta", "[mm] (0 = none)"),
+    ("b_C_beta", "Crowning Centre, b_C_beta", "[mm] from face I (blank = middle)"),
+    ("crowning_shape", "Crowning Shape", "parabolic / arc"),
+    ("C_beta_I", "End Relief I, C_beta_I", "[mm] (0 = none)"),
+    ("L_C_beta_I", "End Relief Length, L_I", "[mm] from face I"),
+    ("C_beta_II", "End Relief II, C_beta_II", "[mm] (0 = none)"),
+    ("L_C_beta_II", "End Relief Length, L_II", "[mm] from face II"),
+    ("end_relief_shape", "End Relief Shape", "linear / parabolic"),
+    ("C_Ta", "Triangular Relief, C_Ta", "[mm] towards the tip (0 = none)"),
+    ("xi_Ta", "Triangular Start, xi_Ta", "[deg] roll angle at face I"),
+    ("C_Tf", "Triangular Relief, C_Tf", "[mm] towards the root (0 = none)"),
+    ("xi_Tf", "Triangular Start, xi_Tf", "[deg] roll angle at face I"),
+    ("S_alpha", "Profile Twist, S_alpha", "[mm] (0 = none)"),
+    ("S_beta", "Flank Line Twist, S_beta", "[mm] (0 = none)"),
+]
+FLANK_LINE_GEARS = ("gear1", "gear2")
+
+
+def flank_line_key(gear: str, iso_key: str) -> str:
+    """Input variable of one flank line field of ``gear`` (``'gear1'``/``'gear2'``)."""
+    return f"flank_line_{gear}_{iso_key}"
+
+
+FLANK_LINE_VAR_KEYS = tuple(flank_line_key(g, k) for g in FLANK_LINE_GEARS for k, _, _ in FLANK_LINE_FIELDS)
+FLANK_LINE_FILE_NOTE = ("Per-flank values or a topography from the parameter file are kept; "
+                        "edit them there.")
+
+
+def flank_line_fields_of_file(sides: object) -> Optional[Dict[str, object]]:
+    """The values of one gear's flank line modifications that the GUI fields can show.
+
+    ``None`` when the file gives what the fields cannot: different left and
+    right flanks, or a topographical modification.
+    """
+    if not sides:
+        return {}
+    if not isinstance(sides, dict) or set(sides) - {"both", "left", "right"}:
+        return None
+    flanks = parse_flank_lines({"gear1": sides}).get("gear1", {})
+    values = [flanks.get(side) for side in ("left", "right")]
+    dicts = [v.to_dict() if v is not None else {} for v in values]
+    if dicts[0] != dicts[1] or "topography" in dicts[0]:
+        return None
+    return dicts[0]
+
+
 # ISO 6336 load capacity inputs (issue #44), in their own folded section.
 RATING_GUI_FIELDS = [(f.config_key, f.label, f.unit) for f in RATING_FIELDS]
 
@@ -185,9 +237,10 @@ class GearApp(tk.Tk):
         super().__init__()
         self.config_data = config_manager.load_app_config()
         self.defaults = config_manager.get_defaults(self.config_data)
-        # Flank line modifications (3D model) have no fields: kept from config.json
-        # or a loaded parameter file.
-        self.flank_line_inputs = self.defaults.get('flank_line_modifications')
+        # Flank line modifications that the fields cannot show, per gear (kept as
+        # given in config.json or a loaded parameter file); see FLANK_LINE_FIELDS.
+        self.flank_line_file: Dict[str, object] = {}
+        self.entries: Dict[str, ttk.Entry] = {}
 
         window_config = self.config_data.get('window', {})
         self.title(window_config.get('title', "FGPG - Fine Gear Profile Generator"))
@@ -230,6 +283,7 @@ class GearApp(tk.Tk):
         self.create_inspection_widgets(left_frame)
         self.create_control_widgets(right_frame)
         self.load_logo_image()
+        self.set_flank_line_inputs(self.defaults.get('flank_line_modifications'))
 
         # Set initial visibility of the shaper frame
         self._toggle_shaper_widgets()
@@ -286,6 +340,7 @@ class GearApp(tk.Tk):
         self.vars[key] = var
         widgets = [ttk.Label(parent, text=f"{label} ="), ttk.Entry(parent, textvariable=var, width=10),
                    ttk.Label(parent, text=unit)]
+        self.entries[key] = widgets[1]
         widgets[0].grid(row=row, column=0, sticky="w", pady=2)
         widgets[1].grid(row=row, column=1, padx=5)
         widgets[2].grid(row=row, column=2, sticky="w")
@@ -322,15 +377,22 @@ class GearApp(tk.Tk):
         fillet_combo.bind("<<ComboboxSelected>>", self._toggle_shaper_widgets)
 
         self.advanced_sections = []
+        self.flank_line_notes: Dict[str, tk.StringVar] = {}
         self._add_advanced_section(frame, row_index + 1, advanced,
                                    "Tolerances, hob and profile modifications")
+        self._add_flank_line_section(frame, row_index + 2 + len(advanced), "gear1")
 
-    def _add_advanced_section(self, frame: ttk.Frame, row: int, fields, title: str) -> None:
-        """Entries for ``fields`` under a button that folds and unfolds them (folded at start)."""
+    def _add_advanced_section(self, frame: ttk.Frame, row: int, fields, title: str,
+                              extra_widgets=()) -> dict:
+        """Entries for ``fields`` under a button that folds and unfolds them (folded at start).
+
+        ``extra_widgets`` (already placed in the grid) fold and unfold with them.
+        """
 
         widgets = []
         for i, (key, label, unit) in enumerate(fields, row + 1):
             widgets += self.create_entry(frame, i, key, label, self.defaults.get(key), unit)
+        widgets += list(extra_widgets)
         button = ttk.Button(frame, style="Toolbutton")
         button.grid(row=row, column=0, columnspan=3, sticky="w", pady=(6, 2))
         section = {'title': title, 'button': button, 'widgets': widgets,
@@ -338,6 +400,56 @@ class GearApp(tk.Tk):
         button.configure(command=lambda: self.set_advanced_open(section, not section['open']))
         self.advanced_sections.append(section)
         self.set_advanced_open(section, False)
+        return section
+
+    def _add_flank_line_section(self, frame: ttk.Frame, row: int, gear: str) -> None:
+        """Folded section of the flank line modifications of ``gear`` (both flanks)."""
+
+        fields = [(flank_line_key(gear, key), label, unit) for key, label, unit in FLANK_LINE_FIELDS]
+        note = tk.StringVar(value="")
+        self.flank_line_notes[gear] = note
+        label = ttk.Label(frame, textvariable=note, wraplength=320, foreground="gray25")
+        label.grid(row=row + 1 + len(fields), column=0, columnspan=3, sticky="w", pady=2)
+        suffix = "" if gear == "gear1" else " (gear 2)"
+        self._add_advanced_section(frame, row, fields,
+                                   f"Flank line modifications, 3D{suffix}", extra_widgets=[label])
+
+    def set_flank_line_inputs(self, values: object) -> None:
+        """Show the flank line modifications of a parameter file in the fields.
+
+        A gear whose values the fields cannot show (different flanks, a
+        topography) keeps them as given: its fields are cleared and disabled.
+        """
+
+        values = values if isinstance(values, dict) else {}
+        self.flank_line_file = {}
+        for gear in FLANK_LINE_GEARS:
+            shown = flank_line_fields_of_file(values.get(gear))
+            if shown is None:
+                self.flank_line_file[gear] = values[gear]
+                shown = {}
+            disabled = gear in self.flank_line_file
+            for key, _, _ in FLANK_LINE_FIELDS:
+                var_key = flank_line_key(gear, key)
+                value = shown.get(key)
+                self.vars[var_key].set("" if value is None else str(value))
+                self.entries[var_key].configure(state="disabled" if disabled else "normal")
+            self.flank_line_notes[gear].set(FLANK_LINE_FILE_NOTE if disabled else "")
+
+    def flank_line_inputs(self) -> Dict[str, object]:
+        """The flank line modifications for the parameters and the parameter file."""
+
+        out: Dict[str, object] = {}
+        for gear in FLANK_LINE_GEARS:
+            if gear in self.flank_line_file:
+                out[gear] = self.flank_line_file[gear]
+                continue
+            both = {key: self.vars[flank_line_key(gear, key)].get().strip()
+                    for key, _, _ in FLANK_LINE_FIELDS}
+            both = {key: value for key, value in both.items() if value}
+            if both:
+                out[gear] = {"both": both}
+        return out
 
     def set_advanced_open(self, section: dict, is_open: bool) -> None:
         """Show (``True``) or fold (``False``) one collapsible input section."""
@@ -371,7 +483,9 @@ class GearApp(tk.Tk):
         """Unfold each collapsible section that holds a value (after Load)."""
 
         for section in self.advanced_sections:
-            if self._advanced_in_use(section):
+            if self._advanced_in_use(section) or any(
+                    flank_line_key(gear, FLANK_LINE_FIELDS[0][0]) in section['keys']
+                    for gear in self.flank_line_file):
                 self.set_advanced_open(section, True)
 
     def create_shaper_cutter_widgets(self, parent: ttk.Frame) -> None:
@@ -438,9 +552,10 @@ class GearApp(tk.Tk):
         self._mating_allowance_row = row_index + 2
         self._add_advanced_section(frame, row_index + 3, advanced,
                                    "Tolerances, hob and profile modifications (gear 2)")
+        self._add_flank_line_section(frame, row_index + 4 + len(advanced), "gear2")
         # ISO 6336 load capacity (issue #44): pair inputs, all blank by default.
-        self._add_advanced_section(frame, row_index + 4 + len(advanced), RATING_GUI_FIELDS,
-                                   "Load capacity, ISO 6336 (reference values)")
+        self._add_advanced_section(frame, row_index + 6 + len(advanced) + len(FLANK_LINE_FIELDS),
+                                   RATING_GUI_FIELDS, "Load capacity, ISO 6336 (reference values)")
 
     def create_analysis_widgets(self, parent: ttk.Frame) -> None:
         """Create static fields for presenting calculation results."""
@@ -655,7 +770,7 @@ class GearApp(tk.Tk):
                 driver_bore_diameter=float(self.vars['bore_diameter'].get() or 0),
                 driven_bore_diameter=float(self.vars['bore_diameter2'].get() or 0),
                 rim_diameter=optional_float(self.vars['rim_diameter'].get()),
-                flank_lines=parse_flank_lines(self.flank_line_inputs),
+                flank_lines=parse_flank_lines(self.flank_line_inputs()),
                 speed_n1=float(self.vars['speed_n1'].get() or 0),
                 torque_t1=float(self.vars['torque_t1'].get() or 0),
                 elastic_modulus=float(self.vars['elastic_modulus_e'].get() or 206000),
@@ -854,10 +969,11 @@ class GearApp(tk.Tk):
         # results, not inputs
         skip = {'working_directory', 'contact_ratio', 'contact_ratio_drawn', 'center_distance',
                 'tip_shortening_k', 'overlap_ratio',
-                *INSPECTION_RESULTS}
+                *INSPECTION_RESULTS, *FLANK_LINE_VAR_KEYS}
         values = {key: var.get() for key, var in self.vars.items() if key not in skip}
-        if self.flank_line_inputs:
-            values['flank_line_modifications'] = self.flank_line_inputs
+        flank_lines = self.flank_line_inputs()
+        if flank_lines:
+            values['flank_line_modifications'] = flank_lines
         return values
 
     def open_working_directory(self) -> None:
@@ -935,11 +1051,12 @@ class GearApp(tk.Tk):
                 success, data_or_error = False, f"{os.path.basename(path)}: {error}"
         if success and isinstance(data_or_error, dict):
             for key, value in self._default_inputs.items():
-                self.vars[key].set(value)
+                if key in self.vars:
+                    self.vars[key].set(value)
             for key, value in values.items():
                 self.vars[key].set(value)
-            self.flank_line_inputs = data_or_error.get(
-                'flank_line_modifications', self.defaults.get('flank_line_modifications'))
+            self.set_flank_line_inputs(data_or_error.get(
+                'flank_line_modifications', self.defaults.get('flank_line_modifications')))
             self._toggle_shaper_widgets()
             self._open_advanced_in_use()
             self.status_var.set(f"Loaded {os.path.basename(path)}")
