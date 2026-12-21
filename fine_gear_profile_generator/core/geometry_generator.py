@@ -181,17 +181,13 @@ def _build_root_fillet(params: GearPairParameters, gear_type: str, tooth: Resolv
         ring_cutter = params.shaper_cutter or ShaperCutterParameters()
         ring_tip = (params.rack_factors(gear_type)[2] if ring_cutter.tip_radius_factor is None
                     else ring_cutter.tip_radius_factor)
-        if ring_tip > 0:
+        secondary = (ring_cutter.protuberance_angle_deg is not None
+                     and ring_cutter.protuberance_factor > 0)
+        if ring_tip > 0 and not secondary:
             # The same generation with many points, for its radius of curvature.
             ring_dense = _internal_shaper_fillet(params, gear_type, tooth, None,
                                                  samples=fillet_curvature.DENSE_SAMPLES)
             curvature = fillet_curvature.smallest_radius(ring_dense.points)
-        cutter = params.shaper_cutter or ShaperCutterParameters()
-        if cutter.protuberance_angle_deg is not None and cutter.protuberance_factor > 0:
-            label = "Gear 1" if gear_type == 'driver' else "Gear 2"
-            notes.append(f"{label}: the cutter's protuberance angle is used for external gears "
-                         "only; the ring's root is cut with the protuberance as an offset of the "
-                         "main flank.")
 
     if method == 'shaper_trochoid' and ring_fillet is None:
         cutter = params.shaper_cutter or ShaperCutterParameters()

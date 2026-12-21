@@ -35,8 +35,14 @@ transverse plane.
    FGPG's convention, the same as the hob's, since the text of ISO 21771-1 defines the
    protuberance of a pinion-type cutter only through its figures. As `n0` grows the fillet
    tends to that of the protuberance hob with the same `pr`, `α_pr` and tip radius
-   (`tests/test_shaper_protuberance_angle.py`). External gears only: a ring keeps the offset
-   model, with a note.
+   (`tests/test_shaper_protuberance_angle.py`). A ring is cut the same way, with the cutter
+   rolling inside it: the main flank cuts the ring involute from the radius K generates down
+   to the ring tip, so the relief runs from the root towards the tip. A test sweeps the whole
+   cutter tooth through the mesh and finds every fillet point cut by it, and nothing cut
+   beyond the fillet and the involute, to within 0.0001 mm. On a ring of 60 teeth (`m = 1`,
+   24-tooth cutter, `ρ_a0 = 0.3`, `delta0 = 0.04`) the offset model that rings used before
+   was up to 0.013 mm off the secondary-involute fillet for `α_pr0 = 10°` and 0.095 mm for
+   15°.
 
 ### Validation (measured by `fine_gear_profile_generator/tests/test_shaper_fillet.py`)
 
