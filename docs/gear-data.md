@@ -67,8 +67,12 @@ Notes:
   the root circle). At the bottom of the fillet it is checked against Euler-Savary: the
   curvature centre of the round, `a` below the pitch point, moves on a path of radius
   `a²/(k + a)` with `1/k = 1/r + 1/r_0` (`k = r` for a rack), and the round's own radius
-  (`ρ_aP0`, or `r_ea²/r_eb = ρ_aP0 / cos²β` for the ellipse) is added. It is not given for a
-  sharp tool tip, a protuberance hob, a mating-optimised fillet or an internal gear.
+  (`ρ_aP0`, or `r_ea²/r_eb = ρ_aP0 / cos²β` for the ellipse) is added. For a protuberance
+  hob it is taken from the curves the tip round and the protuberance flank generate, where
+  they form the fillet. For a ring cut by a pinion-type cutter (`shaper_trochoid`) the cutter
+  rolls inside the ring, so `1/k = 1/r_0 − 1/r` and `a` lies beyond the pitch point. It is not
+  given for a sharp tool tip, a mating-optimised fillet or a ring with the rack fillet (whose
+  root is the tool round itself, an approximation).
 - The angular backlash is `φ_j = 2·j_wt / d_w` (shown in arc minutes), the same as
   `2·j_bn / (m_n·z·cos α_n)`.
 - With a tip chamfer the thin-tip note uses `s_aK`, as 9.10 asks.

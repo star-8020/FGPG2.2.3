@@ -32,6 +32,7 @@ from typing import List, Optional, Tuple
 import numpy as np
 from scipy.optimize import brentq
 
+from .fillet_curvature import radii_of_curvature
 from .models import GearPairParameters, GearSpec
 
 MAX_HELIX_ANGLE_DEG = 45.0
@@ -389,6 +390,64 @@ def _protuberance_fillet(params: GearPairParameters, teeth: int, shift: float, b
     x, y = np.interp(at, length, xy[:, 0]), np.interp(at, length, xy[:, 1])
     theta_start = float(np.sqrt(max((r_start / rb) ** 2 - 1.0, 0.0)))
     return theta_start, list(zip(map(float, x), map(float, y), strict=True)), root_angle, True
+
+
+def protuberance_fillet_curvature(params: GearPairParameters, teeth: int, shift: float,
+                                  backlash: float, dedendum: float, tip_radius: float,
+                                  involute_start_angle: float, protuberance: float,
+                                  protuberance_angle: float,
+                                  samples: int = 601,
+                                  theta_start: Optional[float] = None) -> Optional[Tuple[float, float]]:
+    """``(rho_min, d)`` of the fillet a protuberance hob cuts (ISO 21771-1, 10.4).
+
+    The fillet of :func:`_protuberance_fillet` is pieced together from the
+    trochoid of the tip round and the curve the protuberance flank generates;
+    each is taken here from the exact generated points of its tool part (not
+    the resampled outline, whose pieces meet at corners), only where it is
+    the outermost cut below the start of the involute (roll ``theta_start``,
+    found again when not given).  ``None`` for a sharp tool tip.
+    """
+
+
+    if tip_radius <= 0:
+        return None
+    m_n, alpha_n, beta = normal_values(params)
+    r = 0.5 * params.module * teeth
+    rb = r * np.cos(np.deg2rad(params.pressure_angle_deg))
+    if theta_start is None:
+        theta_start, _, _, _ = _protuberance_fillet(
+            params, teeth, shift, backlash, dedendum, tip_radius, involute_start_angle, 2,
+            protuberance, protuberance_angle)
+    r_start = rb * np.hypot(1.0, theta_start)
+    round_, flank, (h_k, t_k) = _protuberance_tool(
+        m_n, alpha_n, beta, shift, backlash, dedendum, tip_radius, protuberance,
+        protuberance_angle)
+    r_top = r_start + 2.0 * m_n
+    u = np.linspace(0.0, 1.0, samples)
+    h_t, t_t, _, _ = flank(0.0)
+    tool_parts = [np.column_stack(_generated(*round_(u), r)),
+                  np.column_stack(_generated(*flank(u), r))]
+    others = tool_parts + [_point_path(float(h_t), float(t_t), r, r_top, 1601),
+                           _point_path(h_k, t_k, r, r_top, 1601)]
+    best = None
+    others = [p[np.hypot(p[:, 0], p[:, 1]) <= r_start * (1 + 1e-6)] for p in others]
+    for part in tool_parts:
+        radius = np.hypot(part[:, 0], part[:, 1])
+        angle = np.arctan2(part[:, 1], part[:, 0])
+        on = radius < r_start
+        outer = np.full(len(part), np.inf)
+        outer[on] = _outermost_angle(others, radius[on])
+        on &= angle >= outer - 1e-7
+        # Contiguous runs of points on the outline.
+        edges = np.flatnonzero(np.diff(np.concatenate([[0], on.astype(int), [0]])))
+        for start, stop in zip(edges[::2], edges[1::2], strict=True):
+            run = part[start:stop]
+            rho = radii_of_curvature(run)
+            if rho.size and np.isfinite(rho).any():
+                i = int(np.argmin(rho))
+                if best is None or rho[i] < best[0]:
+                    best = (float(rho[i]), float(2 * np.hypot(*run[i + 1])))
+    return best
 
 
 def fillet_undercut(points, base_radius: float, involute_start_angle: float) -> float:

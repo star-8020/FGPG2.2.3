@@ -486,8 +486,12 @@ def _ring_mating_fillet(params: GearPairParameters, gear_type: str, tooth: Resol
 
 
 def _internal_shaper_fillet(params: GearPairParameters, gear_type: str, tooth: ResolvedTooth,
-                            ring_tip_radius: float):
-    """Root fillet of an internal gear cut by the pinion-type cutter (complement frame)."""
+                            ring_tip_radius: Optional[float], samples: Optional[int] = None):
+    """Root fillet of an internal gear cut by the pinion-type cutter (complement frame).
+
+    ``ring_tip_radius`` None skips the interference checks; ``samples``
+    overrides the number of fillet points.
+    """
     cutter = params.shaper_cutter or ShaperCutterParameters()
     # The cutter's tip round cuts the ring root, so the default is the ring's
     # own hob edge radius c (the complement values have it swapped with e).
@@ -509,7 +513,7 @@ def _internal_shaper_fillet(params: GearPairParameters, gear_type: str, tooth: R
         protuberance=protuberance,
         cutter_profile_shift=cutter_shift,
         ring_tip_radius=ring_tip_radius,
-        samples=params.segmentation.root_round,
+        samples=params.segmentation.root_round if samples is None else samples,
         helix_angle_rad=float(helix),
     )
 
