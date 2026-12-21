@@ -170,6 +170,7 @@ def inputs_from_parameters(params: GearPairParameters) -> Dict[str, object]:
         'mating_allowance': params.mating_allowance,
         'mating_tool_radius': params.mating_tool_radius,
         'mating_tool_neck': params.mating_tool_neck,
+        'mating_tool_scallop': params.mating_tool_scallop,
         'helix_angle_beta': params.helix_angle_deg,
         'helix_hand': params.helix_hand,
         'face_width': params.face_width,

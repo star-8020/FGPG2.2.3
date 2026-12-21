@@ -548,6 +548,12 @@ def generate_tooth_profile(
             structured_profile.tool_access = access
             label = "Gear 1" if gear_type == 'driver' else "Gear 2"
             notes.extend(f"{label}: {line} (issue #41)." for line in access.lines())
+        if params.mating_tool_scallop > 0:
+            path = machining.tool_path(elements, tool, params.mating_tool_scallop, side.tip_radius)
+            if path is not None:
+                structured_profile.tool_path = path
+                label = "Gear 1" if gear_type == 'driver' else "Gear 2"
+                notes.extend(f"{label}: {line} (issue #41)." for line in path.lines())
     structured_profile.internal = gear_spec.teeth < 0
     structured_profile.segments = outline.pitch_chain(outline_parts, internal=gear_spec.teeth < 0)
     ring_mating, mating = root.ring_mating, root.mating

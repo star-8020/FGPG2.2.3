@@ -104,5 +104,74 @@ class TestEndMill(unittest.TestCase):
         self.assertEqual(record["inputs"]["mating_tool_radius"], 0.7)
 
 
+class TestToolPath(unittest.TestCase):
+    """Stage 3: passes of the end mill laid out for a scallop height."""
+
+    def test_scallop_on_a_flat_wall(self):
+        # On a flat wall the scallop of a step-over s is r - sqrt(r^2 - s^2/4).
+        from fine_gear_profile_generator.core.models import Arc, Spline
+        x0, w, r = 1000.0, 0.5, 0.3
+        elements = [Spline(vertices=[(x0 + 2.0, -w), (x0, -w)]),
+                    Arc(center=(x0, 0.0), radius=w, start_angle=np.pi, end_angle=1.5 * np.pi),
+                    Arc(center=(x0, 0.0), radius=w, start_angle=np.pi / 2, end_angle=np.pi),
+                    Spline(vertices=[(x0, w), (x0 + 2.0, w)])]
+        h = 0.002
+        path = machining.tool_path(elements, r, h, x0 + 1.9)
+        self.assertLessEqual(path.scallops.max(), h * (1 + 1e-9))
+        on_wall = path.contacts[:, 0] > x0 + 0.05
+        steps = path.step_overs()[on_wall[1:] & on_wall[:-1]]
+        flat = np.sqrt(r * r - (r - h) ** 2) * 2
+        self.assertTrue(np.all(steps <= flat * (1 + 1e-6)))
+        self.assertGreater(np.median(steps), 0.9 * flat)
+        # One pass on the space axis serves both walls; the passes are symmetric.
+        self.assertEqual(path.passes % 2, 1)
+        np.testing.assert_allclose(path.contacts[::-1, 1], -path.contacts[:, 1], atol=1e-9)
+        np.testing.assert_allclose(np.hypot(*(path.centres - path.contacts).T), r, rtol=1e-9)
+        self.assertIsNone(machining.tool_path(elements, r, 0.0, x0 + 1.9))
+
+    def test_tool_path_of_the_mating_fillet(self):
+        coarse = gear_core.generate_gear_pair(replace(BASE, mating_tool_radius=0.5,
+                                                      mating_tool_scallop=0.01))
+        fine = gear_core.generate_gear_pair(replace(BASE, mating_tool_radius=0.5,
+                                                    mating_tool_scallop=0.002))
+        a, b = coarse.gear1.profile.tool_path, fine.gear1.profile.tool_path
+        self.assertLess(a.passes, b.passes)
+        self.assertLessEqual(b.scallops.max(), 0.002 * (1 + 1e-9))
+        self.assertTrue(any("end mill path" in n for n in fine.gear1.profile.notes))
+        # The passes reach from the root to near the tip.
+        d = 2 * np.hypot(*b.contacts.T)
+        self.assertAlmostEqual(d.min(), fine.basic.gear1.root_diameter, places=4)
+        self.assertGreater(d.max(), 2 * fine.gear1.profile.tip_radius - 0.05)
+        # The outline does not change.
+        self.assertEqual(fine.gear1.profile.elements,
+                         gear_core.generate_gear_pair(BASE).gear1.profile.elements)
+        # No path without a scallop height, or with a ball too large for the fillet.
+        self.assertIsNone(gear_core.generate_gear_pair(
+            replace(BASE, mating_tool_radius=0.5)).gear1.profile.tool_path)
+        self.assertIsNone(gear_core.generate_gear_pair(
+            replace(BASE, mating_tool_radius=0.7, mating_tool_scallop=0.01)).gear1.profile.tool_path)
+        with self.assertRaisesRegex(ValueError, "scallop"):
+            replace(BASE, mating_tool_scallop=-0.01)
+
+    def test_csv_files(self):
+        with mock.patch.object(fgpg_main, 'run_headless_mode', return_value=0) as headless:
+            with self.assertRaises(SystemExit):
+                fgpg_main.main(['--headless', '--tool-scallop', '0.01'])
+        self.assertEqual(headless.call_args[0][7]['tool_scallop'], 0.01)
+        with tempfile.TemporaryDirectory() as tmp:
+            code = fgpg_main.run_headless_mode(tmp, 'mating_optimized', None, 'm',
+                                               overrides={'tool_radius': 0.5, 'tool_scallop': 0.01})
+            self.assertEqual(code, 0)
+            with open(os.path.join(tmp, 'm.json'), encoding='utf-8') as handle:
+                record = json.load(handle)
+            with open(os.path.join(tmp, 'm_gear1_toolpath.csv'), encoding='utf-8') as handle:
+                rows = handle.read().splitlines()
+        self.assertEqual(record["inputs"]["mating_tool_scallop"], 0.01)
+        self.assertEqual(record["files"]["tool_path"], ['m_gear1_toolpath.csv', 'm_gear2_toolpath.csv'])
+        self.assertTrue(rows[0].startswith('"# ball end mill r_T = 0.500000 mm'))
+        self.assertEqual(rows[1].split(',')[0], 'pass')
+        self.assertEqual(rows[2].split(',')[0], '1')
+
+
 if __name__ == "__main__":
     unittest.main()

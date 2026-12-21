@@ -19,7 +19,7 @@ from ..core import gear_core, inspection
 from ..core.models import (DEFAULT_MATING_ALLOWANCE, FILLET_METHODS, HELIX_HANDS, RATING_FIELDS,
                            GearPairParameters, GearSpec, SegmentationSettings, optional_float, parse_flag,
                            parse_flank_lines)
-from ..io import dxf_exporter, image_exporter, step_exporter
+from ..io import dxf_exporter, image_exporter, step_exporter, toolpath_exporter
 from ..utils import config_manager, output_naming
 
 SPEC_FIELDS = [
@@ -565,14 +565,22 @@ class GearApp(tk.Tk):
             ttk.Entry(frame, textvariable=self.vars['mating_tool_neck'], width=10),
             ttk.Label(frame, text="[mm] (0 = 2 r_T)"),
         ]
+        self.vars['mating_tool_scallop'] = tk.StringVar(
+            value=str(self.defaults.get('mating_tool_scallop') or 0.0))
+        self.mating_scallop_widgets = [
+            ttk.Label(frame, text="End Mill Scallop, h ="),
+            ttk.Entry(frame, textvariable=self.vars['mating_tool_scallop'], width=10),
+            ttk.Label(frame, text="[mm] (0 = no tool path)"),
+        ]
         self.mating_rows = [(row_index + 2, self.mating_allowance_widgets),
                             (row_index + 3, self.mating_tool_widgets),
-                            (row_index + 4, self.mating_neck_widgets)]
-        self._add_advanced_section(frame, row_index + 5, advanced,
+                            (row_index + 4, self.mating_neck_widgets),
+                            (row_index + 5, self.mating_scallop_widgets)]
+        self._add_advanced_section(frame, row_index + 6, advanced,
                                    "Tolerances, hob and profile modifications (gear 2)")
-        self._add_flank_line_section(frame, row_index + 6 + len(advanced), "gear2")
+        self._add_flank_line_section(frame, row_index + 7 + len(advanced), "gear2")
         # ISO 6336 load capacity (issue #44): pair inputs, all blank by default.
-        self._add_advanced_section(frame, row_index + 8 + len(advanced) + len(FLANK_LINE_FIELDS),
+        self._add_advanced_section(frame, row_index + 9 + len(advanced) + len(FLANK_LINE_FIELDS),
                                    RATING_GUI_FIELDS, "Load capacity, ISO 6336 (reference values)")
 
     def create_analysis_widgets(self, parent: ttk.Frame) -> None:
@@ -782,6 +790,7 @@ class GearApp(tk.Tk):
                 mating_allowance=float(self.vars['mating_allowance'].get()),
                 mating_tool_radius=float(self.vars['mating_tool_radius'].get() or 0),
                 mating_tool_neck=float(self.vars['mating_tool_neck'].get() or 0),
+                mating_tool_scallop=float(self.vars['mating_tool_scallop'].get() or 0),
                 helix_angle_deg=float(self.vars['helix_angle_beta'].get() or 0),
                 helix_hand=self.vars['helix_hand'].get() or 'right',
                 face_width=float(self.vars['face_width'].get() or 0),
@@ -924,6 +933,10 @@ class GearApp(tk.Tk):
                 else:
                     outputs['step'] = [os.path.basename(path) for path in step_paths]
                     saved += " .step"
+            tool_path_files = toolpath_exporter.export_tool_paths(working_dir, result, base)
+            if tool_path_files:
+                outputs['tool_path'] = [os.path.basename(path) for path in tool_path_files]
+                saved += " _toolpath.csv"
             output_naming.write_run_record(
                 os.path.join(working_dir, base + '.json'),
                 self._ui_values(),

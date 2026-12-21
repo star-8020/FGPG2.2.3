@@ -104,6 +104,8 @@ class StructuredToothProfile:
     fillet_curvature: Optional[Tuple[float, float]] = None
     # Access of the machining centre's end mill to the space (issue #41), or None.
     tool_access: Optional[object] = None
+    # Passes of that end mill for the scallop height asked (issue #41), or None.
+    tool_path: Optional[object] = None
     # Profile modification of the flank (core.profile_relief.ProfileRelief:
     # relief, slope, crowning), None without one.
     flank_modification: Optional[object] = None
@@ -813,6 +815,9 @@ class GearPairParameters:
     # Neck (shank) diameter (mm) of that end mill, checked for access to the
     # tooth space; 0 = twice the tool radius.
     mating_tool_neck: float = 0.0
+    # Largest scallop height (mm) left between the end mill's passes; the tool
+    # path is laid out for it (issue #41, stage 3); 0 = no tool path.
+    mating_tool_scallop: float = 0.0
     # Helical gears: helix angle at the reference circle (0 = spur gears) and
     # the hand of gear 1 (an external mate has the other hand).  With a helix
     # angle the module, pressure angle, profile shifts and rack factors are
@@ -1004,6 +1009,9 @@ class GearPairParameters:
         if not self.mating_tool_neck >= 0:
             raise ValueError(
                 f"End mill neck diameter must not be negative (got {self.mating_tool_neck:g}).")
+        if not self.mating_tool_scallop >= 0:
+            raise ValueError(
+                f"End mill scallop height must not be negative (got {self.mating_tool_scallop:g}).")
         if not 0 <= self.helix_angle_deg < 45:
             raise ValueError(
                 f"Helix angle must be at least 0 and less than 45 degrees (got {self.helix_angle_deg:g}); "
@@ -1267,6 +1275,7 @@ class GearPairParameters:
             "MATING_ALLOWANCE": self.mating_allowance,
             "MATING_TOOL_RADIUS": self.mating_tool_radius,
             "MATING_TOOL_NECK": self.mating_tool_neck,
+            "MATING_TOOL_SCALLOP": self.mating_tool_scallop,
             "HELIX_ANGLE": self.helix_angle_deg,
             "HELIX_HAND": self.helix_hand,
             "FACE_WIDTH": self.face_width,
@@ -1349,6 +1358,7 @@ class GearPairParameters:
             mating_allowance=float(params.get("MATING_ALLOWANCE", DEFAULT_MATING_ALLOWANCE)),
             mating_tool_radius=float(params.get("MATING_TOOL_RADIUS", 0.0) or 0.0),
             mating_tool_neck=float(params.get("MATING_TOOL_NECK", 0.0) or 0.0),
+            mating_tool_scallop=float(params.get("MATING_TOOL_SCALLOP", 0.0) or 0.0),
             helix_angle_deg=float(params.get("HELIX_ANGLE", 0.0)),
             helix_hand=str(params.get("HELIX_HAND", "right")),
             face_width=float(params.get("FACE_WIDTH", 0.0)),
