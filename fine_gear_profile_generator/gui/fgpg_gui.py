@@ -508,11 +508,12 @@ class GearApp(tk.Tk):
             self.shaper_frame.grid(row=1, column=0, sticky="ew", pady=5)
         else:
             self.shaper_frame.grid_remove()
-        for column, widget in enumerate(getattr(self, 'mating_allowance_widgets', [])):
-            if 'mating_optimized' in methods:
-                widget.grid(row=self._mating_allowance_row, column=column, sticky="w", padx=(0, 5), pady=2)
-            else:
-                widget.grid_remove()
+        for row, widgets in getattr(self, 'mating_rows', []):
+            for column, widget in enumerate(widgets):
+                if 'mating_optimized' in methods:
+                    widget.grid(row=row, column=column, sticky="w", padx=(0, 5), pady=2)
+                else:
+                    widget.grid_remove()
 
     def create_mating_gear_widgets(self, parent: ttk.Frame) -> None:
         """Create widgets that capture the mating gear specification."""
@@ -549,12 +550,29 @@ class GearApp(tk.Tk):
             ttk.Entry(frame, textvariable=self.vars['mating_allowance'], width=10),
             ttk.Label(frame, text="x m"),
         ]
-        self._mating_allowance_row = row_index + 2
-        self._add_advanced_section(frame, row_index + 3, advanced,
+        # Ball end mill the mating-optimised fillet has to fit (issue #41).
+        self.vars['mating_tool_radius'] = tk.StringVar(
+            value=str(self.defaults.get('mating_tool_radius') or 0.0))
+        self.mating_tool_widgets = [
+            ttk.Label(frame, text="End Mill Radius, r_T ="),
+            ttk.Entry(frame, textvariable=self.vars['mating_tool_radius'], width=10),
+            ttk.Label(frame, text="[mm] (0 = no limit)"),
+        ]
+        self.vars['mating_tool_neck'] = tk.StringVar(
+            value=str(self.defaults.get('mating_tool_neck') or 0.0))
+        self.mating_neck_widgets = [
+            ttk.Label(frame, text="End Mill Neck, d_N ="),
+            ttk.Entry(frame, textvariable=self.vars['mating_tool_neck'], width=10),
+            ttk.Label(frame, text="[mm] (0 = 2 r_T)"),
+        ]
+        self.mating_rows = [(row_index + 2, self.mating_allowance_widgets),
+                            (row_index + 3, self.mating_tool_widgets),
+                            (row_index + 4, self.mating_neck_widgets)]
+        self._add_advanced_section(frame, row_index + 5, advanced,
                                    "Tolerances, hob and profile modifications (gear 2)")
-        self._add_flank_line_section(frame, row_index + 4 + len(advanced), "gear2")
+        self._add_flank_line_section(frame, row_index + 6 + len(advanced), "gear2")
         # ISO 6336 load capacity (issue #44): pair inputs, all blank by default.
-        self._add_advanced_section(frame, row_index + 6 + len(advanced) + len(FLANK_LINE_FIELDS),
+        self._add_advanced_section(frame, row_index + 8 + len(advanced) + len(FLANK_LINE_FIELDS),
                                    RATING_GUI_FIELDS, "Load capacity, ISO 6336 (reference values)")
 
     def create_analysis_widgets(self, parent: ttk.Frame) -> None:
@@ -762,6 +780,8 @@ class GearApp(tk.Tk):
                 driven_fillet_method=driven_method,
                 tip_shortening=parse_flag(self.vars['tip_shortening'].get()),
                 mating_allowance=float(self.vars['mating_allowance'].get()),
+                mating_tool_radius=float(self.vars['mating_tool_radius'].get() or 0),
+                mating_tool_neck=float(self.vars['mating_tool_neck'].get() or 0),
                 helix_angle_deg=float(self.vars['helix_angle_beta'].get() or 0),
                 helix_hand=self.vars['helix_hand'].get() or 'right',
                 face_width=float(self.vars['face_width'].get() or 0),

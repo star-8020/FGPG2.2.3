@@ -168,6 +168,8 @@ def inputs_from_parameters(params: GearPairParameters) -> Dict[str, object]:
         'root_fillet_method_2': params.driven_fillet_method or 'same as gear 1',
         'tip_shortening': 'on' if params.tip_shortening else 'off',
         'mating_allowance': params.mating_allowance,
+        'mating_tool_radius': params.mating_tool_radius,
+        'mating_tool_neck': params.mating_tool_neck,
         'helix_angle_beta': params.helix_angle_deg,
         'helix_hand': params.helix_hand,
         'face_width': params.face_width,

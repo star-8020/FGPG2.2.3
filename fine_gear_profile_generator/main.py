@@ -118,6 +118,8 @@ FIELD_OVERRIDES = (
     ('driven_profile_crowning_diameter', 'profile_crowning_d2'),
     ('driven_fillet_method', 'fillet_method_2'),
     ('mating_allowance', 'mating_allowance'),
+    ('mating_tool_radius', 'tool_radius'),
+    ('mating_tool_neck', 'tool_neck'),
 )
 # (ShaperCutterParameters field, override name).
 CUTTER_OVERRIDES = (
@@ -465,6 +467,12 @@ def main(argv: Optional[list[str]] = None) -> None:
     parser.add_argument('--mating-allowance', type=float,
                         help='Headless: centre distance allowance of the mating-optimised fillet '
                              '(x m).')
+    parser.add_argument('--tool-radius', type=float,
+                        help='Headless: radius (mm) of the ball end mill the mating-optimised '
+                             'fillet has to fit (issue #41, external spur pairs; 0 = no limit).')
+    parser.add_argument('--tool-neck', type=float,
+                        help='Headless: neck diameter (mm) of that end mill, checked for access '
+                             'to the tooth space (default: twice the tool radius).')
     parser.add_argument('--fillet-method', choices=FILLET_METHODS,
                         help='Headless: root fillet method (overrides config.json).')
     parser.add_argument('--fillet-method-2', choices=FILLET_METHODS,
@@ -545,6 +553,7 @@ def main(argv: Optional[list[str]] = None) -> None:
                      'pressure_angle': args.pressure_angle,
                      'backlash': args.backlash, 'a': args.a, 'd': args.d, 'c': args.c,
                      'e': args.e, 'mating_allowance': args.mating_allowance,
+                     'tool_radius': args.tool_radius, 'tool_neck': args.tool_neck,
                      'fillet_method_2': args.fillet_method_2,
                      'cutter_tip_radius': args.cutter_tip_radius,
                      'cutter_protuberance': args.cutter_protuberance,

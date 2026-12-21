@@ -88,7 +88,7 @@ inputs and results). Values the file does not hold come from `config.json`. The 
 override the file: `--module`, `--z1`, `--z2`, `--x1`, `--x2`, `--center-distance`,
 `--addendum-2`, `--dedendum-2`, `--hob-edge-2`, `--tooth-edge-2`, `--thickness-upper`,
 `--thickness-lower`, `--thickness-upper-2`, `--thickness-lower-2`, `--pressure-angle`,
-`--backlash`, `--addendum`, `--dedendum`, `--hob-edge`, `--tooth-edge`, `--mating-allowance`,
+`--backlash`, `--addendum`, `--dedendum`, `--hob-edge`, `--tooth-edge`, `--mating-allowance`, `--tool-radius`, `--tool-neck`,
 `--fillet-method-2`, `--cutter-tip-radius`, `--cutter-protuberance`, `--cutter-protuberance-angle`, `--cutter-shift`, `--fillet-method`,
 `--cutter-teeth`, `--tip-shortening`, `--pin-diameter`, `--pin-diameter-2`, `--dxf-reference`,
 `--dxf-sections`, `--step`, `--speed`, `--torque`, `--elastic-modulus`, `--poisson` (and `-2`), the ISO 6336 inputs (`--ka`, `--kv`, `--khb`, `--fby`, `--kha`, `--fpb`, `--ya`, `--sigma-hlim`, `--sigma-flim`, `--znt`, `--ynt` (and `-2`), `--z-other`, `--y-other`, `--sh-min`, `--sf-min`), `--profile-slope`, `--profile-crowning`, `--profile-crowning-diameter` (and `-2`),
@@ -199,7 +199,10 @@ python -m fine_gear_profile_generator.tests.test_regression --update
 addendum/dedendum factors, hob edge radius `c`, tip edge radius `e`, mating gear, segment
 counts, working directory) and `root_fillet_method` (`rack_trochoid`, `shaper_trochoid` or
 `mating_optimized`, see [Mating-optimised fillet](docs/fillets.md#mating-optimised-fillet-mating_optimized); `mating_allowance` is that method's
-centre distance allowance in x m). Gear 2 can use its own method with
+centre distance allowance in x m; `mating_tool_radius` is the ball end mill radius in mm that the
+fillet has to fit on a machining centre, 0 = not checked, and `mating_tool_neck` the diameter of
+its neck, 0 = `2 r_T`; see
+[Machining centre](docs/fillets.md#machining-centre-the-fillet-within-a-ball-end-mill-issue-41)). Gear 2 can use its own method with
 `root_fillet_method_2` (`null` = same as gear 1). In the GUI it is the *Fillet Method*
 field of the mating gear.
 

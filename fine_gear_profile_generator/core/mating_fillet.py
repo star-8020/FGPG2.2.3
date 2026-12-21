@@ -150,6 +150,10 @@ class MatingFilletResult:
             tooth at ``a_w - delta_a`` over the whole mesh.
         centre_distance: Operating centre distance ``a_w``.
         allowance: Centre distance allowance ``delta_a`` (length).
+        tool_radius: Radius of the end mill the fillet has to fit (issue #41;
+            0: none).
+        tool_too_large: ``True`` when the tool is larger than the fillet,
+            so it cannot cut it.
     """
 
     centre: Tuple[float, float]
@@ -164,6 +168,8 @@ class MatingFilletResult:
     min_clearance: float
     centre_distance: float
     allowance: float
+    tool_radius: float = 0.0
+    tool_too_large: bool = False
 
     @property
     def form_over_dimension(self) -> float:
@@ -350,7 +356,8 @@ _NO_ARC = ("no circular-arc fillet tangent to the involute at or above the base 
 
 
 def optimise_fillet(work: WorkGear, mate: ToothTip, centre_distance: float,
-                    allowance: float, arc_samples: int = 200) -> MatingFilletResult:
+                    allowance: float, arc_samples: int = 200,
+                    tool_radius: float = 0.0) -> MatingFilletResult:
     """Largest circular-arc fillet on flank 1 that clears the mating tooth.
 
     Args:
@@ -359,6 +366,10 @@ def optimise_fillet(work: WorkGear, mate: ToothTip, centre_distance: float,
         centre_distance: Operating centre distance ``a_w`` (positive).
         allowance: Centre distance allowance ``delta_a`` (length, ``>= 0``).
         arc_samples: Points per candidate arc used for the clearance check.
+        tool_radius: Radius of a ball end mill the fillet has to fit (issue
+            #41, hard milling on a machining centre; 0: no limit).  The
+            fillet is not changed; ``tool_too_large`` says whether the tool
+            is larger than it.
 
     Raises:
         FilletNotFound: If no arc clears the mating tooth.
@@ -433,5 +444,13 @@ def optimise_fillet(work: WorkGear, mate: ToothTip, centre_distance: float,
         u = lo
     rho, c, root, full = _arc_for_roll(work, u)
     res = _build(u, rho, c, root, full, 0.0)
+    if tool_radius > 0:
+        # A ball end mill cuts the fillet only if it is no larger than the fillet
+        # (issue #41).  A larger arc tangent higher on the involute comes closer to
+        # the mating tip, and one tangent lower does not fit the narrower space
+        # (the free fillet is mostly a full root radius already).
+        res.tool_radius = float(tool_radius)
+        res.tool_too_large = bool(rho < tool_radius)
     res.min_clearance = mesh.clearance(res.points(arc_samples)[:-1])
     return res
+

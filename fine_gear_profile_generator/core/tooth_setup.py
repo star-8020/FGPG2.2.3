@@ -436,7 +436,9 @@ def _mating_fillet(params: GearPairParameters, gear_type: str, tooth: ResolvedTo
         ring = _ring_tooth(params, other, centre_distance + allowance + work_tip.tip_form_radius)
         return internal_mating_generator.optimise_pinion_fillet(work, ring, centre_distance, allowance)
     mate = _tooth_tip(params, resolve_tooth(params, other))
-    return mating_fillet_generator.optimise_fillet(work, mate, centre_distance, allowance)
+    tool = 0.0 if params.transverse else params.mating_tool_radius
+    return mating_fillet_generator.optimise_fillet(work, mate, centre_distance, allowance,
+                                                   tool_radius=tool)
 
 
 def _ring_tooth(params: GearPairParameters, gear_type: str,
