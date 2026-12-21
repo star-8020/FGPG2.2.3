@@ -47,5 +47,6 @@ line-length = 120
 
 [tool.ruff.lint]
 # Pyflakes (unused imports, undefined names and the like), pycodestyle warnings
-# (trailing whitespace, blank lines with spaces, invalid escapes) and syntax errors.
-select = ["F", "W", "E9"]
+# (trailing whitespace, blank lines with spaces, invalid escapes), syntax errors and
+# flake8-bugbear (zip() without strict=, loop variables captured by closures and the like).
+select = ["F", "W", "E9", "B"]

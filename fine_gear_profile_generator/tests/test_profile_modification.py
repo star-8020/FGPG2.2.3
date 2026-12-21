@@ -7,6 +7,7 @@ import os
 import tempfile
 import unittest
 from dataclasses import replace
+from itertools import pairwise
 from unittest import mock
 
 import numpy as np
@@ -44,7 +45,7 @@ def closed(elements):
         return [c + el.radius * np.array([np.cos(t), np.sin(t)])
                 for t in (el.start_angle, el.end_angle)]
     return max(min(np.linalg.norm(p - q) for p in ends(a) for q in ends(b))
-               for a, b in zip(elements, elements[1:]))
+               for a, b in pairwise(elements))
 
 
 class TestFlank(unittest.TestCase):

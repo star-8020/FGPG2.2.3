@@ -156,7 +156,7 @@ class TestHelicalInspection(unittest.TestCase):
                 target = m_t * z + 2 * x * 2.0
                 k = inspection.span_teeth(z, 20.0, x, beta)
 
-                def contact(j):
+                def contact(j, z=z, x=x, beta=beta, db=db, cos_bb=cos_bb):
                     w = inspection.span_measurement(2.0, z, 20.0, x, 0.0, j, beta)
                     return db * np.hypot(1, w / (db * cos_bb))
 

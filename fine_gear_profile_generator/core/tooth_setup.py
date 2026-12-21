@@ -34,7 +34,7 @@ def involute_curve(
     """Generate the involute flank curve."""
     theta_values = np.linspace(theta_start, theta_end, segment_count)
     x_coords, y_coords = gear_math.get_involute_coords(theta_values, module, teeth, base_angle, start_angle)
-    return list(zip(x_coords, y_coords))
+    return list(zip(x_coords, y_coords, strict=True))
 
 
 def rack_trochoid_root_curve(
@@ -52,7 +52,7 @@ def rack_trochoid_root_curve(
     x_coords, y_coords = gear_math.get_trochoid_coords(
         theta_values, module, teeth, profile_shift, dedendum_factor, hob_edge_radius, alpha_transition
     )
-    return list(zip(x_coords, y_coords))
+    return list(zip(x_coords, y_coords, strict=True))
 
 
 def outer_arc(

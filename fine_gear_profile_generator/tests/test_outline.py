@@ -85,7 +85,7 @@ class PitchChainTests(unittest.TestCase):
                 lefts = [s for s in chain if s.side == "left"]
                 rights = [s for s in chain if s.side == "right"]
                 self.assertEqual([s.role for s in lefts], [s.role for s in reversed(rights)])
-                for left, right in zip(lefts, reversed(rights)):
+                for left, right in zip(lefts, reversed(rights), strict=True):
                     np.testing.assert_allclose(left.start * [1, -1], right.end, atol=1e-12)
 
     def test_roles_from_root_to_tip(self):

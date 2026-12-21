@@ -344,7 +344,7 @@ class ModifiedSectionTests(unittest.TestCase):
             eps = np.sqrt(np.hypot(*pts.T) ** 2 - rb ** 2) / rb
             order = np.argsort(eps)
 
-            def point(y, eps_y):
+            def point(y, eps_y, eps=eps, order=order, pts=pts):
                 x = np.interp(eps_y, eps[order], pts[order, 0])
                 v = np.interp(eps_y, eps[order], pts[order, 1])
                 t = float(model3d.section_turn(dense, 'driver', y))
@@ -426,7 +426,7 @@ class ModifiedSectionTests(unittest.TestCase):
         params = replace(HELICAL, flank_lines={'gear1': {'right': {'S_alpha': 0.02}}})
         geometry, twisted = self._pitch(params, 'driver', 0.0)
         rb = model3d.base_radius(params, 'driver')
-        for old, new in zip(geometry.profile.segments, twisted):
+        for old, new in zip(geometry.profile.segments, twisted, strict=True):
             a, b = old.points(), new.points()
             if len(a) != len(b) or type(old.curve) is not type(new.curve):  # bent near the flank (G1): the ends
                 a, b = a[[0, -1]], b[[0, -1]]
@@ -474,7 +474,7 @@ class ModifiedSectionTests(unittest.TestCase):
                         np.testing.assert_allclose(chain[k - 1].end_tangent, chain[k].start_tangent, atol=1e-12)
                 if name == 'mating':
                     continue
-                for old, new in zip(plain, chain):
+                for old, new in zip(plain, chain, strict=True):
                     if old.role not in ('root_fillet', 'tip_round'):
                         continue
                     # Beyond the blend the curve is the plain one turned as a whole (by

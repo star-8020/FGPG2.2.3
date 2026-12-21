@@ -47,7 +47,7 @@ class TipChamfer:
 
         radii = np.linspace(self.form_radius, self.end_radius, max(int(samples), 2))
         angles = self.angle(radii)
-        return list(zip(map(float, radii * np.cos(angles)), map(float, radii * np.sin(angles))))
+        return list(zip(map(float, radii * np.cos(angles)), map(float, radii * np.sin(angles)), strict=True))
 
 
 def resolve(height: float, angle_deg: float, helix_angle_deg: float, module: float,

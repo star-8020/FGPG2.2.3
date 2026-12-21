@@ -92,7 +92,7 @@ class RackSweep:
                 continue  # the root point: cut by the tip in one position only
             g = self.gap(p, phis)
             i = int(np.argmin(g))
-            res = minimize_scalar(lambda f: float(self.gap(p, f)),
+            res = minimize_scalar(lambda f, p=p: float(self.gap(p, f)),
                                   bounds=(phis[max(i - 1, 0)], phis[min(i + 1, len(phis) - 1)]),
                                   method='bounded', options={'xatol': 1e-13})
             best = min(res.fun, g[i])

@@ -194,7 +194,7 @@ def rack_fillet(params: GearPairParameters, teeth: int, shift: float, backlash: 
     if u_t >= 0:
         theta_start = u_t / rb
         x, y = gen(psis)
-        return float(theta_start), list(zip(map(float, x), map(float, y))), root_angle, False
+        return float(theta_start), list(zip(map(float, x), map(float, y), strict=True)), root_angle, False
 
     # Undercut: the fillet crosses the involute; the flank starts where the
     # fillet leaves it for the last time (on the involute's own branch).
@@ -219,7 +219,7 @@ def rack_fillet(params: GearPairParameters, teeth: int, shift: float, backlash: 
     x, y = gen(np.linspace(0.0, psi_x, max(samples, 2)))
     radius = np.hypot(x[-1], y[-1])
     theta_start = float(np.sqrt(max((radius / rb) ** 2 - 1.0, 0.0)))
-    return theta_start, list(zip(map(float, x), map(float, y))), root_angle, True
+    return theta_start, list(zip(map(float, x), map(float, y), strict=True)), root_angle, True
 
 
 def _protuberance_tool(m_n: float, alpha_n: float, beta: float, shift: float, backlash: float,
@@ -388,7 +388,7 @@ def _protuberance_fillet(params: GearPairParameters, teeth: int, shift: float, b
     at = np.linspace(0.0, length[-1], max(samples, 2))
     x, y = np.interp(at, length, xy[:, 0]), np.interp(at, length, xy[:, 1])
     theta_start = float(np.sqrt(max((r_start / rb) ** 2 - 1.0, 0.0)))
-    return theta_start, list(zip(map(float, x), map(float, y))), root_angle, True
+    return theta_start, list(zip(map(float, x), map(float, y), strict=True)), root_angle, True
 
 
 def fillet_undercut(points, base_radius: float, involute_start_angle: float) -> float:

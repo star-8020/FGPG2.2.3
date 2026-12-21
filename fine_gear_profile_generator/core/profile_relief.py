@@ -130,7 +130,7 @@ class ProfileRelief:
                    if c > 0 and rho_start < r < rho_end]
         rolls = np.unique(np.concatenate([rolls, corners]))
         radius, angle = self.polar(rolls)
-        return list(zip(map(float, radius * np.cos(angle)), map(float, radius * np.sin(angle))))
+        return list(zip(map(float, radius * np.cos(angle)), map(float, radius * np.sin(angle)), strict=True))
 
     def tip_round(self, rho_low: float, tip_radius: float,
                   edge_radius: float) -> Tuple[float, Tuple[float, float]]:

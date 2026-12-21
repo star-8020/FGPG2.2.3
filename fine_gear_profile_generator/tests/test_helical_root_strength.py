@@ -62,7 +62,7 @@ class TestHelicalRootStrength(unittest.TestCase):
                 alpha_t = np.deg2rad(s.pressure_angle_deg)
                 rb = [s.module * z * np.cos(alpha_t) / 2 for z in (z1, 36)]
                 rolls = [np.sqrt(g.profile.involute_radii[1] ** 2 - b ** 2)
-                         for g, b in zip((result.gear1, result.gear2), rb)]
+                         for g, b in zip((result.gear1, result.gear2), rb, strict=True)]
                 path = a * np.sin(np.arccos(sum(rb) / a))
                 p_bt = np.pi * s.module * np.cos(alpha_t)
                 for i, (gear, z) in enumerate(((result.gear1, z1), (result.gear2, 36))):

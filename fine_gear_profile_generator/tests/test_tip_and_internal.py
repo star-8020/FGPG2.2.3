@@ -1,6 +1,7 @@
 """Tests for narrow/pointed tooth tips, tip-round arcs and internal gear pairs."""
 
 import unittest
+from itertools import pairwise
 
 import numpy as np
 
@@ -38,7 +39,7 @@ class TestTipRound(unittest.TestCase):
         for el in profile.elements:
             if isinstance(el, Arc):
                 self.assertGreaterEqual(el.end_angle - el.start_angle, 0.0)  # never folded
-        for first, second in zip(profile.elements, profile.elements[1:]):
+        for first, second in pairwise(profile.elements):
             gap = min(np.hypot(*(p - q)) for p in _ends(first) for q in _ends(second))
             self.assertLess(gap, 1e-9)
 

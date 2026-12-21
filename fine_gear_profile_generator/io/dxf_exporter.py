@@ -44,7 +44,7 @@ def _render_tooth_profile(
             x_rot, y_rot = transformations.rotate(vertices[:, 0], vertices[:, 1], rotation_angle)
             x_final, y_final = transformations.translate(x_rot, y_rot, x_offset, y_offset)
 
-            points = [Vec3(x, y, 0) for x, y in zip(x_final, y_final)]
+            points = [Vec3(x, y, 0) for x, y in zip(x_final, y_final, strict=True)]
             if len(points) > 1:
                 msp.add_spline(fit_points=points, dxfattribs={'layer': layer})
 
@@ -185,7 +185,7 @@ def export_helical_sections_to_dxf(
     doc.units = units.MM
     msp = doc.modelspace()
     shift = 0.0
-    for index, (gear, radius, right) in enumerate(zip((gear1, gear2), reference_radii, right_hand), 1):
+    for index, (gear, radius, right) in enumerate(zip((gear1, gear2), reference_radii, right_hand, strict=True), 1):
         if not isinstance(gear.profile, StructuredToothProfile):
             continue
         lead = projection.reduced_lead(radius, helix_angle_deg, right)

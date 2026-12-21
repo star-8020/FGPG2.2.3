@@ -812,7 +812,7 @@ class GearApp(tk.Tk):
                 f"Mesh: {analysis.mesh_status}. "
                 f"G1 Undercut: {gear1.undercut_status}. G2 Undercut: {gear2.undercut_status}"
             )
-            for key, label, gear_dims in zip(INSPECTION_RESULTS, ("Gear 1", "Gear 2"), dims):
+            for key, label, gear_dims in zip(INSPECTION_RESULTS, ("Gear 1", "Gear 2"), dims, strict=True):
                 self.vars[key].set("\n".join(gear_dims.summary_lines(label)) or f"{label}: --")
             warnings = ([f"Mesh: {w}" for w in analysis.mesh_warnings]
                         + [f"Contact: {w}" for w in analysis.contact_warnings]

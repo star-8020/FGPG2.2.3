@@ -191,7 +191,7 @@ def run_headless_mode(
             file_pins = config_manager.pin_diameters_from_inputs(loaded)
             pin_diameters = tuple(
                 given if given is not None else from_file
-                for given, from_file in zip(pin_diameters, file_pins)
+                for given, from_file in zip(pin_diameters, file_pins, strict=True)
             )
         params = config_manager.get_default_gear_pair_parameters(config_data)
         if fillet_method is not None:
@@ -259,7 +259,7 @@ def run_headless_mode(
             outputs['step'] = [os.path.basename(path) for path in step_paths]
         record_path = os.path.join(working_dir, base + '.json')
         record_inputs = output_naming.inputs_from_parameters(params)
-        for key, value in zip(('pin_diameter_1', 'pin_diameter_2'), pin_diameters):
+        for key, value in zip(('pin_diameter_1', 'pin_diameter_2'), pin_diameters, strict=True):
             record_inputs[key] = '' if value is None else value
         output_naming.write_run_record(
             record_path,

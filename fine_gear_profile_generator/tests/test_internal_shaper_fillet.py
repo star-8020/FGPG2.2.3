@@ -3,6 +3,7 @@
 
 import unittest
 from dataclasses import replace
+from itertools import pairwise
 
 import numpy as np
 
@@ -284,7 +285,7 @@ class TestInternalShaperIntegration(unittest.TestCase):
                 for a in (el.start_angle, el.end_angle)]
 
     def _assert_continuous(self, profile):
-        for first, second in zip(profile.elements, profile.elements[1:]):
+        for first, second in pairwise(profile.elements):
             gap = min(np.hypot(*(p - q)) for p in self._ends(first) for q in self._ends(second))
             self.assertLess(gap, 1e-9)
 
@@ -359,7 +360,7 @@ class TestInternalShaperIntegration(unittest.TestCase):
         alone = replace(params, driven=GearSpec(60, 0.0))
         same, *_ = geometry_generator.generate_tooth_profile(alone, 'driver')
         self.assertEqual(len(pinion.elements), len(same.elements))
-        for p, q in zip(pinion.elements, same.elements):
+        for p, q in zip(pinion.elements, same.elements, strict=True):
             if isinstance(p, Spline):
                 np.testing.assert_allclose(p.vertices, q.vertices, atol=1e-12)
 
