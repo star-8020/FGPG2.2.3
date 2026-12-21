@@ -130,11 +130,38 @@ class TestPair(unittest.TestCase):
         np.testing.assert_array_equal(outline(plain.gear1.profile),
                                       outline(same.gear1.profile))
 
-    def test_only_pr_minus_q_matters(self):
-        a = gear_core.generate_gear_pair(make_params(hob_protuberance=0.16, hob_allowance=0.06))
-        b = gear_core.generate_gear_pair(make_params(hob_protuberance=0.1))
-        np.testing.assert_allclose(outline(a.gear1.profile), outline(b.gear1.profile),
-                                   atol=1e-12)
+    def test_allowance_raises_the_root(self):
+        # ISO 21771-1, 9.2.2 and 9.3: the hob roughs with q left on each flank, i.e.
+        # at a profile shift larger by q / (m_n sin(alpha_n)); only the root moves out.
+        for beta in (0.0, 15.0):
+            with self.subTest(beta=beta):
+                a = gear_core.generate_gear_pair(make_params(beta=beta, hob_protuberance=0.16,
+                                                             hob_allowance=0.06))
+                b = gear_core.generate_gear_pair(make_params(beta=beta, hob_protuberance=0.1))
+                raise_ = 0.06 / np.sin(np.deg2rad(20.0))
+                self.assertAlmostEqual(a.basic.gear1.root_diameter - b.basic.gear1.root_diameter,
+                                       2 * raise_, places=9)
+                self.assertAlmostEqual(a.gear1.profile.root_radius,
+                                       0.5 * a.basic.gear1.root_diameter, places=9)
+                bottom = min(np.hypot(*np.asarray(e.vertices).T).min()
+                             for e in a.gear1.profile.elements if hasattr(e, "vertices"))
+                self.assertAlmostEqual(bottom, a.gear1.profile.root_radius, places=6)
+                # The undercut left after finishing is still about pr - q.
+                depth_a, _ = note_values(a.gear1.profile.notes)
+                depth_b, _ = note_values(b.gear1.profile.notes)
+                self.assertAlmostEqual(depth_a, depth_b, delta=0.004)
+                self.assertTrue(any("machining allowance q = 0.06" in n and "9.3" in n
+                                    for n in a.gear1.profile.notes))
+                self.assertFalse(any("machining allowance q =" in n for n in b.gear1.profile.notes))
+                # The mate's tip clearance to this root shrinks by the same amount.
+                self.assertAlmostEqual(b.basic.gear2.tip_clearance - a.basic.gear2.tip_clearance,
+                                       raise_, places=9)
+
+    def test_allowance_equal_to_protuberance(self):
+        a = gear_core.generate_gear_pair(make_params(hob_protuberance=0.05, hob_allowance=0.05))
+        b = gear_core.generate_gear_pair(make_params())
+        self.assertAlmostEqual(a.basic.gear1.root_diameter - b.basic.gear1.root_diameter,
+                               2 * 0.05 / np.sin(np.deg2rad(20.0)), places=9)
 
     def test_note_and_strength(self):
         params = make_params(backlash=0.05)
