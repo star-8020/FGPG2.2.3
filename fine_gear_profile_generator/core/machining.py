@@ -121,17 +121,16 @@ def _chain(parts: List[np.ndarray]) -> np.ndarray:
     return np.vstack(chain)
 
 
-def tool_access(elements, tool_radius: float, neck_diameter: float, root_radius: float,
-                tip_radius: float) -> Optional[ToolAccess]:
-    """Access of a ball end mill to the space between the drawn teeth (see the module).
+def _space_side(elements, tool_radius: float, step: float, tip_radius: float):
+    """The +y side of the drawn space from the root up, with ball centres.
 
-    ``elements`` is the drawn outline of one tooth space (both flanks, the
-    space on +x); ``root_radius`` and ``tip_radius`` bound the flank checked.
+    Returns ``(boundary, side, centres, normals, valid, smooth)`` or ``None``:
+    the outline points, the side points (inside the tip circle), the ball
+    centres ``tool_radius`` off them along the normal into the space, those
+    normals, which centres clear the rest of the outline, and which points
+    are away from a corner.
     """
 
-    if tool_radius <= 0:
-        return None
-    step = max(tool_radius / 40.0, 1e-4)
     parts = outline_points(elements, step)
     if not parts:
         return None
@@ -167,6 +166,23 @@ def tool_access(elements, tool_radius: float, neck_diameter: float, root_radius:
     # A ball centred off a point it cannot touch without cutting the outline
     # elsewhere does not cut that point; such points are left to the others.
     valid = gap >= tool_radius * (1 - 1e-2)
+    return boundary, side, centres, normal, valid, smooth
+
+
+def tool_access(elements, tool_radius: float, neck_diameter: float, root_radius: float,
+                tip_radius: float) -> Optional[ToolAccess]:
+    """Access of a ball end mill to the space between the drawn teeth (see the module).
+
+    ``elements`` is the drawn outline of one tooth space (both flanks, the
+    space on +x); ``root_radius`` and ``tip_radius`` bound the flank checked.
+    """
+
+    if tool_radius <= 0:
+        return None
+    found = _space_side(elements, tool_radius, max(tool_radius / 40.0, 1e-4), tip_radius)
+    if found is None:
+        return None
+    boundary, side, centres, _, valid, smooth = found
     gouge = bool(np.any(~valid & smooth))
     side, centres = side[valid], centres[valid]
     if not len(side):  # the ball fits nowhere
@@ -205,3 +221,130 @@ def tool_access(elements, tool_radius: float, neck_diameter: float, root_radius:
                       radial_reach_diameter=reach(best_radial),
                       tilted_reach_diameter=reach(best_tilted),
                       root_diameter=2 * float(root_radius), gouge=gouge)
+
+
+@dataclass
+class ToolPath:
+    """Passes of a ball end mill across the tooth space (issue #41, stage 3).
+
+    Each pass runs along the face width with the ball centre fixed in the
+    transverse section; the passes step along the profile so that the
+    material left between two neighbouring passes (the scallop, measured
+    along the outline's normal) stays within ``scallop_limit``.
+
+    Attributes:
+        tool_radius: Ball radius ``r_T`` (mm).
+        scallop_limit: Largest scallop height allowed (mm).
+        contacts: Contact points on the outline, one row per pass, from the
+            top of the -y flank through the root to the top of the +y flank
+            (mm, the space centred on the +x axis).
+        centres: Ball centres of the passes (mm).
+        normals: Unit normals into the space at the contacts.
+        scallops: Scallop height between each pass and the next (mm; one
+            fewer than the passes).
+    """
+
+    tool_radius: float
+    scallop_limit: float
+    contacts: np.ndarray
+    centres: np.ndarray
+    normals: np.ndarray
+    scallops: np.ndarray
+
+    @property
+    def passes(self) -> int:
+        return len(self.contacts)
+
+    def step_overs(self) -> np.ndarray:
+        """Distance along the outline between neighbouring contacts (mm)."""
+        return np.hypot(*np.diff(self.contacts, axis=0).T)
+
+    def lines(self) -> List[str]:
+        steps = self.step_overs()
+        largest = float(self.scallops.max()) if len(self.scallops) else 0.0
+        out = [f"end mill path: {self.passes} passes along the face width for a scallop of at "
+               f"most {self.scallop_limit:.4f} mm (largest {largest:.4f} mm)"]
+        if len(steps):
+            out.append(f"step-over between passes {steps.min():.4f} to {steps.max():.4f} mm "
+                       "along the profile")
+        return out
+
+    def rows(self) -> List[List[float]]:
+        """Rows for the CSV file: pass, contact x/y/d, centre x/y, normal x/y, scallop to next."""
+        out = []
+        for i, (p, c, n) in enumerate(zip(self.contacts, self.centres, self.normals, strict=True)):
+            h = float(self.scallops[i]) if i < len(self.scallops) else 0.0
+            out.append([i + 1, p[0], p[1], 2 * float(np.hypot(*p)), c[0], c[1], n[0], n[1], h])
+        return out
+
+
+def _scallop(boundary: np.ndarray, c1: np.ndarray, c2: np.ndarray, r: float) -> float:
+    """Height of the material left between two balls of radius ``r`` (mm).
+
+    The cusp is where the two ball circles cross on the side of the outline;
+    its height is its distance to the outline.
+    """
+    half = 0.5 * float(np.hypot(*(c2 - c1)))
+    if half >= r:
+        return np.inf
+    mid = 0.5 * (c1 + c2)
+    across = np.array([-(c2 - c1)[1], (c2 - c1)[0]]) / (2 * half) if half > 0 else np.zeros(2)
+    off = np.sqrt(r * r - half * half)
+    heights = []
+    for cusp in (mid + off * across, mid - off * across):
+        heights.append(_distance_to_polyline(boundary, cusp))
+    return float(min(heights))
+
+
+def _distance_to_polyline(points: np.ndarray, q: np.ndarray) -> float:
+    a, b = points[:-1], points[1:]
+    ab = b - a
+    t = np.clip(np.sum((q - a) * ab, axis=1) / np.maximum(np.sum(ab * ab, axis=1), 1e-30), 0, 1)
+    nearest = a + t[:, None] * ab
+    return float(np.hypot(*(nearest - q).T).min())
+
+
+def tool_path(elements, tool_radius: float, scallop: float, tip_radius: float) -> Optional[ToolPath]:
+    """Passes of a ball end mill over one tooth space for a scallop height (see :class:`ToolPath`).
+
+    The passes are placed from the space axis at the root up to the highest
+    point the ball reaches below the tip circle, on the +y flank, and
+    mirrored to the -y flank.  Each next pass is the farthest one whose
+    scallop with the last stays within ``scallop``.
+    """
+
+    if tool_radius <= 0 or scallop <= 0:
+        return None
+    rough = float(np.sqrt(8.0 * tool_radius * scallop))
+    step = max(min(tool_radius / 40.0, rough / 20.0), 1e-5)
+    found = _space_side(elements, tool_radius, step, tip_radius)
+    if found is None:
+        return None
+    _, side, centres, normals, valid, _ = found
+    if not valid.any():
+        return None
+    # The side as cut: the points the ball can touch, from the root up.
+    side, centres, normals = side[valid], centres[valid], normals[valid]
+    # The whole space outline the cusps are measured to (both sides, in order).
+    mirror = np.array([1.0, -1.0])
+    outline = np.vstack([side[::-1] * mirror, side])
+    chosen = [0]
+    i = 0
+    while i < len(side) - 1:
+        j = i + 1
+        while j + 1 < len(side) and _scallop(outline, centres[i], centres[j + 1], tool_radius) <= scallop:
+            j += 1
+        chosen.append(j)
+        i = j
+    chosen = np.array(chosen)
+    c_side, p_side, n_side = centres[chosen], side[chosen], normals[chosen]
+    # Both flanks: the -y flank from its top down, then the +y flank up.
+    # A first pass on the space axis serves both flanks.
+    on_axis = abs(p_side[0, 1]) < 1e-9
+    contacts = np.vstack([p_side[::-1][:len(p_side) - on_axis] * mirror, p_side])
+    centres_all = np.vstack([c_side[::-1][:len(c_side) - on_axis] * mirror, c_side])
+    normals_all = np.vstack([n_side[::-1][:len(n_side) - on_axis] * mirror, n_side])
+    heights = np.array([_scallop(outline, centres_all[k], centres_all[k + 1], tool_radius)
+                        for k in range(len(centres_all) - 1)])
+    return ToolPath(tool_radius=float(tool_radius), scallop_limit=float(scallop),
+                    contacts=contacts, centres=centres_all, normals=normals_all, scallops=heights)

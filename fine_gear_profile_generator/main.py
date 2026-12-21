@@ -20,7 +20,7 @@ from typing import Optional
 from . import cad
 from .core import gear_core, inspection
 from .core.models import FILLET_METHODS, HELIX_HANDS, RATING_FIELDS, ShaperCutterParameters
-from .io import dxf_exporter, image_exporter, step_exporter
+from .io import dxf_exporter, image_exporter, step_exporter, toolpath_exporter
 from .utils import config_manager, output_naming
 
 
@@ -120,6 +120,7 @@ FIELD_OVERRIDES = (
     ('mating_allowance', 'mating_allowance'),
     ('mating_tool_radius', 'tool_radius'),
     ('mating_tool_neck', 'tool_neck'),
+    ('mating_tool_scallop', 'tool_scallop'),
 )
 # (ShaperCutterParameters field, override name).
 CUTTER_OVERRIDES = (
@@ -260,6 +261,9 @@ def run_headless_mode(
         if step:
             step_paths = step_exporter.export_gear_pair_to_step(working_dir, params, result, base)
             outputs['step'] = [os.path.basename(path) for path in step_paths]
+        tool_path_files = toolpath_exporter.export_tool_paths(working_dir, result, base)
+        if tool_path_files:
+            outputs['tool_path'] = [os.path.basename(path) for path in tool_path_files]
         record_path = os.path.join(working_dir, base + '.json')
         record_inputs = output_naming.inputs_from_parameters(params)
         for key, value in zip(('pin_diameter_1', 'pin_diameter_2'), pin_diameters, strict=True):
@@ -335,7 +339,7 @@ def run_headless_mode(
             print(f"Note ({label} inspection): {note}")
     print(f"Wrote {image_path}")
     print(f"Wrote {dxf_path}")
-    for path in step_paths:
+    for path in step_paths + tool_path_files:
         print(f"Wrote {path}")
     print(f"Wrote {record_path}")
     return 0
@@ -473,6 +477,10 @@ def main(argv: Optional[list[str]] = None) -> None:
     parser.add_argument('--tool-neck', type=float,
                         help='Headless: neck diameter (mm) of that end mill, checked for access '
                              'to the tooth space (default: twice the tool radius).')
+    parser.add_argument('--tool-scallop', type=float,
+                        help='Headless: largest scallop height (mm) between the end mill passes; '
+                             'writes the tool path as <name>_gear1_toolpath.csv and '
+                             '<name>_gear2_toolpath.csv (issue #41).')
     parser.add_argument('--fillet-method', choices=FILLET_METHODS,
                         help='Headless: root fillet method (overrides config.json).')
     parser.add_argument('--fillet-method-2', choices=FILLET_METHODS,
@@ -554,6 +562,7 @@ def main(argv: Optional[list[str]] = None) -> None:
                      'backlash': args.backlash, 'a': args.a, 'd': args.d, 'c': args.c,
                      'e': args.e, 'mating_allowance': args.mating_allowance,
                      'tool_radius': args.tool_radius, 'tool_neck': args.tool_neck,
+                     'tool_scallop': args.tool_scallop,
                      'fillet_method_2': args.fillet_method_2,
                      'cutter_tip_radius': args.cutter_tip_radius,
                      'cutter_protuberance': args.cutter_protuberance,

@@ -294,8 +294,27 @@ than a concave part of the outline, a note says that it would cut into the tooth
 ways; the largest neck is 1.021 mm with a radial axis and 1.156 mm tilted; `d_N = 1.1` mm
 reaches the flank only from `d = 17.907` mm up with a radial axis, and all of it tilted.
 
+The third input lays out the passes:
+
+- `mating_tool_scallop` (mm; GUI *End Mill Scallop, h*; headless `--tool-scallop`; 0 = no tool
+  path, the default): the largest height of the material left between two passes.
+
+Each pass runs along the face width with the ball centre fixed in the transverse section, and
+the passes step along the profile from the top of one flank through the root to the top of the
+other (one pass on the space axis serves both flanks). Each next pass is the farthest whose
+scallop with the last stays within `h`; the scallop is the distance from the cusp (where the two
+ball circles cross) to the outline, so the step-over grows where the outline is concave (the
+fillet) and shrinks where it is convex (the involute). Notes give the number of passes, the
+largest scallop and the range of step-overs. The passes are written to
+`<name>_gear1_toolpath.csv` and `<name>_gear2_toolpath.csv` (headless and GUI, listed under
+`files.tool_path` in the run record): one row per pass with the contact point and its
+diameter, the ball centre, the normal into the space and the scallop to the next pass, all in
+the transverse section with the gear centre at the origin and the tooth space centred on +x.
+Example (default pair, `r_T = 0.5` mm): `h = 0.01` mm takes 27 passes per space, `h = 0.002` mm
+59 passes with step-overs of 0.030 to 0.234 mm.
+
 Helical pairs and a pinion with a ring gear get no check, with a note. The tool holder, the
-neck length, the step-over and the tool path follow in the next stages.
+neck length and the bevel gears (issue #45) follow later.
 
 ---
 
