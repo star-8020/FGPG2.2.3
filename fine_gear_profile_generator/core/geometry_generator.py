@@ -12,7 +12,7 @@ from typing import List, Optional, Tuple, Union
 
 import numpy as np
 
-from . import fillet_curvature, gear_math, helical, outline, transformations
+from . import fillet_curvature, gear_math, helical, machining, outline, transformations
 from . import mating_fillet as mating_fillet_generator
 from . import shaper_fillet as shaper_fillet_generator
 from .models import (Arc, GearPairParameters, ShaperCutterParameters, Spline, StructuredToothProfile)
@@ -232,6 +232,17 @@ def _build_root_fillet(params: GearPairParameters, gear_type: str, tooth: Resolv
             np.arctan2(mating.root_point[1], mating.root_point[0]))
         involute_theta_start = mating.form_roll
         undercut_status = "OK"
+        label = "Gear 1" if gear_type == 'driver' else "Gear 2"
+        if mating.tool_too_large:
+            notes.append(
+                f"{label}: the end mill r_T = {mating.tool_radius:.4f} mm is larger than the "
+                f"fillet rho_f = {mating.radius:.4f} mm and cannot cut it; a larger fillet would "
+                "meet the mating tip, so use an end mill of at most rho_f (issue #41).")
+        elif mating.tool_radius > 0:
+            notes.append(f"{label}: the fillet (rho_f = {mating.radius:.4f} mm) fits the end mill "
+                         f"r_T = {mating.tool_radius:.4f} mm (issue #41).")
+        elif params.mating_tool_radius > 0:
+            notes.append(f"{label}: the end mill radius is applied to external spur pairs only.")
     elif params.transverse:  # helical: the rack's tip round is an ellipse in this plane
         b_n, d_n, c_n = _normal_rack(params, backlash_calc, dedendum_calc, hob_edge_calc)
         x_n = shift_calc / np.cos(np.deg2rad(params.helix_angle_deg))
@@ -527,6 +538,16 @@ def generate_tooth_profile(
         structured_profile.tip_chamfer_thickness = float(tooth.chamfer.tip_thickness)
     structured_profile.flank_modification = side.relief
     structured_profile.fillet_curvature = root.curvature
+    if root.mating is not None and root.mating.tool_radius > 0 and not root.mating.tool_too_large:
+        # Machining centre (issue #41, stage 2): access of the end mill's neck.
+        tool = root.mating.tool_radius
+        neck = params.mating_tool_neck or 2 * tool
+        access = machining.tool_access(elements, tool, neck, root.mating.root_radius,
+                                       side.tip_radius)
+        if access is not None:
+            structured_profile.tool_access = access
+            label = "Gear 1" if gear_type == 'driver' else "Gear 2"
+            notes.extend(f"{label}: {line} (issue #41)." for line in access.lines())
     structured_profile.internal = gear_spec.teeth < 0
     structured_profile.segments = outline.pitch_chain(outline_parts, internal=gear_spec.teeth < 0)
     ring_mating, mating = root.ring_mating, root.mating

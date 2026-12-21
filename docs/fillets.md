@@ -263,6 +263,40 @@ Helical pair (as the default pair, `β = 20°`, all values normal):
 | Gear 1 `Y_F·Y_S` | 3.43 | 2.56 (−25%) |
 | Gear 2 `Y_F·Y_S` | 3.39 | 2.54 (−25%) |
 
+### Machining centre: the fillet within a ball end mill (issue #41)
+
+On a machining centre (hard milling) no rack or pinion cutter sets the root, so the
+mating-optimised fillet can be cut as it is, as long as a ball end mill fits it and reaches it.
+Two inputs, for an external spur pair (GUI rows under the mating gear, shown with this method):
+
+- `mating_tool_radius` (mm; GUI *End Mill Radius, r_T*; headless `--tool-radius`; 0 = not
+  checked, the default): the radius of the ball.
+- `mating_tool_neck` (mm; GUI *End Mill Neck, d_N*; headless `--tool-neck`; 0 = `2 r_T`, the
+  default): the diameter of the neck behind the ball.
+
+The fillet itself does not change: it is still the largest one that clears the mating tip, so
+the end mill has to fit it.
+
+- **`r_T` up to the fillet radius `ρ_f`:** a note says that the fillet fits the end mill, and
+  the access of the neck is checked (below).
+- **`r_T` above `ρ_f`:** a note says that the end mill cannot cut the fillet and that a larger
+  fillet would meet the mating tip, so the end mill has to be at most `ρ_f`. Nothing else is
+  checked.
+
+Access is checked in the transverse section with the tool axis in that plane: the ball touches
+each point of the tooth space (flanks, fillet and root) with its centre `r_T` off the outline,
+and the neck runs from the ball centre along the tool axis and must clear both teeth beside the
+space. The notes give how far down the flank a neck `d_N` reaches with the axis along the
+radius (3 axes with an indexing head) and with the axis tilted up to 60° either way (4th or 5th
+axis), and the largest neck that reaches the whole flank both ways. Where the ball is larger
+than a concave part of the outline, a note says that it would cut into the tooth. Example
+(default pair, `ρ_f = 0.584` mm, `r_T = 0.5` mm): `d_N = 0.8` mm reaches the whole flank both
+ways; the largest neck is 1.021 mm with a radial axis and 1.156 mm tilted; `d_N = 1.1` mm
+reaches the flank only from `d = 17.907` mm up with a radial axis, and all of it tilted.
+
+Helical pairs and a pinion with a ring gear get no check, with a note. The tool holder, the
+neck length, the step-over and the tool path follow in the next stages.
+
 ---
 
 ## Root strength `Y_F·Y_S` of every fillet method
