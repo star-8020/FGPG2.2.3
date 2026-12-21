@@ -12,7 +12,7 @@ from typing import List, Optional, Tuple, Union
 
 import numpy as np
 
-from . import gear_math, helical, outline, transformations
+from . import fillet_curvature, gear_math, helical, outline, transformations
 from . import mating_fillet as mating_fillet_generator
 from . import shaper_fillet as shaper_fillet_generator
 from .models import (Arc, GearPairParameters, ShaperCutterParameters, Spline, StructuredToothProfile)
@@ -125,6 +125,9 @@ class _RootFillet:
     mating: object = None         # pinion's mating-optimised arc
     ring_fillet: object = None    # shaper-cut ring root
     ring_mating: object = None    # mating-optimised ring root
+    # Smallest radius of curvature of the generated trochoid and the diameter
+    # there (ISO 21771-1, 10.4 and 11.4.5), or None (see fillet_curvature).
+    curvature: Optional[Tuple[float, float]] = None
 
 
 @dataclass
@@ -160,6 +163,7 @@ def _build_root_fillet(params: GearPairParameters, gear_type: str, tooth: Resolv
     base_angle, involute_start_angle = tooth.base_angle, tooth.involute_start_angle
     involute_theta_start, involute_theta_end = tooth.involute_theta_start, tooth.involute_theta_end
     mating = None
+    dense = None  # the generated fillet with n points, for its radius of curvature
 
     # An internal gear is drawn through its complement: the ring's root fillet is
     # where the complement has its tip round.  With the shaper-cutter method that
@@ -182,7 +186,7 @@ def _build_root_fillet(params: GearPairParameters, gear_type: str, tooth: Resolv
                                                   cutter.profile_shift, 0.0)
         if params.transverse:
             tip, protuberance, cutter_shift, helix = _helical_cutter(params, tooth, cutter, tip)
-        fillet = shaper_fillet_generator.generate_shaper_fillet(
+        shaper_args = dict(
             module=params.module,
             teeth=teeth_calc,
             pressure_angle_rad=base_angle,
@@ -192,9 +196,14 @@ def _build_root_fillet(params: GearPairParameters, gear_type: str, tooth: Resolv
             tip_radius=tip,
             protuberance=protuberance,
             cutter_profile_shift=cutter_shift,
-            samples=params.segmentation.root_round,
             helix_angle_rad=float(helix),
         )
+        fillet = shaper_fillet_generator.generate_shaper_fillet(
+            samples=params.segmentation.root_round,
+            dense_samples=fillet_curvature.DENSE_SAMPLES if tip > 0 else 0, **shaper_args)
+        if fillet.dense_points is not None:
+            def dense(_n, points=fillet.dense_points):
+                return points
         root1_vertices = [(float(x), float(y)) for x, y in fillet.points]
         root_end_angle = fillet.root_angle
         base_radius = 0.5 * params.module * teeth_calc * np.cos(base_angle)
@@ -213,11 +222,18 @@ def _build_root_fillet(params: GearPairParameters, gear_type: str, tooth: Resolv
         undercut_status = "OK"
     elif params.transverse:  # helical: the rack's tip round is an ellipse in this plane
         b_n, d_n, c_n = _normal_rack(params, backlash_calc, dedendum_calc, hob_edge_calc)
-        involute_theta_start, root1_vertices, root_end_angle, undercut = helical.rack_fillet(
-            params, teeth_calc, shift_calc / np.cos(np.deg2rad(params.helix_angle_deg)), b_n, d_n,
-            c_n, involute_start_angle, params.segmentation.root_round,
-            tooth.protuberance, tooth.protuberance_angle)
+        x_n = shift_calc / np.cos(np.deg2rad(params.helix_angle_deg))
+
+        def helical_fillet(n):
+            return helical.rack_fillet(params, teeth_calc, x_n, b_n, d_n, c_n, involute_start_angle,
+                                       n, tooth.protuberance, tooth.protuberance_angle)
+
+        involute_theta_start, root1_vertices, root_end_angle, undercut = helical_fillet(
+            params.segmentation.root_round)
         undercut_status = "Corrected" if undercut else "OK"
+        if c_n > 0 and tooth.protuberance == 0 and gear_spec.teeth > 0:
+            def dense(n):
+                return helical_fillet(n)[1]
     elif tooth.protuberance > 0:  # spur gear cut by a protuberance hob
         involute_theta_start, root1_vertices, root_end_angle, undercut = helical.rack_fillet(
             replace(params, transverse=True), teeth_calc, shift_calc, backlash_calc,
@@ -231,11 +247,14 @@ def _build_root_fillet(params: GearPairParameters, gear_type: str, tooth: Resolv
         )
         undercut_status = "Corrected" if undercut else "OK"
 
-        root1_vertices = rack_trochoid_root_curve(
-            params.module, teeth_calc, shift_calc, dedendum_calc, hob_edge_calc,
-            theta_end, alpha_transition, params.segmentation.root_round,
-        )
+        def rack_curve(n):
+            return rack_trochoid_root_curve(params.module, teeth_calc, shift_calc, dedendum_calc,
+                                            hob_edge_calc, theta_end, alpha_transition, n)
+
+        root1_vertices = rack_curve(params.segmentation.root_round)
         root_end_angle = alpha_transition
+        if hob_edge_calc > 0 and gear_spec.teeth > 0:
+            dense = rack_curve
 
     base_radius = 0.5 * params.module * teeth_calc * np.cos(base_angle)
     # Mating-optimised ring: its root fillet is where the complement has its tip round.
@@ -268,8 +287,11 @@ def _build_root_fillet(params: GearPairParameters, gear_type: str, tooth: Resolv
             "The root fillet reaches the tooth tip: no involute flank is left. "
             "Check the profile shift, dedendum and tip radius values."
         )
+    curvature = None
+    if dense is not None and ring_fillet is None and ring_mating is None:
+        curvature = fillet_curvature.smallest_radius(dense(fillet_curvature.DENSE_SAMPLES))
     return _RootFillet(root1_vertices, root_end_angle, involute_theta_start, involute_theta_end,
-                       undercut_status, base_radius, mating, ring_fillet, ring_mating)
+                       undercut_status, base_radius, mating, ring_fillet, ring_mating, curvature)
 
 
 def _build_flank_and_tip(params: GearPairParameters, gear_type: str, tooth: ResolvedTooth,
@@ -492,6 +514,7 @@ def generate_tooth_profile(
     if tooth.chamfer is not None:
         structured_profile.tip_chamfer_thickness = float(tooth.chamfer.tip_thickness)
     structured_profile.flank_modification = side.relief
+    structured_profile.fillet_curvature = root.curvature
     structured_profile.internal = gear_spec.teeth < 0
     structured_profile.segments = outline.pitch_chain(outline_parts, internal=gear_spec.teeth < 0)
     ring_mating, mating = root.ring_mating, root.mating

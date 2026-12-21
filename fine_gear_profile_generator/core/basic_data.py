@@ -82,6 +82,10 @@ class GearBasicData:
     involute_length: float = 0.0
     # Lead p_z of a helical gear (4.4.6), None for a spur gear.
     lead: Optional[float] = None
+    # Smallest radius of curvature of the generated root fillet (trochoid, 10.4
+    # and 11.4.5) and the diameter where it lies; None where not given.
+    fillet_curvature_min: Optional[float] = None
+    fillet_curvature_diameter: Optional[float] = None
 
     @property
     def is_internal(self) -> bool:
@@ -143,6 +147,10 @@ class GearBasicData:
             return "inf (base circle)" if value is None else f"{value:.3f}"
         out.append(f"specific sliding zeta: root {zeta(self.specific_sliding_root)}, "
                    f"tip {zeta(self.specific_sliding_tip)}")
+        if self.fillet_curvature_min is not None:
+            out.append(f"root fillet (trochoid): smallest radius of curvature "
+                       f"rho = {self.fillet_curvature_min:.4f} mm at d = "
+                       f"{self.fillet_curvature_diameter:.4f} mm")
         return out
 
     def to_dict(self) -> Dict[str, object]:
@@ -173,6 +181,8 @@ class GearBasicData:
             "roll_length_at_root_form_mm": self.roll_root_form,
             "roll_length_at_tip_form_mm": self.roll_tip_form,
             "involute_length_L_yt_mm": self.involute_length,
+            "fillet_smallest_radius_of_curvature_mm": self.fillet_curvature_min,
+            "fillet_smallest_radius_of_curvature_diameter_mm": self.fillet_curvature_diameter,
             "lead_p_z_mm": self.lead,
             "notes": list(self.notes),
         }
@@ -560,6 +570,9 @@ def pair_basic_data(
                                   / (2 * rb[i])),
             lead=float(np.pi * 2 * r_ref[i] / np.tan(beta)) if helical else None,
         )
+        curvature = getattr(profiles[i], 'fillet_curvature', None)
+        if curvature is not None:
+            gear.fillet_curvature_min, gear.fillet_curvature_diameter = curvature
         gears.append(gear)
     return PairBasicData(gear1=gears[0], gear2=gears[1], mesh=mesh)
 

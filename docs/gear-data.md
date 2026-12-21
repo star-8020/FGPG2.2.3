@@ -27,6 +27,7 @@ transverse section that is drawn, so they hold for spur and helical pairs.
 | Transverse radius of curvature (= length of roll) at A, B, C, D, E | `ρ_t` | 4.4.10, 5.5.7 |
 | Length of roll at `d_Ff` and `d_Fa`, length of the drawn involute | `L_Ff`, `L_Fa`, `L_yt` | 4.4.10, 4.4.11 |
 | Equivalent radius of curvature at B, C, D in the normal plane | `ρ_red` | 4.9, 7.4 |
+| Smallest radius of curvature of the generated root fillet (trochoid) and the diameter there | `ρ`, `d` | 10.4, 11.4.5 |
 | Transverse pitch and transverse base pitch | `p_t`, `p_bt` | 4.5 |
 | Angular backlash of each gear | `φ_j` | 5.6.6 |
 | Tip thickness with a tip chamfer | `s_aK` | 8.2.2, 9.10 |
@@ -59,6 +60,15 @@ Notes:
   normal value is `ρ_t / cos β_b` (4.9), and the equivalent radius
   `1/ρ_red = 1/ρ_1n + 1/ρ_2n` (a ring flank is concave, so its term is negative) is the radius
   Hertzian contact stress is worked out with.
+- The trochoid is the envelope of the tool's tip round, a circle or, for a helical gear, an
+  ellipse in the transverse plane whose own radius of curvature ISO gives (10.4 for a hob,
+  11.4.5 and B.5 for a pinion-type cutter). FGPG takes the radius of curvature from the
+  generated fillet itself, 201 points of the exact curve, and reports the smallest (usually at
+  the root circle). At the bottom of the fillet it is checked against Euler-Savary: the
+  curvature centre of the round, `a` below the pitch point, moves on a path of radius
+  `a²/(k + a)` with `1/k = 1/r + 1/r_0` (`k = r` for a rack), and the round's own radius
+  (`ρ_aP0`, or `r_ea²/r_eb = ρ_aP0 / cos²β` for the ellipse) is added. It is not given for a
+  sharp tool tip, a protuberance hob, a mating-optimised fillet or an internal gear.
 - The angular backlash is `φ_j = 2·j_wt / d_w` (shown in arc minutes), the same as
   `2·j_bn / (m_n·z·cos α_n)`.
 - With a tip chamfer the thin-tip note uses `s_aK`, as 9.10 asks.
