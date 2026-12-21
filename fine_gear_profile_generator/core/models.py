@@ -98,6 +98,10 @@ class StructuredToothProfile:
     # Transverse tip thickness s_aK left by a tip chamfer (ISO 21771-1, 8.2.2),
     # with a sharp chamfer corner; None without a chamfer.
     tip_chamfer_thickness: Optional[float] = None
+    # (rho, d): smallest radius of curvature of the generated root fillet
+    # (trochoid, ISO 21771-1, 10.4 and 11.4.5) and the diameter there; None for a
+    # sharp tool tip, a protuberance hob, a mating-optimised or an internal root.
+    fillet_curvature: Optional[Tuple[float, float]] = None
     # Profile modification of the flank (core.profile_relief.ProfileRelief:
     # relief, slope, crowning), None without one.
     flank_modification: Optional[object] = None

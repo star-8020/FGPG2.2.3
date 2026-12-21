@@ -30,6 +30,7 @@ deliberately undercuts the involute (pre-grind / pre-shave relief).
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Optional
 
 import numpy as np
 from scipy.optimize import brentq
@@ -54,6 +55,8 @@ class ShaperFilletResult:
         center_distance: Generating centre distance between gear and cutter.
         operating_pressure_angle: Generating pressure angle in radians.
         cutter_outside_radius: Outside radius of the cutter used.
+        dense_points: The same fillet with ``dense_samples`` points (for its
+            radius of curvature), or ``None``.
     """
 
     points: np.ndarray
@@ -64,6 +67,7 @@ class ShaperFilletResult:
     center_distance: float
     operating_pressure_angle: float
     cutter_outside_radius: float
+    dense_points: Optional[np.ndarray] = None
 
 
 class _Kinematics:
@@ -102,6 +106,7 @@ def generate_shaper_fillet(
     cutter_profile_shift: float = 0.0,
     samples: int = 30,
     helix_angle_rad: float = 0.0,
+    dense_samples: int = 0,
 ) -> ShaperFilletResult:
     """Generate the root fillet of flank 1 cut by a shaper cutter.
 
@@ -120,6 +125,8 @@ def generate_shaper_fillet(
             the tip), ``0`` for a plain cutter.
         cutter_profile_shift: Profile shift coefficient of the cutter.
         samples: Number of points of the returned fillet polyline.
+        dense_samples: When above 0, also return the fillet with that many
+            points (``dense_points``), without searching its ends again.
         helix_angle_rad: Helix angle ``beta`` of a helical gear and cutter on
             the reference circle; the other values are then transverse ones
             (``tip_radius`` and ``protuberance`` as the transverse section shows
@@ -290,6 +297,10 @@ def generate_shaper_fillet(
 
     thetas = np.linspace(theta_deep, theta_end, max(int(samples), 2))
     points = np.array([contact(t)[0] for t in thetas])
+    dense_points = None
+    if dense_samples > 0:
+        dense_points = np.array([contact(t)[0] for t in
+                                 np.linspace(theta_deep, theta_end, max(int(dense_samples), 3))])
 
     root_angle = float(np.arctan2(points[0, 1], points[0, 0]))
     soi_radius = float(np.hypot(*points[-1]))
@@ -302,6 +313,7 @@ def generate_shaper_fillet(
         center_distance=float(C),
         operating_pressure_angle=float(alpha_w),
         cutter_outside_radius=float(ra0),
+        dense_points=dense_points,
     )
 
 
