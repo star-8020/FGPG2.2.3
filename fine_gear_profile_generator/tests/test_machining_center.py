@@ -202,6 +202,18 @@ class TestToolPath(unittest.TestCase):
         np.testing.assert_allclose(values[:, 9], 0.0)
         np.testing.assert_allclose(np.linalg.norm(values[:, 11:14], axis=1), 1.0, atol=1e-5)
         self.assertIn("3+1 axes", rows[0])
+        # An entry from the face writes its levels.
+        with tempfile.TemporaryDirectory() as tmp:
+            code = fgpg_main.run_headless_mode(tmp, 'mating_optimized', None, 'm',
+                                               overrides={'tool_radius': 0.5, 'tool_scallop': 0.01,
+                                                          'tool_neck': 0.8, 'tool_entry': 'axial',
+                                                          'face_width': 4.0})
+            self.assertEqual(code, 0)
+            with open(os.path.join(tmp, 'm_gear1_toolpath.csv'), encoding='utf-8') as handle:
+                rows = handle.read().splitlines()
+        self.assertIn("entry from the face", rows[0])
+        self.assertEqual(rows[1].split(',')[:3], ['level', 'point', 'face'])
+        self.assertEqual(rows[2].split(',')[:3], ['1', '1', 'I'])
 
 
 def screw_rate(params, gear_type='driver'):
@@ -303,6 +315,59 @@ class TestSurface(unittest.TestCase):
         np.testing.assert_allclose(np.linalg.norm(path.axes, axis=1), 1.0, rtol=1e-12)
         self.assertEqual(len(path.rows()[0]), 14)
         self.assertTrue(any("follows the helix" in line for line in path.lines()))
+
+
+class TestLevels(unittest.TestCase):
+    """Passes of an entry from the face: levels (waterlines) of the ball centre."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.spur_profile = gear_core.generate_gear_pair(BASE).gear1.profile
+        cls.spur = machining3d.Space.from_elements(cls.spur_profile.elements, 18, 0.0, False,
+                                                   cls.spur_profile.tip_radius, 0.007, 2)
+        params = replace(BASE, helix_angle_deg=15.0, face_width=10.0)
+        profile = gear_core.generate_gear_pair(params).gear1.profile
+        cls.helical = machining3d.Space.from_elements(profile.elements, 18, screw_rate(params), False,
+                                                      profile.tip_radius, 0.007, 2)
+
+    def path(self, space, neck, machine='3+1', scallop=0.005):
+        setup = machining3d.ToolSetup(0.5, neck, machine, 'axial', face_width=10.0)
+        return machining3d.level_path(space, setup, scallop, machining3d.access(space, setup))
+
+    def test_spur_levels_step_down_as_on_a_wall(self):
+        # The spur space is straight along z: the scallop between levels s apart is
+        # r - sqrt(r^2 - s^2 / 4).
+        r, h = 0.5, 0.005
+        path = self.path(self.spur, 0.8)
+        self.assertAlmostEqual(path.step, 2 * np.sqrt(r * r - (r - h) ** 2), places=6)
+        self.assertEqual(len(path.depths_ii), 0)
+        self.assertAlmostEqual(path.depths_i[-1], 10.0, places=9)
+        self.assertEqual(path.uncut, 0.0)
+        rows = path.rows()
+        self.assertEqual(len(rows), path.passes * len(path.centres))
+        self.assertEqual(len(rows[0]), len(path.header))
+        _, centres, _, axes = path.level(-4.0, False)
+        np.testing.assert_allclose(centres[:, 2], -4.0)
+        np.testing.assert_allclose(self.spur.surface_distance(centres), 0.5, rtol=1e-4)
+        np.testing.assert_allclose(axes, np.tile([0.0, 0.0, 1.0], (len(axes), 1)), atol=1e-12)
+
+    def test_helical_levels(self):
+        straight = self.path(self.helical, 0.8)
+        # A straight neck reaches a little way from each face only.
+        self.assertGreater(len(straight.depths_ii), 0)
+        self.assertGreater(straight.uncut, 8.0)
+        self.assertTrue(any("middle" in line for line in straight.lines()))
+        lean = self.path(self.helical, 0.8, '5axis')
+        self.assertEqual(lean.uncut, 0.0)
+        self.assertLessEqual(lean.scallop, 0.005 * (1 + 1e-6))
+        # Every level is a run of ball centres the ball radius off the surface.
+        for z in (-0.3, -6.1):
+            _, centres, normals, axes = lean.level(z, False)
+            np.testing.assert_allclose(centres[:, 2], z)
+            np.testing.assert_allclose(self.helical.surface_distance(centres), 0.5, rtol=2e-4)
+            self.assertTrue(np.all(axes[:, 2] > 0))  # from face I the spindle is above
+        _, _, _, axes = lean.level(-9.0, True)
+        self.assertTrue(np.all(axes[:, 2] < 0))  # from face II it is below
 
 
 class TestRingGear(unittest.TestCase):

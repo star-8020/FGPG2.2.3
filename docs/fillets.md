@@ -378,8 +378,8 @@ and entry is checked on the tooth space as a surface (`core/machining3d.py`):
   over the whole profile with the neck clear, and whether that cuts the face width `b` from
   one face, from both faces (`b/2` each) or not at all. On a spur gear a neck up to the ball's
   diameter reaches any depth; on a helical gear a straight neck soon meets the flank as the
-  space turns away, and leaning the axis along the helix helps. No tool path is laid out for
-  this entry.
+  space turns away, and leaning the axis along the helix helps. With a scallop height the
+  passes are levels (see below).
 - **Holder.** With a holder diameter `d_H`, a note gives the shortest neck length that keeps
   the holder off the teeth (neighbouring teeth included) over the reached flank, with the axis
   each pass uses (radial where the neck clears it, else the widest tilt). With a neck length
@@ -393,6 +393,18 @@ and entry is checked on the tooth space as a surface (`core/machining3d.py`):
   `axis_y`, `axis_z`, a unit vector from the ball centre towards the spindle; with `3+1` and
   `3+2` it stays as given during a pass, with 4 and 5 axes it turns with the gear). The first
   line says how the passes run and the set-up.
+- **Levels (entry from the face).** With a scallop height and `axial` entry the passes are
+  levels: each is a run of the ball centre at one height round the whole space, from the top
+  of the -y flank through the root to the top of the +y flank (a waterline). The space is the
+  same at every height up to the screw motion, so every level is the first one turned by
+  `dz / p_z2` and moved `dz` along the axis. The levels are as far apart as the scallop allows:
+  the scallop is the distance from the surface of the ridge where two neighbouring levels'
+  swept balls meet, found exactly in the plane square to the run (on a spur gear it is
+  `r_T − sqrt(r_T² − s²/4)` for a step-down `s`, as on a straight wall). They go down from face I
+  as deep as the neck allows, at most `b`; the rest of the face width is cut from face II the
+  same way, and a note gives any middle band that neither face reaches. The CSV file then has
+  one row per point of each level: `level`, `point`, `face` (I or II), the contact, the ball
+  centre, the normal (all 3D) and the tool axis (towards +z from face I, towards −z from face II).
 
 Accuracy: the surface is sampled at `r_T / 40` (finer for a small scallop height), the tool
 axis in 2° steps in the transverse plane and 10°/20° steps out of it; on a helical gear the
@@ -410,12 +422,15 @@ neck for the whole flank:
 
 From the face, a neck of 0.8 mm along the gear axis reaches 0.46 mm below the face, and the
 whole face width when it may lean along the helix (`5axis`). On the spur pair the same neck
-reaches the whole face width with the axis along the gear axis.
+reaches the whole face width with the axis along the gear axis. With `h = 0.005` mm the levels
+are 0.1411 mm apart on the spur gear (72 levels over b = 10 mm) and 0.1366 mm on the helical
+gear (75 levels with `5axis`; with `3+1` the straight neck cuts 0.46 mm from each face and leaves
+the middle 9.07 mm).
 
 Not checked: the flank line modifications (crowning, end relief) of the 3D model (the surface
 is the unmodified one); the machine's own travel, the spindle and the parts of an angle head
-beyond the room given; the passes of an entry from the face; the bevel gears (issue #45, after
-ISO 23509-1).
+beyond the room given; the order of the levels and the moves between them; the bevel gears
+(issue #45, after ISO 23509-1).
 
 ---
 

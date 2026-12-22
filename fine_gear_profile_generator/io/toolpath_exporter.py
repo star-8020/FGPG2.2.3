@@ -22,7 +22,8 @@ MACHINE_TEXT = {
 def export_tool_paths(working_dir: str, result, base: str) -> List[str]:
     """Write ``<base>_gear1_toolpath.csv`` and ``<base>_gear2_toolpath.csv`` where a path exists.
 
-    One row per pass of the ball end mill.  Coordinates are those of one
+    One row per pass of the ball end mill (for an entry from the face: one
+    row per point of each level, see :class:`.machining3d.LevelPath`).  Coordinates are those of one
     tooth space at the drawn transverse section (face I, z = 0, the gear
     extending towards -z): gear centre at the origin, the space centred on
     the +x axis.  The passes go from the top of the -y flank through the root
@@ -42,15 +43,23 @@ def export_tool_paths(working_dir: str, result, base: str) -> List[str]:
         with open(file_path, "w", newline="", encoding="utf-8") as handle:
             writer = csv.writer(handle)
             omega = float(getattr(path, "omega", 0.0))
-            run = ("each pass follows the helix of its ball centre, the section turning "
-                   f"{np.rad2deg(omega):.6f} deg per mm along +z" if omega else
-                   "each pass runs along the face width (z)")
             machine = MACHINE_TEXT.get(getattr(path, "machine", "3+1"), "")
+            header = getattr(path, "header", None)
+            if header is not None:  # levels of an entry from the face
+                run = (f"entry from the face: levels {path.step:.6f} mm apart along z, each a run of the "
+                       "ball centre at one height; face I levels go down from z = 0, face II levels "
+                       f"up from z = -{path.face_width:.6f}")
+                fixed = 3
+            else:
+                run = ("each pass follows the helix of its ball centre, the section turning "
+                       f"{np.rad2deg(omega):.6f} deg per mm along +z" if omega else
+                       "each pass runs along the face width (z)")
+                header, fixed = HEADER, 1
             writer.writerow([f"# ball end mill r_T = {path.tool_radius:.6f} mm, scallop at most "
-                             f"{path.scallop_limit:.6f} mm; transverse section at face I (z = 0), "
-                             f"gear centre at the origin, tooth space centred on +x; {run}; {machine}"])
-            writer.writerow(HEADER)
+                             f"{path.scallop_limit:.6f} mm; gear centre at the origin, gear axis z, "
+                             f"face I at z = 0, tooth space centred on +x at face I; {run}; {machine}"])
+            writer.writerow(header)
             for row in path.rows():
-                writer.writerow([row[0]] + [f"{float(v):.6f}" for v in row[1:]])
+                writer.writerow(list(row[:fixed]) + [f"{float(v):.6f}" for v in row[fixed:]])
         paths.append(file_path)
     return paths

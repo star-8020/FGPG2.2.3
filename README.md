@@ -449,8 +449,8 @@ checks that.
   checked for gears with the mating-optimised fillet, spur and helical, external and ring gears,
   for the set-ups 3+1, 3+2, 4 and 5 axes and a radial entry or one from the face. The surface is
   the unmodified tooth space (no flank line modifications); the machine's travel, the spindle
-  and an angle head beyond the room given in the bore are not checked; an entry from the face
-  gets no passes; the tool path is the ball centre and tool axis per pass, not a full CAM program
+  and an angle head beyond the room given in the bore are not checked; the tool path is the ball
+  centre and tool axis per pass (per level for an entry from the face), not a full CAM program
   (see [Machining centre](docs/fillets.md#machining-centre-the-fillet-within-a-ball-end-mill-issue-41)).
 
 ## Reference

@@ -594,9 +594,8 @@ def _machining_centre(params: GearPairParameters, gear_type: str, root: "_RootFi
     if scallop <= 0:
         return
     if setup.entry != 'radial':
-        notes.append(f"{label}: the tool path is laid out for a radial entry only (issue #41).")
-        return
-    if plain:
+        path = machining3d.level_path(space, setup, scallop, found)
+    elif plain:
         old = machining.tool_path(elements, r_t, scallop, tip_radius)
         path = machining3d.from_transverse_path(old, found) if old is not None else None
     else:
