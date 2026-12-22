@@ -64,6 +64,17 @@ FALLBACK_DEFAULTS = {
     'bore_diameter': 0.0,
     'bore_diameter2': 0.0,
     'rim_diameter': None,
+    # Herringbone gears (core/model3d.py): on/off, gap in mm (0 = the helices meet),
+    # rounding of the middle zone in mm either side of the middle plane (gap 0; 0 =
+    # sharp apex) and depth of the gap below the root circle in mm (None = 0.25 m).
+    'herringbone': False,
+    'herringbone_gap': 0.0,
+    'herringbone_round': 0.0,
+    'herringbone_groove_depth': None,
+    # Middle relief of halves that meet (backlash at the middle, mm, both flanks; 0 =
+    # exact shape) and its length either side of the middle plane (None = the rounding).
+    'herringbone_relief': 0.0,
+    'herringbone_relief_length': None,
     'flank_line_modifications': None,
     # Rotational speed of gear 1 in rpm, for the mesh velocities; 0 = not given.
     'speed_n1': 0.0,
@@ -281,6 +292,12 @@ def get_default_gear_pair_parameters(config_data: Dict[str, object] | None = Non
         driver_bore_diameter=float(defaults.get('bore_diameter') or 0.0),
         driven_bore_diameter=float(defaults.get('bore_diameter2') or 0.0),
         rim_diameter=optional_float(defaults.get('rim_diameter')),
+        herringbone=parse_flag(defaults.get('herringbone', False)),
+        herringbone_gap=float(defaults.get('herringbone_gap') or 0.0),
+        herringbone_round=float(defaults.get('herringbone_round') or 0.0),
+        herringbone_groove_depth=optional_float(defaults.get('herringbone_groove_depth')),
+        herringbone_relief=float(defaults.get('herringbone_relief') or 0.0),
+        herringbone_relief_length=optional_float(defaults.get('herringbone_relief_length')),
         flank_lines=parse_flank_lines(defaults.get('flank_line_modifications')),
         speed_n1=float(defaults.get('speed_n1') or 0.0),
         torque_t1=float(defaults.get('torque_t1') or 0.0),

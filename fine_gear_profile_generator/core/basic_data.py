@@ -484,12 +484,16 @@ def pair_basic_data(
                      working_helix_angle_deg=float(np.rad2deg(beta_w)),
                      normal_pitch=float(np.pi * given.module),
                      axial_pitch=float(np.pi * given.module / np.sin(beta)))
-        width = model3d.common_face_width(given)
+        # Herringbone pairs: one helix (b_B, less its rounded middle) for the overlap
+        # and the contact lines, which both helices carry.
+        width = model3d.overlap_face_width(given)
+        helices = 2 if given.herringbone else 1
         if width > 0:
+            low, high = contact_line_sum_range(u_e - u_a, width, beta_b, p_bt)
             helix.update(overlap_roll_length=float(width * np.tan(beta_w)),
                          contact_line_max=float(min((u_e - u_a) / np.sin(beta_b),
                                                     width / np.cos(beta_b))),
-                         contact_lines_sum=contact_line_sum_range(u_e - u_a, width, beta_b, p_bt))
+                         contact_lines_sum=(helices * low, helices * high))
     if internal:
         working_depth = tips[pi] - tips[gi] + a_w
     else:

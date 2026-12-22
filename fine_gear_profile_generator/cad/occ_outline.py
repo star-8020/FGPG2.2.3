@@ -22,7 +22,7 @@ from OCP.GC import GC_MakeArcOfCircle, GC_MakeCircle  # noqa: E402
 from OCP.GeomAPI import GeomAPI_Interpolate  # noqa: E402
 from OCP.gp import gp_Ax2, gp_Circ, gp_Dir, gp_Pnt, gp_Vec  # noqa: E402
 from OCP.TColgp import TColgp_HArray1OfPnt  # noqa: E402
-from OCP.TopoDS import TopoDS_Edge, TopoDS_Face, TopoDS_Wire  # noqa: E402
+from OCP.TopoDS import TopoDS, TopoDS_Edge, TopoDS_Face, TopoDS_Wire  # noqa: E402
 
 from ..core.models import Arc, ProfileSegment  # noqa: E402
 from ..core.outline import GearOutline  # noqa: E402
@@ -40,16 +40,27 @@ def segment_edge(seg: ProfileSegment, z: float = 0.0) -> TopoDS_Edge:
 
     curve = seg.curve
     if isinstance(curve, Arc):
+        # The circle from the arc's own centre and radius (angles from +x, counter-clockwise),
+        # not through three points: those of a short arc are nearly in line, and the circle
+        # through them drifts (a 1e-5 rad arc of radius 100 mm came out 1.6 um off).
+        circle = gp_Circ(gp_Ax2(_pnt(curve.center, z), gp_Dir(0, 0, 1), gp_Dir(1, 0, 0)), float(curve.radius))
         span = curve.end_angle - curve.start_angle
         if abs(span - 2 * np.pi) < 1e-12:
-            circle = gp_Circ(gp_Ax2(_pnt(curve.center, z), gp_Dir(0, 0, 1)), float(curve.radius))
             return BRepBuilderAPI_MakeEdge(GC_MakeCircle(circle).Value()).Edge()
-        points = seg.points(3)
-        geom = GC_MakeArcOfCircle(_pnt(points[0], z), _pnt(points[1], z), _pnt(points[2], z)).Value()
-        return BRepBuilderAPI_MakeEdge(geom).Edge()
+        # The edge runs counter-clockwise from the smaller angle; flip it where the
+        # segment travels the other way (seg.points runs start -> end, reversed by seg.reverse).
+        low, high = sorted((float(curve.start_angle), float(curve.end_angle)))
+        arc = GC_MakeArcOfCircle(circle, low, high, True)
+        if not arc.IsDone():
+            raise ValueError(f"The {seg.role} arc could not be made.")
+        edge = BRepBuilderAPI_MakeEdge(arc.Value()).Edge()
+        clockwise = (span < 0) != bool(seg.reverse)
+        return TopoDS.Edge_s(edge.Reversed()) if clockwise else edge
     pts = seg.points()
     keep = np.concatenate([[True], np.hypot(*np.diff(pts, axis=0).T) > INTERPOLATION_TOLERANCE])
     pts = pts[keep]
+    if len(pts) < 2:
+        raise ValueError(f"The {seg.role} curve has fewer than two distinct points.")
     array = TColgp_HArray1OfPnt(1, len(pts))
     for i, p in enumerate(pts, 1):
         array.SetValue(i, _pnt(p, z))

@@ -1,8 +1,17 @@
 name: tests
 
+# A pull request runs once (pull_request), not twice (also push to its branch);
+# main runs on every push.
 on:
   push:
+    branches: [main]
   pull_request:
+
+# A new push to a pull request cancels its run still in progress. Each push to main
+# has a group of its own (the run id), so every run on main finishes.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
 
 jobs:
   linux:
@@ -74,9 +83,10 @@ jobs:
       - name: Test tools in the installed environment
         shell: cmd
         run: .venv\Scripts\python.exe -m pip install pytest pytest-xdist
-      - name: Tests in the installed environment (parallel, without the GUI tests)
+      # Without the solid and STEP tests: on 3.14 they run once, in their own step below.
+      - name: Tests in the installed environment (parallel, without the GUI and STEP tests)
         shell: cmd
-        run: .venv\Scripts\python.exe -m pytest -n auto -q -rs --ignore=fine_gear_profile_generator/tests/test_gui.py
+        run: .venv\Scripts\python.exe -m pytest -n auto -q -rs -m "not step" --ignore=fine_gear_profile_generator/tests/test_gui.py
       - name: GUI tests in the installed environment
         shell: cmd
         run: .venv\Scripts\python.exe -m pytest -q -rs fine_gear_profile_generator/tests/test_gui.py

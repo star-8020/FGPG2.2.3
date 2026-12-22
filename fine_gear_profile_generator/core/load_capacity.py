@@ -327,7 +327,7 @@ def pair_load_capacity(given: GearPairParameters, basic, contact,
     f_t = float(iso.tangential_force)
     m_n = float(given.module)
     eps_alpha = float(mesh.path_of_contact / mesh.base_pitch)
-    eps_beta = float(width * np.sin(np.deg2rad(given.helix_angle_deg)) / (np.pi * m_n))
+    eps_beta = float(model3d.overlap_face_width(given) * np.sin(np.deg2rad(given.helix_angle_deg)) / (np.pi * m_n))
     eps_gamma = eps_alpha + eps_beta
     c_gamma = float(relief.mesh_stiffness)
 
@@ -377,7 +377,7 @@ def pair_load_capacity(given: GearPairParameters, basic, contact,
     k_f = k_a.value * k_v.value * k_fb.value * k_fa.value
     z_other = report.factors["Z_L Z_v Z_R Z_W Z_X"].value
     y_other = report.factors["Y_delta_relT Y_R_relT Y_X"].value
-    common = model3d.common_face_width(given)
+    common = model3d.loaded_face_width(given)
     for index, gear_type in enumerate(('driver', 'driven')):
         g = GearRating(gear=index + 1)
         g.contact_life_factor = report.factors[f"Z_NT{index + 1}"].value
@@ -406,7 +406,7 @@ def pair_load_capacity(given: GearPairParameters, basic, contact,
             reason = getattr(strength, 'note', None) or "Y_F, Y_S not estimated"
             g.notes.append(f"no root rating: {reason}")
         else:
-            own = given.gear_face_width(gear_type) or common
+            own = model3d.loaded_face_width(given, gear_type) or common
             g.root_face_width = float(min(own, common + 2 * m_n))
             g.form_factor = float(strength.form_factor)
             g.stress_correction = float(strength.stress_correction)

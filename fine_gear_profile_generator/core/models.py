@@ -878,6 +878,26 @@ class GearPairParameters:
     driver_bore_diameter: float = 0.0
     driven_bore_diameter: float = 0.0
     rim_diameter: Optional[float] = None
+    # Herringbone (double helical) gears, for the 3D model (see core.model3d):
+    # each gear is two helical halves of opposite hand, mirror images of each
+    # other about the middle plane of its face width.  ``face_width`` is then the
+    # total width B (ISO 6336-1) including the gap; each helix is b_B = (B - gap) / 2
+    # wide.  gap > 0: a groove (for the hob's run-out) of that width in the
+    # middle, cut ``herringbone_groove_depth`` mm below the root circle (None =
+    # 0.25 m_n, FGPG's choice).  gap = 0: the halves meet in the middle; the
+    # helix turns back along a smooth curve over ``herringbone_round`` mm either
+    # side of the middle plane (0 = a sharp apex).  Off by default.
+    herringbone: bool = False
+    herringbone_gap: float = 0.0
+    herringbone_round: float = 0.0
+    herringbone_groove_depth: Optional[float] = None
+    # Backlash at the middle of a herringbone pair without a gap: both flanks of both
+    # gears are relieved by ``herringbone_relief`` mm (normal to the involute in the
+    # transverse plane) at the middle plane, falling smoothly to 0 at
+    # ``herringbone_relief_length`` mm either side of it (None = the rounding).  0
+    # (the default): the exact shape, in contact up to the middle.
+    herringbone_relief: float = 0.0
+    herringbone_relief_length: Optional[float] = None
     # Flank line modifications and twist of each flank (ISO 21771-1, 8.4, 8.5.3),
     # {'gear1' | 'gear2': {'left' | 'right': FlankLineModification}}; for the 3D model.
     flank_lines: Dict[str, Dict[str, FlankLineModification]] = field(default_factory=dict)
@@ -1090,9 +1110,11 @@ class GearPairParameters:
                 isinstance(f, FlankLineModification)
                 for sides in self.flank_lines.values() for f in sides.values()):
             self.flank_lines = parse_flank_lines(self.flank_lines)
+        self._check_herringbone()
         for gear_type, label in (("driver", "Gear 1"), ("driven", "Gear 2")):
             for side in FLANK_SIDES:
-                self.flank_line(gear_type, side).check(self.gear_face_width(gear_type),
+                # A herringbone gear's flank line modifications are those of one helix.
+                self.flank_line(gear_type, side).check(self.flank_line_width(gear_type),
                                                        f"{label} {side} flank")
         if not self.speed_n1 >= 0:
             raise ValueError(f"Speed n1 must not be negative (got {self.speed_n1:g}; 0 = not given).")
@@ -1128,6 +1150,80 @@ class GearPairParameters:
                 f"Unknown root fillet method '{self.root_fillet_method}'. "
                 f"Expected one of {', '.join(FILLET_METHODS)}."
             )
+
+    def _check_herringbone(self) -> None:
+        """Raise ``ValueError`` when the herringbone inputs do not fit together."""
+
+        for label, value in (("Herringbone gap", self.herringbone_gap),
+                             ("Herringbone rounding", self.herringbone_round)):
+            if not value >= 0:
+                raise ValueError(f"{label} must not be negative (got {value:g} mm).")
+        if not self.herringbone_relief >= 0:
+            raise ValueError(f"Herringbone middle relief must not be negative (got {self.herringbone_relief:g} mm).")
+        if self.herringbone_relief_length is not None and not self.herringbone_relief_length > 0:
+            raise ValueError(f"Herringbone relief length must be positive (got {self.herringbone_relief_length:g} "
+                             "mm); leave it blank to use the rounding.")
+        if self.herringbone_groove_depth is not None and not self.herringbone_groove_depth >= 0:
+            raise ValueError(f"Herringbone groove depth must not be negative "
+                             f"(got {self.herringbone_groove_depth:g} mm); leave it blank for the default.")
+        if not self.herringbone:
+            return
+        if not self.helix_angle_deg > 0:
+            raise ValueError("A herringbone gear needs a helix angle.")
+        if self.herringbone_gap > 0 and self.herringbone_round > 0:
+            raise ValueError("The herringbone rounding is for halves that meet in the middle (gap 0); "
+                             "with a gap, leave the rounding at 0.")
+        if self.herringbone_relief > 0:
+            if self.herringbone_gap > 0:
+                raise ValueError("The herringbone middle relief is for halves that meet in the middle (gap 0).")
+            if not self.herringbone_relief_zone > 0:
+                raise ValueError("The herringbone middle relief needs its length (or a rounding).")
+        if any(self.flank_line(g, side).triangular_tip or self.flank_line(g, side).triangular_root
+               for g in ("driver", "driven") for side in FLANK_SIDES):
+            raise ValueError("Triangular end reliefs are not made for herringbone gears yet.")
+        widths = {g: self.gear_face_width(g) for g in ("driver", "driven")}
+        for gear_type, label in (("driver", "Gear 1"), ("driven", "Gear 2")):
+            width = widths[gear_type]
+            if not width > 0:
+                continue
+            half = self.herringbone_half_width(gear_type)
+            if not half > 0:
+                raise ValueError(f"The herringbone gap {self.herringbone_gap:g} mm leaves no teeth on "
+                                 f"{label.lower()} (face width {width:g} mm).")
+            if self.herringbone_relief > 0 and self.herringbone_relief_zone > half + 1e-12:
+                raise ValueError(f"The herringbone relief length {self.herringbone_relief_zone:g} mm must not "
+                                 f"exceed the width of one helix b_B = {half:g} mm of {label.lower()}.")
+            if self.herringbone_round > half + 1e-12:
+                raise ValueError(f"The herringbone rounding {self.herringbone_round:g} mm must not exceed "
+                                 f"the width of one helix b_B = {half:g} mm of {label.lower()}.")
+        if widths["driver"] > 0 and widths["driven"] > 0:
+            # The two halves of each gear mesh only when the middle planes coincide.
+            offset = 0.5 * (widths["driver"] - widths["driven"])
+            if abs(self.axial_offset - offset) > 1e-9:
+                raise ValueError(f"The middle planes of herringbone gears must coincide: with face widths "
+                                 f"{widths['driver']:g} and {widths['driven']:g} mm the axial offset of "
+                                 f"gear 2 is {offset:g} mm (got {self.axial_offset:g}).")
+
+    @property
+    def herringbone_relief_zone(self) -> float:
+        """Length (mm) either side of the middle plane over which the middle relief acts."""
+
+        if self.herringbone_relief_length is not None:
+            return float(self.herringbone_relief_length)
+        return float(self.herringbone_round)
+
+    def flank_line_width(self, gear_type: str) -> float:
+        """Face width (mm) over which the flank line modifications of a gear are given:
+        its face width, or one helix b_B of a herringbone gear (mirrored to the other)."""
+
+        if self.herringbone and self.gear_face_width(gear_type) > 0:
+            return self.herringbone_half_width(gear_type)
+        return self.gear_face_width(gear_type)
+
+    def herringbone_half_width(self, gear_type: str) -> float:
+        """Width b_B (mm) of one helix of a herringbone gear: (B - gap) / 2."""
+
+        return 0.5 * (self.gear_face_width(gear_type) - float(self.herringbone_gap))
 
     def material(self, gear_type: str) -> Tuple[float, float]:
         """Modulus of elasticity (MPa) and Poisson's ratio of ``'driver'`` or ``'driven'``."""
@@ -1345,6 +1441,12 @@ class GearPairParameters:
             "BORE": self.driver_bore_diameter,
             "BORE2": self.driven_bore_diameter,
             "RIM_DIAMETER": self.rim_diameter,
+            "HERRINGBONE": self.herringbone,
+            "HB_GAP": self.herringbone_gap,
+            "HB_ROUND": self.herringbone_round,
+            "HB_GROOVE_DEPTH": self.herringbone_groove_depth,
+            "HB_RELIEF": self.herringbone_relief,
+            "HB_RELIEF_LENGTH": self.herringbone_relief_length,
             "FLANK_LINES": self.flank_lines_dict(),
             "N1": self.speed_n1,
             "T1": self.torque_t1,
@@ -1433,6 +1535,12 @@ class GearPairParameters:
             driver_bore_diameter=float(params.get("BORE") or 0.0),
             driven_bore_diameter=float(params.get("BORE2") or 0.0),
             rim_diameter=optional_float(params.get("RIM_DIAMETER")),
+            herringbone=parse_flag(params.get("HERRINGBONE", False)),
+            herringbone_gap=float(params.get("HB_GAP") or 0.0),
+            herringbone_round=float(params.get("HB_ROUND") or 0.0),
+            herringbone_groove_depth=optional_float(params.get("HB_GROOVE_DEPTH")),
+            herringbone_relief=float(params.get("HB_RELIEF") or 0.0),
+            herringbone_relief_length=optional_float(params.get("HB_RELIEF_LENGTH")),
             flank_lines=parse_flank_lines(params.get("FLANK_LINES")),
             speed_n1=float(params.get("N1") or 0.0),
             torque_t1=float(params.get("T1") or 0.0),

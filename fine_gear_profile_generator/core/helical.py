@@ -490,7 +490,7 @@ def virtual_rack_flank(params: GearPairParameters, teeth: float, shift: float, b
 
     m_n, alpha_n, _ = normal_values(params)
     spur = replace(params, module=m_n, pressure_angle_deg=float(np.rad2deg(alpha_n)),
-                   helix_angle_deg=0.0, transverse=True)
+                   helix_angle_deg=0.0, herringbone=False, transverse=True)
     r = m_n * teeth / 2
     rb = r * np.cos(alpha_n)
     thickness = m_n * (np.pi / 2 + 2 * shift * np.tan(alpha_n)) - backlash * m_n / np.cos(alpha_n)

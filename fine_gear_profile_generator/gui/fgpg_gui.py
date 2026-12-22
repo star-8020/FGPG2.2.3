@@ -15,7 +15,7 @@ try:
 except ImportError:
     PIL_AVAILABLE = False
 
-from ..core import gear_core, inspection, segmentation
+from ..core import gear_core, inspection, model3d, segmentation
 from ..core.models import (DEFAULT_MATING_ALLOWANCE, FILLET_METHODS, HELIX_HANDS, RATING_FIELDS,
                            TOOL_ENTRIES, TOOL_MACHINES,
                            GearPairParameters, GearSpec, SegmentationSettings, optional_float, parse_flag,
@@ -70,7 +70,16 @@ _ADVANCED_PLACE_KEYS = ("hob_protuberance_angle", "tip_chamfer_angle", "tip_reli
                         "elastic_modulus_e", "poisson_ratio_nu")
 
 # On/off settings shown as check boxes ('on' / 'off' in the variables).
-CHECKBOX_KEYS = ("tip_shortening", "dxf_reference", "dxf_sections", "step_output")
+CHECKBOX_KEYS = ("tip_shortening", "dxf_reference", "dxf_sections", "step_output", "herringbone")
+
+# Herringbone gears (core.model3d): a folded section of the gear 1 frame, for the pair.
+HERRINGBONE_FIELDS = [
+    ("herringbone_gap", "Herringbone Gap", "[mm] (0 = halves meet)"),
+    ("herringbone_round", "Middle Rounding, L", "[mm] either side (gap 0; 0 = sharp)"),
+    ("herringbone_groove_depth", "Gap Depth", "[mm] below root (blank = 0.25 m)"),
+    ("herringbone_relief", "Middle Relief, C", "[mm] both flanks (gap 0; 0 = none)"),
+    ("herringbone_relief_length", "Middle Relief Length", "[mm] either side (blank = L)"),
+]
 
 
 MATING_FIELDS = [
@@ -383,6 +392,19 @@ class GearApp(tk.Tk):
         self._add_advanced_section(frame, row_index + 1, advanced,
                                    "Tolerances, hob and profile modifications")
         self._add_flank_line_section(frame, row_index + 2 + len(advanced), "gear1")
+        self._add_herringbone_section(frame, row_index + 4 + len(advanced) + len(FLANK_LINE_FIELDS))
+
+    def _add_herringbone_section(self, frame: ttk.Frame, row: int) -> None:
+        """Folded section of the herringbone inputs (both gears): on/off, gap, rounding."""
+
+        var = tk.StringVar(value='on' if parse_flag(self.defaults.get('herringbone')) else 'off')
+        self.vars['herringbone'] = var
+        check = ttk.Checkbutton(frame, text="Herringbone (two helices of opposite hand)", variable=var,
+                                onvalue='on', offvalue='off')
+        check.grid(row=row + 1 + len(HERRINGBONE_FIELDS), column=0, columnspan=3, sticky="w", pady=2)
+        section = self._add_advanced_section(frame, row, HERRINGBONE_FIELDS, "Herringbone, 3D",
+                                             extra_widgets=[check])
+        section['keys'].append('herringbone')
 
     def _add_advanced_section(self, frame: ttk.Frame, row: int, fields, title: str,
                               extra_widgets=()) -> dict:
@@ -470,6 +492,10 @@ class GearApp(tk.Tk):
         defaults = getattr(self, '_default_inputs', {})
         for key in section['keys']:
             text = self.vars[key].get().strip()
+            if key in CHECKBOX_KEYS:
+                if text == 'on':
+                    return True
+                continue
             if text != str(defaults.get(key, text)).strip():
                 return True
             if not text or key.rstrip('2') in _ADVANCED_PLACE_KEYS:
@@ -841,6 +867,12 @@ class GearApp(tk.Tk):
                 driver_bore_diameter=float(self.vars['bore_diameter'].get() or 0),
                 driven_bore_diameter=float(self.vars['bore_diameter2'].get() or 0),
                 rim_diameter=optional_float(self.vars['rim_diameter'].get()),
+                herringbone=parse_flag(self.vars['herringbone'].get()),
+                herringbone_gap=float(self.vars['herringbone_gap'].get() or 0),
+                herringbone_round=float(self.vars['herringbone_round'].get() or 0),
+                herringbone_groove_depth=optional_float(self.vars['herringbone_groove_depth'].get()),
+                herringbone_relief=float(self.vars['herringbone_relief'].get() or 0),
+                herringbone_relief_length=optional_float(self.vars['herringbone_relief_length'].get()),
                 flank_lines=parse_flank_lines(self.flank_line_inputs()),
                 speed_n1=float(self.vars['speed_n1'].get() or 0),
                 torque_t1=float(self.vars['torque_t1'].get() or 0),
@@ -1023,6 +1055,7 @@ class GearApp(tk.Tk):
                 lines += [f"\u2139 Contact stress: {line}" for line in result.contact.lines()]
             if result.rating is not None:
                 lines += [f"\u2139 Load capacity: {line}" for line in result.rating.lines()]
+            lines += [f"\u2139 {line}" for line in model3d.herringbone_lines(params, result)]
             for label, gear in (("Gear 1", gear1), ("Gear 2", gear2)):
                 if gear.fillet_info is not None:
                     lines += [f"\u2139 {label} fillet: {line}" for line in gear.fillet_info.lines(params.module)]
