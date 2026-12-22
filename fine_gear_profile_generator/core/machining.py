@@ -10,7 +10,8 @@ axis.  The space can be cut where the neck clears every point of the outline
 Stage 2 checks this in the transverse section of a spur gear, with the tool
 axis in that plane: along the radius through the ball centre (a 3-axis
 machine with an indexing head), and tilted up to ``TILT_LIMIT`` either way
-(a 4th or 5th axis).  The tool holder and the neck length are not checked.
+(a 4th or 5th axis).  Helical gears, ring gears, other machine set-ups, an
+entry from the face and the tool holder are checked in :mod:`.machining3d`.
 Conventions are those of :mod:`.geometry_generator`: the tooth space is
 centred on the +x axis.
 """

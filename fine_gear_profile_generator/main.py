@@ -19,7 +19,8 @@ from typing import Optional
 
 from . import cad
 from .core import gear_core, inspection
-from .core.models import FILLET_METHODS, HELIX_HANDS, RATING_FIELDS, ShaperCutterParameters
+from .core.models import (FILLET_METHODS, HELIX_HANDS, RATING_FIELDS, TOOL_ENTRIES, TOOL_MACHINES,
+                          ShaperCutterParameters)
 from .io import dxf_exporter, image_exporter, step_exporter, toolpath_exporter
 from .utils import config_manager, output_naming
 
@@ -121,6 +122,10 @@ FIELD_OVERRIDES = (
     ('mating_tool_radius', 'tool_radius'),
     ('mating_tool_neck', 'tool_neck'),
     ('mating_tool_scallop', 'tool_scallop'),
+    ('mating_tool_machine', 'tool_machine'),
+    ('mating_tool_entry', 'tool_entry'),
+    ('mating_tool_holder', 'tool_holder'),
+    ('mating_tool_length', 'tool_length'),
 )
 # (ShaperCutterParameters field, override name).
 CUTTER_OVERRIDES = (
@@ -481,6 +486,18 @@ def main(argv: Optional[list[str]] = None) -> None:
                         help='Headless: largest scallop height (mm) between the end mill passes; '
                              'writes the tool path as <name>_gear1_toolpath.csv and '
                              '<name>_gear2_toolpath.csv (issue #41).')
+    parser.add_argument('--tool-machine', choices=TOOL_MACHINES,
+                        help='Headless: machine set-up of the end mill (issue #41): 3+1 (default), '
+                             '3+2, 4axis or 5axis.')
+    parser.add_argument('--tool-entry', choices=TOOL_ENTRIES,
+                        help='Headless: direction of entry of the end mill: radial (default; a ring '
+                             'gear from the bore with an angle head) or axial (from the face).')
+    parser.add_argument('--tool-holder', type=float,
+                        help='Headless: tool holder diameter (mm) checked against the teeth '
+                             '(0 = not checked).')
+    parser.add_argument('--tool-length', type=float,
+                        help='Headless: neck length (mm) from the ball centre to the holder '
+                             '(0 = not checked).')
     parser.add_argument('--fillet-method', choices=FILLET_METHODS,
                         help='Headless: root fillet method (overrides config.json).')
     parser.add_argument('--fillet-method-2', choices=FILLET_METHODS,
@@ -563,6 +580,8 @@ def main(argv: Optional[list[str]] = None) -> None:
                      'e': args.e, 'mating_allowance': args.mating_allowance,
                      'tool_radius': args.tool_radius, 'tool_neck': args.tool_neck,
                      'tool_scallop': args.tool_scallop,
+                     'tool_machine': args.tool_machine, 'tool_entry': args.tool_entry,
+                     'tool_holder': args.tool_holder, 'tool_length': args.tool_length,
                      'fillet_method_2': args.fillet_method_2,
                      'cutter_tip_radius': args.cutter_tip_radius,
                      'cutter_protuberance': args.cutter_protuberance,

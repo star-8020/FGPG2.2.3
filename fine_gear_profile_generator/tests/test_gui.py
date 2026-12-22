@@ -75,6 +75,9 @@ class TestGearAppGui(unittest.TestCase):
         self.assertIn("Gear 1 fillet: rho_f", self.app.warning_var.get())
         # Ball end mill of the machining-centre mode (issue #41), shown with the method.
         self.assertTrue(self.app.mating_tool_widgets[1].grid_info())
+        self.assertTrue(self.app.mating_machine_widgets[1].grid_info())
+        self.assertEqual(self.app.vars['mating_tool_machine'].get(), '3+1')
+        self.assertEqual(self.app.vars['mating_tool_entry'].get(), 'radial')
         self.assertEqual(self.app.vars['mating_tool_radius'].get(), '0.0')
         self.app.vars['mating_tool_radius'].set('0.7')
         self.app.run_calculation()
@@ -84,6 +87,7 @@ class TestGearAppGui(unittest.TestCase):
         self.app.vars['root_fillet_method'].set('rack_trochoid')
         self.app._toggle_shaper_widgets()
         self.assertFalse(self.app.mating_tool_widgets[1].grid_info())
+        self.assertFalse(self.app.mating_length_widgets[1].grid_info())
         self.assertEqual(self.app.vars['contact_ratio_drawn'].get(), "1.4784")
         self.app.vars['mating_allowance'].set('-1')
         self.app.run_calculation()

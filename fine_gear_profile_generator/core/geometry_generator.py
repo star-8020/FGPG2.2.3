@@ -12,7 +12,7 @@ from typing import List, Optional, Tuple, Union
 
 import numpy as np
 
-from . import fillet_curvature, gear_math, helical, machining, outline, transformations
+from . import fillet_curvature, gear_math, helical, machining, machining3d, model3d, outline, transformations
 from . import mating_fillet as mating_fillet_generator
 from . import shaper_fillet as shaper_fillet_generator
 from .models import (Arc, GearPairParameters, ShaperCutterParameters, Spline, StructuredToothProfile)
@@ -246,8 +246,6 @@ def _build_root_fillet(params: GearPairParameters, gear_type: str, tooth: Resolv
         elif mating.tool_radius > 0:
             notes.append(f"{label}: the fillet (rho_f = {mating.radius:.4f} mm) fits the end mill "
                          f"r_T = {mating.tool_radius:.4f} mm (issue #41).")
-        elif params.mating_tool_radius > 0:
-            notes.append(f"{label}: the end mill radius is applied to external spur pairs only.")
     elif params.transverse:  # helical: the rack's tip round is an ellipse in this plane
         b_n, d_n, c_n = _normal_rack(params, backlash_calc, dedendum_calc, hob_edge_calc)
         x_n = shift_calc / np.cos(np.deg2rad(params.helix_angle_deg))
@@ -513,6 +511,101 @@ def _assemble_tooth_elements(params: GearPairParameters, tooth: ResolvedTooth, r
     return [el for el in side2 + side1 if el is not None], outline_parts
 
 
+def _screw_rate(params: GearPairParameters, gear_type: str) -> float:
+    """Turn of the transverse section per unit height (rad/mm) along +z, 0 for a spur gear.
+
+    The section at ``z`` is the drawn one turned by ``z / p_z2`` (see
+    :func:`.model3d.section_turn`); ``params`` are the transverse section's.
+    """
+    hand = model3d.helix_hand(params, gear_type)
+    if hand is None:
+        return 0.0
+    gear_spec = params.driven if gear_type == 'driven' else params.driver
+    radius = 0.5 * params.module * abs(gear_spec.teeth)  # transverse reference radius
+    rate = float(np.tan(np.deg2rad(params.helix_angle_deg)) / radius)
+    return rate if hand == 'right' else -rate
+
+
+def _machining_centre(params: GearPairParameters, gear_type: str, root: "_RootFillet",
+                      side: "_FlankAndTip", elements, profile: StructuredToothProfile,
+                      notes: List[str]) -> None:
+    """Machining-centre mode (issue #41): the end mill's fit, access and passes.
+
+    An external spur gear against an external mate keeps the transverse
+    check of :mod:`.machining` (the set-ups 3+1 and 4 axes with a radial entry
+    are the same for it); every other gear, set-up and entry is checked on
+    the tooth space as a surface (:mod:`.machining3d`).
+    """
+    r_t = float(params.mating_tool_radius)
+    fillet = root.mating if root.mating is not None else root.ring_mating
+    if r_t <= 0 or fillet is None:
+        return
+    label = "Gear 1" if gear_type == 'driver' else "Gear 2"
+    gear_spec = params.driven if gear_type == 'driven' else params.driver
+    internal = gear_spec.teeth < 0
+    teeth = abs(int(gear_spec.teeth))
+    omega = _screw_rate(params, gear_type)
+    setup = machining3d.ToolSetup(
+        radius=r_t, neck=float(params.mating_tool_neck or 2 * r_t), machine=params.mating_tool_machine,
+        entry=params.mating_tool_entry, holder=float(params.mating_tool_holder),
+        length=float(params.mating_tool_length), face_width=float(params.gear_face_width(gear_type)))
+    transverse = root.mating is not None and root.mating.tool_radius > 0  # external spur pair
+    if transverse and root.mating.tool_too_large:
+        return  # the note is made with the fillet
+    scallop = float(params.mating_tool_scallop)
+    step = r_t / 40.0
+    if scallop > 0:
+        step = max(min(step, float(np.sqrt(8.0 * r_t * scallop)) / 20.0), 1e-5)
+    tip_radius = float(side.tip_radius)
+    pitch = 2 * np.pi * tip_radius / teeth
+    copies = int(min(max(1, np.ceil((0.5 * setup.holder + 2 * max(r_t, setup.neck)) / pitch) + 1), teeth // 2))
+    space = machining3d.Space.from_elements(elements, teeth, omega, internal, tip_radius, step, copies)
+    if space is None:
+        return
+    helical_text = " of the helical fillet surface" if omega != 0 else ""
+    if not transverse:
+        largest = float(fillet.radius) if omega == 0 else space.largest_ball(1.5 * float(fillet.radius))
+        if r_t > largest * (1 + 1e-9):
+            notes.append(
+                f"{label}: the end mill r_T = {r_t:.4f} mm is larger than the largest ball that cuts "
+                f"the fillet{helical_text} ({largest:.4f} mm; rho_f = {fillet.radius:.4f} mm in the "
+                "transverse section) and cannot cut it; a larger fillet would meet the mating tip, "
+                "so use an end mill of at most that size (issue #41).")
+            return
+        largest_text = f", largest ball {largest:.4f} mm{helical_text}" if omega != 0 else ""
+        notes.append(f"{label}: the fillet (rho_f = {fillet.radius:.4f} mm{largest_text}) fits the "
+                     f"end mill r_T = {r_t:.4f} mm (issue #41).")
+    plain = transverse and setup.machine in ('3+1', '4axis') and setup.entry == 'radial'
+    found = machining3d.access(space, setup)
+    if plain:
+        access = machining.tool_access(elements, r_t, setup.neck, root.mating.root_radius, tip_radius)
+        if access is not None:
+            profile.tool_access = access
+            if setup.machine == '4axis':
+                notes.append(f"{label}: simultaneous 4 axes: a spur gear's space is the same along the "
+                             "face width, so the end mill reaches it as with 3+1 axes (issue #41).")
+            notes.extend(f"{label}: {line} (issue #41)." for line in access.lines())
+        if found is not None:
+            notes.extend(f"{label}: {line} (issue #41)." for line in found.lines()
+                         if line.startswith(("holder", "inside the bore")))
+    elif found is not None:
+        profile.tool_access = found
+        notes.extend(f"{label}: {line} (issue #41)." for line in found.lines())
+    if scallop <= 0:
+        return
+    if setup.entry != 'radial':
+        notes.append(f"{label}: the tool path is laid out for a radial entry only (issue #41).")
+        return
+    if plain:
+        old = machining.tool_path(elements, r_t, scallop, tip_radius)
+        path = machining3d.from_transverse_path(old, found) if old is not None else None
+    else:
+        path = machining3d.tool_path(space, setup, scallop, found)
+    if path is not None:
+        profile.tool_path = path
+        notes.extend(f"{label}: {line} (issue #41)." for line in path.lines())
+
+
 def generate_tooth_profile(
     params: GearPairParameters, gear_type: str
 ) -> Tuple[StructuredToothProfile, float, float, float, str]:
@@ -551,22 +644,7 @@ def generate_tooth_profile(
         structured_profile.tip_chamfer_thickness = float(tooth.chamfer.tip_thickness)
     structured_profile.flank_modification = side.relief
     structured_profile.fillet_curvature = root.curvature
-    if root.mating is not None and root.mating.tool_radius > 0 and not root.mating.tool_too_large:
-        # Machining centre (issue #41, stage 2): access of the end mill's neck.
-        tool = root.mating.tool_radius
-        neck = params.mating_tool_neck or 2 * tool
-        access = machining.tool_access(elements, tool, neck, root.mating.root_radius,
-                                       side.tip_radius)
-        if access is not None:
-            structured_profile.tool_access = access
-            label = "Gear 1" if gear_type == 'driver' else "Gear 2"
-            notes.extend(f"{label}: {line} (issue #41)." for line in access.lines())
-        if params.mating_tool_scallop > 0:
-            path = machining.tool_path(elements, tool, params.mating_tool_scallop, side.tip_radius)
-            if path is not None:
-                structured_profile.tool_path = path
-                label = "Gear 1" if gear_type == 'driver' else "Gear 2"
-                notes.extend(f"{label}: {line} (issue #41)." for line in path.lines())
+    _machining_centre(params, gear_type, root, side, elements, structured_profile, notes)
     structured_profile.internal = gear_spec.teeth < 0
     structured_profile.segments = outline.pitch_chain(outline_parts, internal=gear_spec.teeth < 0)
     ring_mating, mating = root.ring_mating, root.mating

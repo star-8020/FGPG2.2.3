@@ -273,7 +273,9 @@ Helical pair (as the default pair, `β = 20°`, all values normal):
 
 On a machining centre (hard milling) no rack or pinion cutter sets the root, so the
 mating-optimised fillet can be cut as it is, as long as a ball end mill fits it and reaches it.
-Two inputs, for an external spur pair (GUI rows under the mating gear, shown with this method):
+Two inputs (GUI rows under the mating gear, shown with this method). This part describes an
+external spur pair; helical gears, ring gears, machine set-ups, the direction of entry and the
+tool holder follow in [Machine set-ups, entry and holder](#machine-set-ups-entry-and-holder-helical-and-ring-gears).
 
 - `mating_tool_radius` (mm; GUI *End Mill Radius, r_T*; headless `--tool-radius`; 0 = not
   checked, the default): the radius of the ball.
@@ -319,8 +321,101 @@ the transverse section with the gear centre at the origin and the tooth space ce
 Example (default pair, `r_T = 0.5` mm): `h = 0.01` mm takes 27 passes per space, `h = 0.002` mm
 59 passes with step-overs of 0.030 to 0.234 mm.
 
-Helical pairs and a pinion with a ring gear get no check, with a note. The tool holder, the
-neck length and the bevel gears (issue #45) follow later.
+#### Machine set-ups, entry and holder (helical and ring gears)
+
+Four more inputs (GUI rows under the end mill; headless options in brackets):
+
+- `mating_tool_machine` (`--tool-machine`): the machine set-up, `3+1` (the default), `3+2`,
+  `4axis` or `5axis`.
+- `mating_tool_entry` (`--tool-entry`): the direction the tool comes in, `radial` (the
+  default) or `axial`.
+- `mating_tool_holder` (mm, `--tool-holder`; 0 = not checked): the diameter of the tool holder.
+- `mating_tool_length` (mm, `--tool-length`; 0 = not checked): the neck length, from the ball
+  centre to the holder.
+
+With the defaults an external spur pair is checked exactly as above. Every other gear, set-up
+and entry is checked on the tooth space as a surface (`core/machining3d.py`):
+
+- **The space as a surface.** The gear axis is z and face I is at z = 0 (as in the 3D model).
+  The transverse section at height z is the drawn section turned by `z / p_z2`, `p_z2` being
+  the signed reduced lead (ISO 21771-1, E.1, E.2; 0 turn for a spur gear). The space is
+  therefore the same all along the face width, up to that screw motion, and one section
+  carries every result. The two flanks are each other's image under a half turn about the
+  space axis, so only the +y flank is computed.
+- **Fit.** The ball touches each point of the flank, fillet and root with its centre `r_T`
+  off it along the surface normal, which on a helical gear leans out of the transverse plane.
+  It cuts there without a gouge when its centre is at least `r_T` from the whole surface. The
+  largest such ball is the fillet radius in the transverse section for a spur gear (and for a
+  ring gear), and smaller on a helical gear. A note gives it (`largest ball ... of the helical
+  fillet surface`). A larger end mill gets the note that it cannot cut the fillet, and nothing
+  else is checked.
+- **Machine set-ups** (FGPG's convention; the tool axis may tilt up to 60° from the radial
+  direction):
+  - `3+1`: a rotary axis along the gear axis is set before each pass and stands still during
+    it; the spindle is square to the gear axis, so the tool axis lies in a transverse plane,
+    along the radius or tilted in that plane. On a helical gear the ball follows the helix with
+    the linear axes and the space turns under the fixed tool axis by `b / p_z2` over the face
+    width `b`. The axis is set for the middle of the face, and the neck must clear the whole
+    turn (the note gives it). Without a face width one section is checked, with a note.
+  - `3+2`: two rotary axes are set before each pass (positional 5 axes): the tool axis may also
+    lean out of the transverse plane; as with `3+1` the space of a helical gear turns under it.
+  - `4axis`: the rotary axis turns with the pass (simultaneous 4 axes), so the tool axis keeps
+    its place relative to the space; it lies in the transverse plane.
+  - `5axis`: as `4axis`, and the tool axis may also lean out of the transverse plane.
+
+  On a spur gear the space does not turn, so `3+1` and `4axis` give the same access, and
+  leaning out of the transverse plane does not widen a straight space.
+- **Radial entry.** For an external gear the tool comes from outside the tip circle. For a
+  ring gear it comes from the bore and points outwards, which needs an angle head; a note
+  gives the room for the neck, the holder and the head along the tool axis, from the ball
+  centre to the tip circle on the far side of the bore. The notes give how far down (for a
+  ring: how far out) the flank the neck `d_N` reaches with the reference axis (radial, set for
+  the middle of the face with a fixed axis) and with the axis tilted as the set-up allows, and
+  the largest neck for the whole flank both ways.
+- **Entry from the face (`axial`).** The tool axis runs along the gear axis (with `3+2` and
+  5 axes it may also lean, up to 60°, as far as helps; a 3+2 axis is set again for each level,
+  which is a pass of its own). A note gives how deep the ball centre can go below the face
+  over the whole profile with the neck clear, and whether that cuts the face width `b` from
+  one face, from both faces (`b/2` each) or not at all. On a spur gear a neck up to the ball's
+  diameter reaches any depth; on a helical gear a straight neck soon meets the flank as the
+  space turns away, and leaning the axis along the helix helps. No tool path is laid out for
+  this entry.
+- **Holder.** With a holder diameter `d_H`, a note gives the shortest neck length that keeps
+  the holder off the teeth (neighbouring teeth included) over the reached flank, with the axis
+  each pass uses (radial where the neck clears it, else the widest tilt). With a neck length
+  `l_N` too, the note says whether it is enough, or how far the tool then reaches. For an entry
+  from the face the holder sits above the face while the ball centre is no deeper than `l_N`.
+- **Passes.** With a scallop height and a radial entry, the passes are laid out as above.
+  On a helical gear each pass follows the helix of its ball centre, and the scallop is the
+  distance from the surface of the ridge where the two passes' swept balls meet (found
+  exactly, as the crossing of the two tubes in the section z = 0). The CSV files get five more
+  columns: the z of the ball centre and of the normal (at face I) and the tool axis (`axis_x`,
+  `axis_y`, `axis_z`, a unit vector from the ball centre towards the spindle; with `3+1` and
+  `3+2` it stays as given during a pass, with 4 and 5 axes it turns with the gear). The first
+  line says how the passes run and the set-up.
+
+Accuracy: the surface is sampled at `r_T / 40` (finer for a small scallop height), the tool
+axis in 2° steps in the transverse plane and 10°/20° steps out of it; on a helical gear the
+neck is checked at 40 ball positions along the flank and at every position next to the
+narrowest. Neck widths are within about 0.001 mm.
+
+Example (default pair as a helical pair, β = 15°, b = 10 mm, `r_T = 0.5` mm): the largest ball
+for the gear 1 fillet is 0.563 mm (`ρ_f` = 0.5987 mm in the transverse section). The largest
+neck for the whole flank:
+
+| Set-up | Radial axis | Tilted |
+|---|---|---|
+| `3+1`, `3+2` (the space turns 16.5° over b) | 1.003 mm | 1.091 mm |
+| `4axis`, `5axis` | 1.025 mm | 1.144 mm |
+
+From the face, a neck of 0.8 mm along the gear axis reaches 0.46 mm below the face, and the
+whole face width when it may lean along the helix (`5axis`). On the spur pair the same neck
+reaches the whole face width with the axis along the gear axis.
+
+Not checked: the flank line modifications (crowning, end relief) of the 3D model (the surface
+is the unmodified one); the machine's own travel, the spindle and the parts of an angle head
+beyond the room given; the passes of an entry from the face; the bevel gears (issue #45, after
+ISO 23509-1).
 
 ---
 
