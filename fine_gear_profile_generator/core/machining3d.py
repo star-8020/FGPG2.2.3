@@ -486,6 +486,8 @@ class Access:
     axial_depth_reference: Optional[float] = None
     contact_points: np.ndarray = field(default_factory=lambda: np.empty((0, 2)))
     axes: np.ndarray = field(default_factory=lambda: np.empty((0, 3)))
+    # Entry from the face: the axes of the +y flank entered from face II (pointing to -z).
+    axes_down: np.ndarray = field(default_factory=lambda: np.empty((0, 3)))
 
     # -- text --------------------------------------------------------------
 
@@ -798,7 +800,7 @@ def _axial(space: Space, setup: ToolSetup, cap: float, centres, idx, result: Acc
     depth_cap = setup.face_width if setup.face_width > 0 else 10 * abs(space.tip_radius - space.root_radius)
     if setup.machine in LEANING and len(idx) > ACCESS_CENTRES // 3:
         idx = idx[_sample(len(idx), ACCESS_CENTRES // 3)]
-    depths, refs, axes = [], [], []
+    depths, refs, axes, axes_down = [], [], [], []
     for i in idx:
         c = centres[i]
         e_r = c[:2] / np.hypot(*c[:2])
@@ -818,10 +820,12 @@ def _axial(space: Space, setup: ToolSetup, cap: float, centres, idx, result: Acc
         depths.append(min(per_face[0][0], per_face[1][0]))
         refs.append(min(ref_face))
         axes.append(per_face[0][1])
+        axes_down.append(per_face[1][1])
     result.axial_depth = float(min(depths))
     result.axial_depth_reference = float(min(refs))
     result.contact_points = space.side[idx]
     result.axes = np.array(axes)
+    result.axes_down = np.array(axes_down)
     return result
 
 
@@ -1069,3 +1073,234 @@ def from_transverse_path(path: ToolPath, access_result: Optional[Access]) -> Too
                       normals3=np.hstack([path.normals, zeros]),
                       axes=axes_for(path.contacts, access_result, False), omega=0.0,
                       machine=access_result.setup.machine if access_result is not None else '3+1')
+
+
+# ---------------------------------------------------------------------------
+# Passes of the end mill for an entry from the face (levels)
+# ---------------------------------------------------------------------------
+
+
+@dataclass
+class LevelPath:
+    """Passes of a ball end mill entering from the face: one level after another (issue #41).
+
+    Each level is a closed run of the ball centre at one height along both
+    flanks of the space, from the top of the -y flank through the root to the
+    top of the +y flank (a waterline).  Because the space is unchanged by the
+    screw motion of its lead, every level is the first one turned by
+    ``omega dz`` about the gear axis and moved ``dz`` along it.  The levels
+    are ``step`` apart, the largest step for which the material left between
+    two levels (the scallop, from the ridge where the two runs' swept balls
+    meet to the surface) stays within ``scallop_limit``.
+
+    Attributes:
+        tool_radius, scallop_limit, omega, machine: as their names say.
+        step: Step-down between levels along the gear axis (mm).
+        scallop: Largest scallop between two levels (mm).
+        contacts, centres, normals: One level at z = 0 (3D; the centres at
+            z = 0, the contacts and normals as they go with them).
+        axes_down: Tool axes from face I (pointing to +z) for the points of
+            that level; ``axes_up`` those from face II.
+        depths_i, depths_ii: Depths of the ball centre below face I and
+            above face II (mm) of the levels cut from each face.
+        face_width: Face width ``b`` (mm).
+        uncut: Band of the face width (mm) the neck lets no level reach.
+    """
+
+    tool_radius: float
+    scallop_limit: float
+    omega: float
+    machine: str
+    step: float
+    scallop: float
+    contacts: np.ndarray
+    centres: np.ndarray
+    normals: np.ndarray
+    axes_from_i: np.ndarray
+    axes_from_ii: np.ndarray
+    depths_i: np.ndarray
+    depths_ii: np.ndarray
+    face_width: float
+    uncut: float = 0.0
+
+    header = ["level", "point", "face", "contact_x_mm", "contact_y_mm", "contact_z_mm", "centre_x_mm",
+              "centre_y_mm", "centre_z_mm", "normal_x", "normal_y", "normal_z", "axis_x", "axis_y",
+              "axis_z"]
+
+    @property
+    def passes(self) -> int:
+        return len(self.depths_i) + len(self.depths_ii)
+
+    def lines(self) -> List[str]:
+        faces = "face I" if not len(self.depths_ii) else "both faces"
+        out = [f"end mill path (entry from the face): {self.passes} levels from {faces}, "
+               f"{self.step:.4f} mm apart along the gear axis, for a scallop of at most "
+               f"{self.scallop_limit:.4f} mm (largest {self.scallop:.4f} mm); "
+               f"{len(self.centres)} points per level"]
+        if self.uncut > 1e-9:
+            out.append(f"the neck lets no level reach the middle {self.uncut:.4f} mm of the face width")
+        return out
+
+    def level(self, z: float, from_ii: bool):
+        """The level with the ball centres at height ``z``: contacts, centres, normals, axes."""
+        turn = self.omega * z
+
+        def place(points, shift):
+            return np.column_stack([_rot(points[:, :2], turn), points[:, 2] + shift])
+        axes = self.axes_from_ii if from_ii else self.axes_from_i
+        return (place(self.contacts, z), place(self.centres, z),
+                np.column_stack([_rot(self.normals[:, :2], turn), self.normals[:, 2]]),
+                np.column_stack([_rot(axes[:, :2], turn), axes[:, 2]]))
+
+    def rows(self) -> List[List[object]]:
+        out = []
+        number = 0
+        for face, depths in (("I", self.depths_i), ("II", self.depths_ii)):
+            for depth in depths:
+                number += 1
+                z = -depth if face == "I" else -(self.face_width - depth)
+                contacts, centres, normals, axes = self.level(z, face == "II")
+                for k in range(len(centres)):
+                    out.append([number, k + 1, face, *contacts[k], *centres[k], *normals[k], *axes[k]])
+        return out
+
+
+def _distance_to_curve(points: np.ndarray, curve: np.ndarray, tree: cKDTree) -> np.ndarray:
+    """Distance of 3D points from a 3D polyline (its segments near the nearest vertex)."""
+    _, i = tree.query(points)
+    out = np.full(len(points), np.inf)
+    n = len(curve)
+    for j in (i - 1, i):
+        j = np.clip(j, 0, n - 2)
+        a, b = curve[j], curve[j + 1]
+        ab = b - a
+        t = np.clip(np.sum((points - a) * ab, axis=1) / np.maximum(np.sum(ab * ab, axis=1), 1e-30), 0, 1)
+        out = np.minimum(out, np.linalg.norm(a + t[:, None] * ab - points, axis=1))
+    return out
+
+
+def _level_scallop(space: Space, curve: np.ndarray, normals: np.ndarray, r: float, step: float,
+                   sample: np.ndarray) -> float:
+    """Largest scallop between the level ``curve`` (z = 0) and the next one ``step`` lower."""
+    below = np.column_stack([_rot(curve[:, :2], -space.omega * step), curve[:, 2] - step])
+    trees = (cKDTree(curve), cKDTree(below))
+    curves = (curve, below)
+    c = curve[sample]
+    # Unit vectors of the plane square to the run at each sample: towards the surface
+    # (horizontal) and along the gear axis.
+    toward = -normals[sample, :2]
+    toward /= np.linalg.norm(toward, axis=1, keepdims=True)
+    u = np.column_stack([toward, np.zeros(len(sample))])
+    w = np.array([0.0, 0.0, 1.0])
+    half = 0.5 * step
+    if half >= r:
+        return np.inf
+    a = np.full(len(sample), np.sqrt(r * r - half * half))
+    b = np.full(len(sample), -half)
+
+    def residual(a_, b_):
+        x = c + a_[:, None] * u + b_[:, None] * w
+        return np.stack([_distance_to_curve(x, cv, tr) - r for cv, tr in zip(curves, trees, strict=True)])
+
+    h = 1e-7 * max(r, 1.0)
+    for _ in range(25):
+        f = residual(a, b)
+        fa = (residual(a + h, b) - f) / h
+        fb = (residual(a, b + h) - f) / h
+        det = fa[0] * fb[1] - fa[1] * fb[0]
+        ok = np.abs(det) > 1e-14
+        da = np.where(ok, (-f[0] * fb[1] + f[1] * fb[0]) / np.where(ok, det, 1.0), 0.0)
+        db = np.where(ok, (-fa[0] * f[1] + fa[1] * f[0]) / np.where(ok, det, 1.0), 0.0)
+        a, b = a + da, b + db
+        if np.max(np.abs(da) + np.abs(db)) < 1e-12:
+            break
+    x = c + a[:, None] * u + b[:, None] * w
+    return float(space.surface_distance(x).max())
+
+
+def level_path(space: Space, setup: ToolSetup, scallop: float,
+               access_result: Optional[Access]) -> Optional[LevelPath]:
+    """Levels of a ball end mill entering from the face (see :class:`LevelPath`)."""
+    r = float(setup.radius)
+    if r <= 0 or scallop <= 0 or access_result is None or access_result.axial_depth is None:
+        return None
+    centres, n3, valid, _ = space.balls(r)
+    if not valid.any():
+        return None
+    side, centres, n3 = space.side[valid], centres[valid], n3[valid]
+    # Ball centres along the run about a twentieth of the ball apart (a run turning round a
+    # corner of the outline keeps its points).
+    keep = [0]
+    for k in range(1, len(side)):
+        if np.linalg.norm(centres[k] - centres[keep[-1]]) >= r / 20 or k == len(side) - 1:
+            keep.append(k)
+    side, centres, n3 = side[keep], centres[keep], n3[keep]
+    mirror = np.array([1.0, -1.0, -1.0])
+    on_axis = abs(side[0, 1]) < 1e-9
+    n_low = len(side) - on_axis
+    contacts3 = np.column_stack([side, np.zeros(len(side))])
+    contacts = np.vstack([contacts3[::-1][:n_low] * mirror, contacts3])
+    balls = np.vstack([centres[::-1][:n_low] * mirror, centres])
+    normals = np.vstack([n3[::-1][:n_low] * mirror, n3])
+    # Bring every ball centre to z = 0 along the screw (its contact and normal with it).
+    turn = -space.omega * balls[:, 2]
+    shift = -balls[:, 2]
+    level_centres = np.column_stack([_rot(balls[:, :2], turn), np.zeros(len(balls))])
+    level_contacts = np.column_stack([_rot(contacts[:, :2], turn), contacts[:, 2] + shift])
+    level_normals = np.column_stack([_rot(normals[:, :2], turn), normals[:, 2]])
+    # Tool axes: +y from face I goes up, -y from face I is the +y flank entered from face II.
+    up = np.column_stack([np.zeros((len(side), 2)), np.ones(len(side))])
+    down = up * np.array([1.0, 1.0, -1.0])
+    if len(access_result.axes):
+        nearest = np.argmin(np.hypot(*(side[:, None, :] - access_result.contact_points[None, :, :])
+                                     .transpose(2, 0, 1)), axis=1)
+        up, down = access_result.axes[nearest], access_result.axes_down[nearest]
+    from_i = np.vstack([down[::-1][:n_low] * mirror, up])
+    from_ii = np.vstack([up[::-1][:n_low] * mirror, down])
+    from_i = np.column_stack([_rot(from_i[:, :2], turn), from_i[:, 2]])
+    from_ii = np.column_stack([_rot(from_ii[:, :2], turn), from_ii[:, 2]])
+    # The step-down: the largest whose scallop stays within the limit.
+    # The scallop is measured along the run, away from its ends at the tips (where the
+    # run stops, not where a next level meets it).
+    along = np.concatenate([[0.0], np.cumsum(np.linalg.norm(np.diff(level_centres, axis=0), axis=1))])
+    inner = np.nonzero((along >= r) & (along <= along[-1] - r))[0]
+    if not len(inner):
+        inner = np.arange(len(level_centres))
+    sample = inner[np.unique(np.linspace(0, len(inner) - 1, min(len(inner), 120)).astype(int))]
+    lo, hi = 0.0, 2 * r * (1 - 1e-9)
+    if _level_scallop(space, level_centres, level_normals, r, hi, sample) <= scallop:
+        lo = hi
+    else:
+        for _ in range(40):
+            mid = 0.5 * (lo + hi)
+            if _level_scallop(space, level_centres, level_normals, r, mid, sample) <= scallop:
+                lo = mid
+            else:
+                hi = mid
+    step = lo
+    if step <= 0:
+        return None
+    height = _level_scallop(space, level_centres, level_normals, r, step, sample)
+    b = float(setup.face_width)
+    reach = float(access_result.axial_depth)
+    if b <= 0:
+        b = reach if np.isfinite(reach) else 0.0
+    if b <= 0:
+        return None
+    # Levels from face I down to b (or as deep as the neck allows), the rest from face II.
+    own = min(reach, b)
+    depths_i = np.arange(0.0, own + 1e-9, step)
+    if depths_i[-1] < own - 1e-9:
+        depths_i = np.append(depths_i, own)
+    depths_ii = np.empty(0)
+    if own < b - 1e-9:
+        other = min(reach, b - own) if reach < b else b - own
+        depths_ii = np.arange(0.0, other + 1e-9, step)
+        if depths_ii[-1] < other - 1e-9:
+            depths_ii = np.append(depths_ii, other)
+    uncut = max(0.0, b - own - (depths_ii[-1] if len(depths_ii) else 0.0))
+    return LevelPath(tool_radius=r, scallop_limit=float(scallop), omega=space.omega,
+                     machine=setup.machine, step=float(step), scallop=float(height),
+                     contacts=level_contacts, centres=level_centres, normals=level_normals,
+                     axes_from_i=from_i, axes_from_ii=from_ii, depths_i=depths_i,
+                     depths_ii=depths_ii, face_width=b, uncut=uncut)
