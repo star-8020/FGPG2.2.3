@@ -4,9 +4,9 @@ Status: **straight bevel gears**: tooth geometry (`core/bevel_blank.py`, `core/b
 solids and STEP files (`cad/bevel_solid.py`), command line `--headless --bevel`.
 **Spiral bevel gears** (face-milled, uniform depth): tooth geometry (`core/spiral_bevel.py`),
 solids and STEP files (`cad/spiral_bevel_solid.py`), command line `--headless --bevel
---spiral-angle`.
-Not yet: DXF, GUI, load capacity. Contact localisation of spiral bevels is being added in steps
-(lengthwise and profile crowning and bias so far).
+--spiral-angle`, contact localisation (lengthwise and profile crowning, bias) with the contact
+pattern. Both: DXF drawing and preview (`core/bevel_drawing.py`, `io/bevel_exporter.py`) and the
+GUI (frame 1.6). Not yet: load capacity, a normal section and dimensions in the drawing.
 ISO 23509-1 (bevel gear geometry) was not at hand; every convention it may define differently
 is kept in `core/bevel_blank.py` and listed below, so the two can be aligned later.
 
@@ -296,10 +296,65 @@ within 0.1 µm, also for gear 2 of a 10/20 pair with b = 8 whose fillets meet ov
 millimetre of the face (crease on the surface, two lofts); steps of 0.2 µm into and out of the flanks classify as inside and outside; tooth
 and space middles, body and bore; STEP files in mm, read back valid, both gears in mesh.
 
+## Drawing (DXF) and GUI (`core/bevel_drawing.py`, `io/bevel_exporter.py`)
+
+A bevel tooth has no flat transverse section, so the drawing shows the teeth on cones, which can
+be rolled out flat without stretching (a development keeps lengths and angles on the cone), and
+the blank in the plane of the axes. Every view carries a text (layer `TEXT`) that says what it
+shows. From the top:
+
+| View | What it is | Exact? |
+|---|---|---|
+| Axial section | The plane through both axes, gears in mesh, apex at the origin, gear 1's axis along +x: blank outlines (front and back cones square to the pitch cone at R_i and R_e, face cone, front and back faces as in the STEP blank, bore), root cone lines dashed (`BEVEL_ROOT_n`); axes and pitch cones on `REFERENCE` | yes: all straight lines in this plane |
+| Back cone, heel (spiral: also mean point and toe) | Three teeth of each gear where the generated tooth surfaces meet the cone square to the pitch cone at that cone distance, developed about the back cone's apex (on the gear axis); tooth 0 up, seen from outside the back cone; the pitch circle has the virtual radius R tan δ (`REFERENCE`) | yes: the real intersection, not the Tredgold approximation |
+| Pitch cone | Three teeth's flank traces on the pitch cone from the toe to the heel, developed about the apex, seen from the tooth tips, heel up (straight lines for straight teeth) | yes |
+
+How the back cone outline is found. Straight bevel teeth are cones through the apex: a unit-
+sphere point at polar angle θ lies on the back cone at R / cos(θ − δ), so the heel outline is the
+unit-sphere outline mapped point by point (and any other back cone shows it scaled by R/R_e).
+For a spiral bevel gear each point of a blade's meridian generates one gear point on every
+sphere about the apex; the one on the back cone (R cos(θ − δ) = R_c) is found by iterating on
+the sphere radius, R ← R_c / cos(θ(R) − δ), which converges in a few steps. The tip ends on the
+face cone at R = √(R_c² + h_a²); where a fillet cuts an undercut flank, or two root fillets meet,
+the crossing is solved on the back cone itself. A point (φ, t) (azimuth, offset along the back
+cone's generator from the pitch circle) develops to the distance R tan δ + t from the back
+cone's apex at the angle φ cos δ.
+
+Curves are SPLINEs through fit points (40 per fillet, 80 per flank) with their end tangents set;
+lands and the developed pitch circles are ARCs.
+
+**GUI.** Frame **1.6. Bevel Gear Pair**: with *Bevel gear pair* ticked, Run makes the bevel pair
+from m (outer transverse module m_et), z1, z2, α, x1, a, d, the face width and the bores of the
+frames above, and the frame's shaft angle, x2 (blank = −x1, as on the command line), edge radius
+ρ_a0* (blank = 0.2), spiral angle (blank = straight bevel), spiral hand, cutter radius (blank =
+R_m) and the folded contact localisation (0 = none). It writes `<name>.txt` (the report, as on
+the command line, with the list of drawing views), `.dxf`, `.png` (preview, shown), `.json`
+(inputs and files, loads back with Load) and, with *STEP 3D Solids*, the STEP files. The
+cylindrical outputs and inputs are unchanged.
+
+**Checks (`tests/test_bevel_drawing.py`).**
+- Spiral back cones at heel, mean point and toe (also an undercut pinion, a gear whose root
+  fillets meet at the toe, and a localised pair): every outline point lies on the back cone
+  (1e-9 mm) and on the generated tooth on its sphere about the apex (1e-7 mm, the check's own
+  resolution); the outline is continuous; it reaches h_a and −h_f.
+- Straight back cone at the heel: tooth thickness s_e on the developed pitch circle (1e-8 mm),
+  h_ae and h_fe; the toe's outline is the heel's scaled.
+- The development keeps lengths (a flank is as long flat as on the cone, 1e-6).
+- A chord-length cubic through the fit points (as CAD draws a spline) follows the exact outline
+  between them within 0.05 µm (in practice about 0.01 µm).
+- Tooth traces: straight teeth span the same angle at every cone distance; a spiral tooth's
+  middle crosses R_m at azimuth 0 and at about β_m (0.07° more for this pair: β_m is the angle of
+  the crown gear's tooth, and the gear's tooth is the crown gear's space).
+- Axial section: the common pitch generator, d_ae at the heel tip, the bore.
+- DXF: layers, a text per view, splines with end tangents, `REFERENCE` only on request; the
+  command line and the GUI write the files.
+
+ISO 23509-1 not at hand: the names (back cone, heel, toe) and the blank are FGPG's conventions,
+as above.
+
 ## Next steps
 
-1. GUI and DXF (the tooth on the back cone, developed) for bevel pairs.
-2. Contact localisation for spiral bevels (cutter radius and blade angle mismatch, flank
-   modifications), tapered depth.
+1. Load capacity of bevel gears (ISO 10300), once the texts are available.
+2. Tapered depth for spiral bevels; blade angle mismatch as a further localisation.
 3. Machining-centre mode (issue #41) on bevel teeth.
 4. Align with ISO 23509-1 once its text is available.

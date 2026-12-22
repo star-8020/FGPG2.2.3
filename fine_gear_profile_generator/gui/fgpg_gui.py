@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 import sys
@@ -15,6 +16,7 @@ try:
 except ImportError:
     PIL_AVAILABLE = False
 
+from .. import cad
 from ..core import gear_core, inspection, model3d, segmentation
 from ..core.models import (DEFAULT_MATING_ALLOWANCE, FILLET_METHODS, HELIX_HANDS, RATING_FIELDS,
                            TOOL_ENTRIES, TOOL_MACHINES,
@@ -70,7 +72,7 @@ _ADVANCED_PLACE_KEYS = ("hob_protuberance_angle", "tip_chamfer_angle", "tip_reli
                         "elastic_modulus_e", "poisson_ratio_nu")
 
 # On/off settings shown as check boxes ('on' / 'off' in the variables).
-CHECKBOX_KEYS = ("tip_shortening", "dxf_reference", "dxf_sections", "step_output", "herringbone")
+CHECKBOX_KEYS = ("tip_shortening", "dxf_reference", "dxf_sections", "step_output", "herringbone", "bevel")
 
 # Herringbone gears (core.model3d): a folded section of the gear 1 frame, for the pair.
 HERRINGBONE_FIELDS = [
@@ -79,6 +81,26 @@ HERRINGBONE_FIELDS = [
     ("herringbone_groove_depth", "Gap Depth", "[mm] below root (blank = 0.25 m)"),
     ("herringbone_relief", "Middle Relief, C", "[mm] both flanks (gap 0; 0 = none)"),
     ("herringbone_relief_length", "Middle Relief Length", "[mm] either side (blank = L)"),
+]
+
+# Bevel gear pair (issue #45): with "bevel" on, Run makes a bevel pair from these and from
+# m (outer transverse module m_et), z1, z2, alpha, x1, a, d, the face width and the bores above.
+BEVEL_FIELDS = [
+    ("bevel_shaft_angle", "Shaft Angle, Sigma", "[deg] (blank = 90)"),
+    ("bevel_x2", "Offset Factor, x2 (bevel)", "(blank = -x1)"),
+    ("bevel_edge_radius", "Edge Radius, rho_a0*", "x m (blank = 0.2)"),
+    ("bevel_spiral_angle", "Spiral Angle, beta_m", "[deg] (blank = straight bevel)"),
+    ("bevel_cutter_radius", "Cutter Radius, r_c", "[mm] (blank = R_m)"),
+]
+BEVEL_HANDS = ("right", "left")
+# Contact localisation of a spiral bevel pair (0 or blank = none: the exact conjugate teeth).
+BEVEL_LOCALISATION_FIELDS = [
+    ("bevel_lengthwise_crowning1", "Lengthwise Crowning, gear 1", "[mm] at toe and heel (0 = none)"),
+    ("bevel_lengthwise_crowning2", "Lengthwise Crowning, gear 2", "[mm] at toe and heel (0 = none)"),
+    ("bevel_profile_crowning1", "Profile Crowning, gear 1", "[mm] at the tip (0 = none)"),
+    ("bevel_profile_crowning2", "Profile Crowning, gear 2", "[mm] at the tip (0 = none)"),
+    ("bevel_bias1", "Bias (flank twist), gear 1", "[mm] (0 = none)"),
+    ("bevel_bias2", "Bias (flank twist), gear 2", "[mm] (0 = none)"),
 ]
 
 
@@ -289,6 +311,7 @@ class GearApp(tk.Tk):
         self.create_spec_widgets(left_frame)
         self.create_shaper_cutter_widgets(left_frame) # New frame for shaper params
         self.create_mating_gear_widgets(left_frame)
+        self.create_bevel_widgets(left_frame)
         self.create_analysis_widgets(left_frame)
         self.create_graphics_widgets(left_frame)
         self.create_inspection_widgets(left_frame)
@@ -646,11 +669,121 @@ class GearApp(tk.Tk):
         self._add_advanced_section(frame, row_index + 13 + len(advanced) + len(FLANK_LINE_FIELDS),
                                    RATING_GUI_FIELDS, "Load capacity, ISO 6336 (reference values)")
 
+    def create_bevel_widgets(self, parent: ttk.Frame) -> None:
+        """Bevel gear pair (issue #45): on/off, shaft and spiral angle, contact localisation."""
+
+        frame = ttk.LabelFrame(parent, text="1.6. Bevel Gear Pair", padding="10")
+        frame.grid(row=3, column=0, sticky="ew", pady=5)
+        var = tk.StringVar(value='on' if parse_flag(self.defaults.get('bevel')) else 'off')
+        self.vars['bevel'] = var
+        ttk.Checkbutton(frame, text="Bevel gear pair (Run makes it instead of the cylindrical pair)",
+                        variable=var, onvalue='on', offvalue='off').grid(
+            row=0, column=0, columnspan=3, sticky="w", pady=2)
+        ttk.Label(frame, text="Uses m (outer transverse module at the heel), z1, z2, alpha, x1, a, d, "
+                              "the face width and the bores of the frames above.",
+                  wraplength=320, foreground="gray25").grid(row=1, column=0, columnspan=3, sticky="w")
+        for i, (key, label, unit) in enumerate(BEVEL_FIELDS, 2):
+            self.create_entry(frame, i, key, label, self.defaults.get(key), unit)
+        row = 2 + len(BEVEL_FIELDS)
+        ttk.Label(frame, text="Spiral Hand (gear 1) =").grid(row=row, column=0, sticky="w", pady=2)
+        self.vars['bevel_spiral_hand'] = tk.StringVar(value=self.defaults.get('bevel_spiral_hand') or 'right')
+        ttk.Combobox(frame, textvariable=self.vars['bevel_spiral_hand'], values=list(BEVEL_HANDS),
+                     state="readonly", width=15).grid(row=row, column=1, columnspan=2, padx=5, sticky="w")
+        self._add_advanced_section(frame, row + 1, BEVEL_LOCALISATION_FIELDS,
+                                   "Contact localisation (spiral bevel)")
+
+    def _bevel_pair_from_ui(self):
+        """The bevel pair of the inputs (``BevelGearPair``, or ``SpiralBevelPair`` with a spiral angle)."""
+
+        from ..core.bevel_blank import BevelGearPair, SpiralBevelPair
+
+        def text(key: str) -> str:
+            return self.vars[key].get().strip()
+
+        values = dict(
+            teeth1=int(text('teeth_number_z')), teeth2=int(text('teeth_number_z2')),
+            module=float(text('module_m')), face_width=float(text('face_width') or 0),
+            shaft_angle_deg=_float_or(text('bevel_shaft_angle'), 90.0),
+            pressure_angle_deg=float(text('pressure_angle_alpha')),
+            addendum_factor=float(text('addendum_factor_a')), dedendum_factor=float(text('dedendum_factor_d')),
+            edge_radius_factor=_float_or(text('bevel_edge_radius'), 0.2),
+            profile_shift1=float(text('offset_factor_x')), profile_shift2=optional_float(text('bevel_x2')),
+        )
+        if not values['face_width'] > 0:
+            raise ValueError("a bevel gear pair needs a face width (frame 1).")
+        spiral = optional_float(text('bevel_spiral_angle'))
+        localisation = {key[len('bevel_'):]: _float_or(text(key), 0.0) for key, _, _ in BEVEL_LOCALISATION_FIELDS}
+        if spiral is None:
+            if any(localisation.values()):
+                raise ValueError("contact localisation (crowning, bias) is for spiral bevel gears: "
+                                 "give a spiral angle.")
+            return BevelGearPair(**values)
+        return SpiralBevelPair(spiral_angle_deg=spiral, hand=self.vars['bevel_spiral_hand'].get() or 'right',
+                               cutter_radius=optional_float(text('bevel_cutter_radius')), **values,
+                               **localisation)
+
+    def _run_bevel(self) -> None:
+        """Run with the bevel pair on: report, drawing, preview and (on request) STEP."""
+
+        from datetime import datetime
+
+        from ..core.bevel_blank import SpiralBevelPair
+        from ..io import bevel_exporter
+
+        try:
+            pair = self._bevel_pair_from_ui()
+            bores = (float(self.vars['bore_diameter'].get() or 0), float(self.vars['bore_diameter2'].get() or 0))
+        except (ValueError, KeyError) as error:
+            messagebox.showerror("Input Error", f"Invalid or missing input value: {error}")
+            return
+        working_dir = self._working_dir()
+        kind = "spiral_bevel" if isinstance(pair, SpiralBevelPair) else "bevel"
+        stem = f"FGPG_{kind}_m{pair.module:g}_z{pair.teeth1}_z{pair.teeth2}"
+        if isinstance(pair, SpiralBevelPair):
+            stem += f"_beta{pair.spiral_angle_deg:g}"
+        base = f"{stem}_{datetime.now().strftime('%Y%m%d-%H%M%S')}"
+        suffix = 1
+        while os.path.exists(os.path.join(working_dir, base + '.txt')):
+            suffix += 1
+            base = f"{stem}_{datetime.now().strftime('%Y%m%d-%H%M%S')}_{suffix}"
+        step = parse_flag(self.vars['step_output'].get())
+        notes = []
+        if step and not step_exporter.available():
+            step = False
+            notes.append(f"STEP: no STEP file was written. {cad.INSTALL_HINT}")
+        try:
+            report, paths = bevel_exporter.write_bevel_pair(
+                pair, working_dir, base, bores, step=step,
+                dxf_reference=parse_flag(self.vars['dxf_reference'].get()))
+        except Exception as exc:  # pragma: no cover - UI feedback
+            messagebox.showerror("Calculation Error", f"An error occurred: {exc}")
+            self.status_var.set(f"Run: Failed. {exc}")
+            self.warning_var.set("")
+            return
+        record = {'inputs': self._ui_values(),
+                  'files': {k: (os.path.basename(v) if isinstance(v, str) else [os.path.basename(p) for p in v])
+                            for k, v in paths.items()}}
+        with open(os.path.join(working_dir, base + '.json'), 'w', encoding='utf-8') as handle:
+            json.dump(record, handle, indent=2, ensure_ascii=False)
+        self.last_output_base = base
+        for key in ('contact_ratio', 'contact_ratio_drawn', 'center_distance', 'tip_shortening_k',
+                    'overlap_ratio'):
+            self.vars[key].set("--")
+        for key in INSPECTION_RESULTS:
+            self.vars[key].set("--")
+        saved = " ".join(f".{k}" for k in ('txt', 'dxf', 'png') if k in paths) + (" .step" if 'step' in paths else "")
+        self.status_var.set(f"Run: OK ({'spiral' if kind == 'spiral_bevel' else 'straight'} bevel pair). "
+                            f"Saved {base} ({saved} .json)")
+        lines = [(f"\u26a0 {line.strip()}" if line.strip().startswith("Note:") else f"\u2139 {line}")
+                 for line in report.splitlines()]
+        self.warning_var.set("\n".join([f"\u2139 {n}" for n in notes] + lines))
+        self.display_result_image(paths['png'])
+
     def create_analysis_widgets(self, parent: ttk.Frame) -> None:
         """Create static fields for presenting calculation results."""
 
         frame = ttk.LabelFrame(parent, text="Analysis", padding="10")
-        frame.grid(row=3, column=0, sticky="ew", pady=5)
+        frame.grid(row=4, column=0, sticky="ew", pady=5)
         ttk.Label(frame, text="Contact Ratio:").grid(row=0, column=0, sticky="w")
         self.vars['contact_ratio'] = tk.StringVar(value="--")
         ttk.Label(
@@ -675,7 +808,7 @@ class GearApp(tk.Tk):
         """Create widgets for graphics and miscellaneous settings."""
 
         frame = ttk.LabelFrame(parent, text="2. Graphics & Misc.", padding="10")
-        frame.grid(row=4, column=0, sticky="ew", pady=5)
+        frame.grid(row=5, column=0, sticky="ew", pady=5)
         for i, (key, label, unit) in enumerate(GRAPHIC_FIELDS):
             default_val = self.defaults.get(key)
             self.create_entry(frame, i, key, label, "" if default_val is None else default_val, unit)
@@ -696,7 +829,7 @@ class GearApp(tk.Tk):
         """Pin diameters and the inspection dimensions (span W, over/between pins M)."""
 
         frame = ttk.LabelFrame(parent, text="3. Inspection Dimensions", padding="10")
-        frame.grid(row=5, column=0, sticky="ew", pady=5)
+        frame.grid(row=6, column=0, sticky="ew", pady=5)
         for i, (key, label, unit) in enumerate(INSPECTION_FIELDS):
             default_val = self.defaults.get(key)
             self.create_entry(frame, i, key, label, "" if default_val is None else default_val, unit)
@@ -931,8 +1064,9 @@ class GearApp(tk.Tk):
         seconds), so a second click is not queued.
         """
 
-        params = self._params_from_ui()
-        if not params:
+        bevel = parse_flag(self.vars['bevel'].get())
+        params = None if bevel else self._params_from_ui()
+        if not bevel and not params:
             return
         self.run_button.state(["disabled"])
         self.status_var.set("Calculating...")
@@ -940,7 +1074,10 @@ class GearApp(tk.Tk):
         self.configure(cursor="watch")
         self.update_idletasks()
         try:
-            self._run(params)
+            if bevel:
+                self._run_bevel()
+            else:
+                self._run(params)
         finally:
             self.configure(cursor="")
             self.run_button.state(["!disabled"])

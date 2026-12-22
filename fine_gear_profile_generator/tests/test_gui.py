@@ -387,10 +387,11 @@ class TestGearAppGui(unittest.TestCase):
 
     def test_advanced_inputs_fold_and_open_on_load(self):
         import json
-        # gear 1, gear 2, ISO 6336 load capacity (the flank line and herringbone sections:
-        # their own tests)
+        # gear 1, gear 2, ISO 6336 load capacity (the flank line, herringbone and bevel
+        # contact localisation sections: their own tests)
         sections = [s for s in self.app.advanced_sections
-                    if 'Flank line' not in s['title'] and 'Herringbone' not in s['title']]
+                    if 'Flank line' not in s['title'] and 'Herringbone' not in s['title']
+                    and 'Contact localisation' not in s['title']]
         self.assertEqual(len(sections), 3)
         for section in sections:
             self.assertFalse(section['open'])
@@ -426,7 +427,7 @@ class TestGearAppGui(unittest.TestCase):
         # ISO 6336 inputs (issue #44): their own folded section, opened by a loaded file
         # that uses them, and a Load capacity part in the report when given.
         import json
-        section = self.app.advanced_sections[-1]
+        section = next(s for s in self.app.advanced_sections if 'Load capacity' in s['title'])
         self.assertIn('contact_limit_shlim', section['keys'])
         self.assertIn('min_safety_sfmin', section['keys'])
         self.assertTrue(all(self.app.vars[k].get() == '' for k in section['keys']))
@@ -612,6 +613,68 @@ class TestGearAppGui(unittest.TestCase):
             self.app.run_calculation()
         self.assertEqual(len(self.errors), 1)
         self.assertTrue(self.app.status_var.get().startswith("Run: Failed. boom"))
+        self.assertFalse(self.app.run_button.instate(['disabled']))
+
+    def _bevel_inputs(self, **extra):
+        values = {'bevel': 'on', 'teeth_number_z': '10', 'teeth_number_z2': '30', 'module_m': '2',
+                  'face_width': '10', 'offset_factor_x': '0'}
+        values.update(extra)
+        for key, value in values.items():
+            self.app.vars[key].set(value)
+
+    def test_bevel_pair_straight(self):
+        import json
+
+        import ezdxf
+        self.assertEqual(self.app.vars['bevel'].get(), 'off')
+        self._bevel_inputs(bore_diameter='6', dxf_reference='on')
+        self.app.run_calculation()
+        self.assertEqual(self.errors, [])
+        base = self.app.last_output_base
+        self.assertTrue(base.startswith('FGPG_bevel_m2_z10_z30_'), base)
+        for ext in ('.txt', '.dxf', '.png', '.json'):
+            self.assertTrue(os.path.exists(os.path.join(self._tmp.name, base + ext)), ext)
+        self.assertTrue(self.app.status_var.get().startswith("Run: OK (straight bevel pair)"))
+        report = self.app.warning_var.get()
+        self.assertIn('Gear 1: z = 10', report)
+        self.assertIn('\u26a0 Note: gear 1 is undercut', report)
+        self.assertIn('back cone at R =', report)
+        doc = ezdxf.readfile(os.path.join(self._tmp.name, base + '.dxf'))
+        layers = {layer.dxf.name for layer in doc.layers}
+        self.assertTrue({'BEVEL_1', 'BEVEL_2', 'BEVEL_ROOT_1', 'TEXT', 'REFERENCE'} <= layers, layers)
+        with open(os.path.join(self._tmp.name, base + '.json'), encoding='utf-8') as handle:
+            record = json.load(handle)
+        self.assertEqual(record['inputs']['bevel'], 'on')
+        self.assertEqual(record['files']['dxf'], base + '.dxf')
+        # Saved inputs come back on Load.
+        self.app.vars['bevel'].set('off')
+        self.app.load_params_from_file(os.path.join(self._tmp.name, base + '.json'))
+        self.assertEqual(self.app.vars['bevel'].get(), 'on')
+        self.assertEqual(self.app.vars['bore_diameter'].get(), '6')
+
+    def test_bevel_pair_spiral_with_localisation(self):
+        self._bevel_inputs(teeth_number_z='12', teeth_number_z2='20', face_width='6',
+                           bevel_spiral_angle='35', bevel_lengthwise_crowning1='0.01')
+        self.app.vars['bevel_spiral_hand'].set('left')
+        self.app.run_calculation()
+        self.assertEqual(self.errors, [])
+        self.assertTrue(self.app.status_var.get().startswith("Run: OK (spiral bevel pair)"))
+        report = self.app.warning_var.get()
+        self.assertIn('beta_m = 35 deg, gear 1 left hand', report)
+        self.assertIn('Lengthwise crowning (nominal, at toe and heel): gear 1 10.0 um', report)
+        self.assertIn('Contact pattern (rigid, nominal positions', report)
+        self.assertIn('Gear 2, toe: tooth outline on the back cone', report)
+        self.assertTrue(self.app.last_output_base.startswith('FGPG_spiral_bevel_m2_z12_z20_beta35_'))
+
+    def test_bevel_input_errors(self):
+        self._bevel_inputs(face_width='0')
+        self.app.run_calculation()
+        self.assertEqual(len(self.errors), 1)
+        self.assertIn('face width', self.errors[0])
+        self._bevel_inputs(bevel_profile_crowning2='0.005')
+        self.app.run_calculation()
+        self.assertEqual(len(self.errors), 2)
+        self.assertIn('spiral angle', self.errors[1])
         self.assertFalse(self.app.run_button.instate(['disabled']))
 
     def test_input_panel_scrolls(self):
