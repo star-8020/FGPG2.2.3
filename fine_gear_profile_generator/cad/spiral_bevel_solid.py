@@ -31,6 +31,7 @@ import os
 from typing import List, Optional, Sequence, Tuple
 
 import numpy as np
+from scipy.optimize import brentq
 
 from . import require
 
@@ -75,6 +76,8 @@ OUTER_MARGIN = 0.5
 BELOW_ROOT = 0.5
 # Least distance (in section steps) from R_i and R_e to a section.
 SECTION_CLEARANCE = 0.15
+# Bottom land (mm) of the section shared by the two lofts where the bottom land runs out.
+LAND_SPLIT = 2e-4
 SEWING_TOLERANCE = 1e-6
 BOOLEAN_FUZZY = 1e-6
 
@@ -148,6 +151,45 @@ def section_radii(gear: spiral_bevel.SpiralBevelGear) -> np.ndarray:
     return first + (np.arange(-extra_toe, count + EXTRA_SECTIONS) - phase) * step
 
 
+def section_groups(gear: spiral_bevel.SpiralBevelGear) -> List[np.ndarray]:
+    """The section radii, split where the bottom land runs out (gear 2 toward the toe).
+
+    There the faces of the space change: toward the toe the two root fillets meet in a
+    crease, toward the heel a bottom land lies between them.  A loft through both kinds of
+    section would round off that change and miss the fillets by a few um nearby, so the
+    teeth are lofted in two parts that share the section just on the land side of it (a
+    bottom land of ``LAND_SPLIT`` mm, exact)."""
+
+    radii = section_radii(gear)
+    lands = [gear.section(float(r)).bottom_land for r in radii]
+    step = radii[1] - radii[0]
+    splits = []
+    for i in range(len(radii) - 1):
+        if (lands[i] < 0) == (lands[i + 1] < 0):
+            continue
+        ends = brentq(lambda r: gear.section(r).bottom_land, radii[i], radii[i + 1], xtol=1e-12)
+        land_side = radii[i + 1] if lands[i + 1] > 0 else radii[i]
+        splits.append(brentq(lambda r: gear.section(r).bottom_land - LAND_SPLIT, ends, land_side, xtol=1e-12))
+    if not splits:
+        return [radii]
+    # Each part evenly spaced again: the loft takes its sections at even parameters, and
+    # uneven spacing would cost accuracy everywhere along it.
+    pair = gear.pair
+    ends = [float(radii[0])] + splits + [float(radii[-1])]
+    avoid = (pair.outer_cone_distance - pair.face_width, pair.outer_cone_distance)
+    groups = []
+    for lo, hi in zip(ends[:-1], ends[1:], strict=True):
+        count = max(2, math.ceil((hi - lo) / step) + 1)
+        while True:
+            grid = np.linspace(lo, hi, count)
+            gap = (hi - lo) / (count - 1)
+            if all(np.min(np.abs(grid - r)) >= SECTION_CLEARANCE * gap for r in avoid if lo < r < hi):
+                break
+            count += 1
+        groups.append(grid)
+    return groups
+
+
 def _uniform_spline_edge(points: np.ndarray):
     """Spline through ``points`` at evenly spaced parameters.
 
@@ -203,19 +245,24 @@ def _cap(wire: TopoDS_Wire, height: float) -> TopoDS_Shape:
 def teeth_solid(gear: spiral_bevel.SpiralBevelGear) -> TopoDS_Shape:
     """The teeth (with everything inside them down to the axis) between the first and last sphere."""
 
-    radii = section_radii(gear)
-    wires = [section_wire(gear, float(r)) for r in radii]
-    loft = BRepOffsetAPI_ThruSections(False, False)
-    loft.CheckCompatibility(False)
-    # The sections' points correspond (same meridian parameters), so keep their parameters.
-    loft.SetParType(Approx_ParametrizationType.Approx_IsoParametric)
-    for wire in wires:
-        loft.AddWire(wire)
-    loft.Build()
-    if not loft.IsDone():
-        raise ValueError(f"The teeth of gear {gear.gear} could not be lofted.")
+    groups = section_groups(gear)
+    radii = [float(r) for g in groups for r in g]
+    built = {}
     sewing = BRepBuilderAPI_Sewing(SEWING_TOLERANCE)
-    sewing.Add(loft.Shape())
+    for group in groups:
+        loft = BRepOffsetAPI_ThruSections(False, False)
+        loft.CheckCompatibility(False)
+        # The sections' points correspond (same meridian parameters), so keep their parameters.
+        loft.SetParType(Approx_ParametrizationType.Approx_IsoParametric)
+        for r in group:
+            if float(r) not in built:  # a split section is shared by two lofts
+                built[float(r)] = section_wire(gear, float(r))
+            loft.AddWire(built[float(r)])
+        loft.Build()
+        if not loft.IsDone():
+            raise ValueError(f"The teeth of gear {gear.gear} could not be lofted.")
+        sewing.Add(loft.Shape())
+    wires = [built[radii[0]], built[radii[-1]]]
     # Toe: to the apex; every point of that cap is nearer the apex along the pitch cone
     # than R_i, so in front of the front cone and the front face.  Heel: to a point of the
     # axis whose distance along the pitch cone exceeds R_e, so the cap lies beyond the
@@ -249,7 +296,7 @@ def gear_solid(pair: SpiralBevelPair, gear_number: int, bore: float = 0.0,
     tools.Append(_revolved(blank_profile(gear, bore)))
     common.SetArguments(arguments)
     common.SetTools(tools)
-    common.SetRunParallel(True)
+    common.SetRunParallel(False)
     common.SetFuzzyValue(BOOLEAN_FUZZY)
     common.Build()
     if not common.IsDone():

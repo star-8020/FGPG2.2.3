@@ -53,7 +53,8 @@ class SpiralBevelSolidTests(unittest.TestCase):
         self.assertEqual(report.solids, 1)
         # Per tooth: 2 bottom lands, 2 fillets, 2 flanks, 1 top land; front and back cones
         # and faces, bore.
-        self.assertEqual(report.faces, 7 * self.gear.teeth + 5)
+        # Two lofts (split where the bottom land runs out, inside the blank) halve each face.
+        self.assertEqual(report.faces, 7 * self.gear.teeth * len(self.module.section_groups(self.gear)) + 5)
         profile = self.module.blank_profile(self.gear, self.bore)
         self.assertAlmostEqual(report.bounds[5], profile[-1][1], delta=1e-6)
 
@@ -70,14 +71,13 @@ class SpiralBevelSolidTests(unittest.TestCase):
         radii = np.linspace(inner + 0.05, outer - 0.05, 7)
         for radius in radii:
             section = self.gear.section(float(radius))
-            tolerance = self._tolerance(radius)
             for side in (section.lower, section.upper):
                 for role, span, points, normals in (
                         ('flank', side.flank, section.flank_points, section.flank_normals),
                         ('root_fillet', side.fillet, section.fillet_points, None)):
                     params = np.linspace(*span, 7)[1:-1]
                     pts = radius * points(side, params)
-                    worst = max(worst, max(self._distance(p) for p in pts) / tolerance)
+                    worst = max(worst, max(self._distance(p) for p in pts))
                     # The in/out probes keep away from the front and back cones, where the
                     # classifier can misjudge a point next to an edge.
                     if normals is None or radius in (radii[0], radii[-1]):
@@ -86,10 +86,7 @@ class SpiralBevelSolidTests(unittest.TestCase):
                         with self.subTest(R=radius, role=role):
                             self.assertEqual(self._state(p - step * n), 'in')
                             self.assertEqual(self._state(p + step * n), 'out')
-        self.assertLess(worst, 1.0)
-
-    def _tolerance(self, radius):
-        return 1e-4
+        self.assertLess(worst, 1e-4)
 
     def test_body_and_bore(self):
         g = self.gear
@@ -126,23 +123,13 @@ class SpiralBevelSolidTests(unittest.TestCase):
 
 
 class MeetingFilletsSolidTests(SpiralBevelSolidTests):
-    """Gear 2 of a 15/41 pair: toward the toe its slot is narrower than the two edge
-    rounds, so the root fillets meet above the root cone (the cut came out empty before
-    the fillets were trimmed there)."""
+    """Gear 2 of a 10/20 pair with a wide face: toward the toe its slot is narrower than
+    the two edge rounds, so the root fillets meet above the root cone (for such a gear,
+    15/41 with m = 4 and b = 25, the cut came out empty before the fillets were trimmed
+    there).  A small pair: the 15/41 gear needs several GB for its boolean."""
 
-    pair, number, bore = SpiralBevelPair(teeth1=15, teeth2=41, module=4.0, face_width=25.0,
-                                         spiral_angle_deg=35.0), 2, 40.0
-
-    def _tolerance(self, radius):
-        # Where the bottom land runs out the faces of the tooth space change (the bottom
-        # land ends and the fillets start to meet in a crease).  One loft through all
-        # spheres cannot follow that corner exactly: within about two sections of it the
-        # root fillets are off by up to 0.5 um.  Flanks and everything farther away keep 0.1 um.
-        return 5e-4 if radius < self._land_ends() + 2 * self._step() else 1e-4
-
-    def _step(self):
-        radii = self.module.section_radii(self.gear)
-        return radii[1] - radii[0]
+    pair, number, bore = SpiralBevelPair(teeth1=10, teeth2=20, module=2.0, face_width=8.0,
+                                         spiral_angle_deg=35.0), 2, 4.0
 
     def _land_ends(self):
         from scipy.optimize import brentq
@@ -157,8 +144,18 @@ class MeetingFilletsSolidTests(SpiralBevelSolidTests):
         section = self.gear.section(toe)
         self.assertTrue(section.fillets_meet)
         crease = toe * section.fillet_points(section.lower, section.lower.fillet[0])[0]
-        for k in (0, 7, 20):
-            self.assertLess(self._distance(rot_z(2 * math.pi * k / self.gear.teeth) @ crease), 5e-4)
+        for k in (0, 7, 13):
+            self.assertLess(self._distance(rot_z(2 * math.pi * k / self.gear.teeth) @ crease), 1e-4)
+
+    def test_lofted_in_two_parts(self):
+        # Split where the bottom land runs out, each part evenly spaced.
+        groups = self.module.section_groups(self.gear)
+        self.assertEqual(len(groups), 2)
+        self.assertEqual(groups[0][-1], groups[1][0])
+        self.assertAlmostEqual(self.gear.section(groups[0][-1]).bottom_land, self.module.LAND_SPLIT, delta=1e-9)
+        self.assertLess(groups[0][-1] - self._land_ends(), 0.01)
+        for group in groups:
+            np.testing.assert_allclose(np.diff(group), np.diff(group)[0], rtol=1e-9)
 
     def test_step_files(self):
         self.skipTest("STEP files are tested with the smaller pair.")

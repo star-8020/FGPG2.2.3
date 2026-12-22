@@ -426,6 +426,15 @@ class SphereSection:
     def undercut(self) -> bool:
         return self.lower.undercut or self.upper.undercut
 
+    def _crease_piece_end(self, side: _Side) -> float:
+        """Where the fillet curve starts when the fillets meet: the piece before it (from the
+        crease) stands in for the bottom land.  Smooth in the crease's parameter and shrinking
+        with it, so the curves move smoothly from sphere to sphere."""
+
+        t0, t1 = side.fillet
+        u = (t0 - 0.0) / t1
+        return t0 + t1 * u * (1.0 - u) if t1 > 0 else t0
+
     def outline(self, land_count: int = 8, fillet_count: int = 30, flank_count: int = 60
                 ) -> List[Tuple[str, str, np.ndarray]]:
         """Tooth 0 from the middle of the space below to the middle of the space above.
@@ -447,8 +456,7 @@ class SphereSection:
             # the crease, so that the outline keeps its curves from sphere to sphere (the
             # piece shrinks to nothing as the bottom land does on the other side).
             t0, t1 = side.fillet
-            end = min(2 * t0, 0.5 * (t0 + t1))
-            return self.fillet_points(side, np.linspace(t0, end, land_count))
+            return self.fillet_points(side, np.linspace(t0, self._crease_piece_end(side), land_count))
 
         def parts(side: _Side) -> List[Tuple[str, np.ndarray]]:
             # The flank is sampled at even steps of polar angle: from sphere to sphere the
@@ -459,7 +467,7 @@ class SphereSection:
             z = [side.flank[0]] + [self.roll_at(side, float(t))[1] for t in polars[1:-1]] + [side.flank[1]]
             t0, t1 = side.fillet
             if self.fillets_meet:
-                t0 = min(2 * t0, 0.5 * (t0 + t1))
+                t0 = self._crease_piece_end(side)
             return [("root_fillet", self.fillet_points(side, np.linspace(t0, t1, fillet_count))),
                     ("flank", self.flank_points(side, np.array(z)))]
 

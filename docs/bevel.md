@@ -193,15 +193,18 @@ parallel to the pitch cone for uniform depth) makes the gear.
 
 Where the root fillets meet (see above) the bottom-land curve of a section is the first piece
 of the fillet from the crease, so every section keeps the same curves; the bottom lands are
-splines like the fillets. A boolean result without exactly one solid is an error.
+splines like the fillets. Where the bottom land runs out along the face the faces of the space
+change (a land on one side, a crease on the other), which one loft would round off and miss
+the fillets by a few µm nearby; the teeth are then lofted in two parts that share the sphere
+just on the land side of that place (a bottom land of 0.2 µm, exact), each part with evenly
+spaced sections, and each tooth face there is two faces. A boolean result without exactly one
+solid is an error.
 
 Accuracy: exact tooth points lie on the solid within 0.01 µm, and within 0.1 µm next to where an
-undercut ends along the face (the trim's crease moves fast there). Where the bottom land runs
-out along the face (gear 2 of the 15/41 pair below, near the toe) the faces of the space change
-there, which one loft cannot follow exactly: within about two sections of that place the root
-fillets are off by up to 0.5 µm (flanks stay within 0.01 µm). The example below (z = 12
-with 20) takes about 15 s for both gears and writes about 8 MB per gear; z = 15 with 41,
-m = 4, b = 25 takes about 35 s and writes 13 MB and 33 MB.
+undercut ends along the face (the trim's crease moves fast there) or where the root fillets
+meet. The example below (z = 12 with 20) takes about 25 s for both gears and writes about 8 MB
+per gear; z = 15 with 41, m = 4, b = 25 takes about a minute, needs about 4 GB of memory for
+gear 2's boolean, and writes 13 MB and 33 MB.
 
 ```
 python -m fine_gear_profile_generator.main --headless --bevel --z1 12 --z2 20 --module 2 --face-width 6 --spiral-angle 35 --bore 4 --step
@@ -209,8 +212,8 @@ python -m fine_gear_profile_generator.main --headless --bevel --z1 12 --z2 20 --
 
 Checks (`tests/test_spiral_bevel_solid.py`): valid solid with 7 faces per tooth plus front and
 back cones and faces and bore; exact flank and fillet points from toe to heel on the surface
-within 0.1 µm (0.5 µm next to where gear 2's bottom land runs out, with the crease on the
-surface: 15/41 pair); steps of 0.2 µm into and out of the flanks classify as inside and outside; tooth
+within 0.1 µm, also for gear 2 of a 10/20 pair with b = 8 whose fillets meet over the first
+millimetre of the face (crease on the surface, two lofts); steps of 0.2 µm into and out of the flanks classify as inside and outside; tooth
 and space middles, body and bore; STEP files in mm, read back valid, both gears in mesh.
 
 ## Next steps
