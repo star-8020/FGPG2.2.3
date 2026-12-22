@@ -71,7 +71,7 @@ from dataclasses import dataclass
 from typing import Dict, List, Optional, Tuple
 
 import numpy as np
-from scipy.optimize import brentq, fsolve
+from scipy.optimize import brentq
 
 from .bevel_blank import BevelBlank, BevelGearPair, blank
 
@@ -314,7 +314,7 @@ def _crossing(section_points, rolls_a, rolls_b) -> Optional[Tuple[float, float]]
     rb = np.linspace(*rolls_b, _SEARCH_POINTS)
     a = np.stack(polar_azimuth(fa(ra)), -1)
     b = np.stack(polar_azimuth(fb(rb)), -1)
-    best = None
+    hit = None
     for i in range(len(a) - 2):
         p, r = a[i], a[i + 1] - a[i]
         q = b[2:-1]
@@ -325,21 +325,37 @@ def _crossing(section_points, rolls_a, rolls_b) -> Optional[Tuple[float, float]]
             u = ((q[:, 0] - p[0]) * r[1] - (q[:, 1] - p[1]) * r[0]) / denom
         hits = np.nonzero((t >= 0) & (t <= 1) & (u >= 0) & (u <= 1))[0]
         if len(hits):
-            j = hits[0] + 2
-            best = (ra[i] + t[hits[0]] * (ra[i + 1] - ra[i]), rb[j] + u[hits[0]] * (rb[j + 1] - rb[j]))
+            hit = (i, int(hits[0]) + 2)
             break
-    if best is None:
+    if hit is None:
         return None
+    i, j = hit
 
-    def residual(x):
-        pa = np.array(polar_azimuth(fa(x[0])))
-        pb = np.array(polar_azimuth(fb(x[1])))
-        return pa - pb
+    # Refine on one roll: follow curve b and find curve a's point at the same polar
+    # angle (curve a, the fillet, rises in polar angle from end to end), then bracket
+    # the change of sign of the azimuth difference.
+    def polar_of(f, roll):
+        return float(polar_azimuth(f(roll))[0])
 
-    solution, info, ok, _ = fsolve(residual, best, full_output=True, xtol=1e-14)
-    if ok != 1 or np.max(np.abs(residual(solution))) > 1e-11:
-        raise ValueError("The crossing of root fillet and undercut flank could not be found.")
-    return float(solution[0]), float(solution[1])
+    def azimuth_of(f, roll):
+        return float(polar_azimuth(f(roll))[1])
+
+    a_low, a_high = polar_of(fa, ra[0]), polar_of(fa, ra[-1])
+
+    def difference(roll_b):
+        theta = polar_of(fb, roll_b)
+        roll_a = brentq(lambda r: polar_of(fa, r) - theta, ra[0], ra[-1], xtol=1e-15)
+        return azimuth_of(fb, roll_b) - azimuth_of(fa, roll_a), roll_a
+
+    def inside(roll_b):
+        return a_low <= polar_of(fb, roll_b) <= a_high
+
+    for spread in (0, 1, 2, 4):
+        lo_b, hi_b = rb[max(j - spread, 0)], rb[min(j + 1 + spread, len(rb) - 1)]
+        if inside(lo_b) and inside(hi_b) and difference(lo_b)[0] * difference(hi_b)[0] <= 0:
+            roll_b = brentq(lambda r: difference(r)[0], lo_b, hi_b, xtol=1e-15)
+            return float(difference(roll_b)[1]), float(roll_b)
+    raise ValueError("The crossing of root fillet and undercut flank could not be found.")
 
 
 def tooth_section(pair: BevelGearPair, gear: int) -> BevelToothSection:

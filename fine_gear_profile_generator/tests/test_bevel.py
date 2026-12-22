@@ -204,6 +204,19 @@ class ToothTests(unittest.TestCase):
                     self.assertAlmostEqual(fine, space, delta=2e-9)
         self.assertTrue(bevel.tooth_section(UNDERCUT, 1).undercut)
 
+    def test_undercut_trim_is_continuous(self):
+        # Light and heavy undercut, with and without an edge radius: the fillet ends
+        # exactly where the flank goes on.
+        for z1, z2 in ((12, 60), (9, 9), (10, 30), (6, 30)):
+            for radius in (0.0, 0.2):
+                with self.subTest(z1=z1, z2=z2, radius=radius):
+                    pair = BevelGearPair(teeth1=z1, teeth2=z2, module=1.0, face_width=2.0,
+                                         edge_radius_factor=radius)
+                    section = bevel.tooth_section(pair, 1)
+                    self.assertTrue(section.undercut)
+                    np.testing.assert_allclose(section.fillet_points(section.fillet_rolls[1]),
+                                               section.flank_points(section.flank_rolls[0]), atol=1e-13)
+
     def test_surface_is_a_cone_through_the_apex(self):
         section = bevel.tooth_section(PAIR, 1)
         b = section.blank
