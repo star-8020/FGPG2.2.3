@@ -367,10 +367,30 @@ class TestGearAppGui(unittest.TestCase):
         self.assertIn('tip_shortening', self.errors[0])
         self.assertNotEqual(self.app.vars['module_m'].get(), '3')
 
+    def test_herringbone_section(self):
+        import json
+        section = next(s for s in self.app.advanced_sections if 'Herringbone' in s['title'])
+        self.assertFalse(section['open'])
+        self.assertEqual(self.app.vars['herringbone'].get(), 'off')
+        # A file with herringbone gears opens the section and the run makes them.
+        path = os.path.join(self._tmp.name, 'herringbone.json')
+        with open(path, 'w', encoding='utf-8') as handle:
+            json.dump({'helix_angle_beta': '30', 'face_width': '20', 'herringbone': True,
+                       'herringbone_round': '2'}, handle)
+        self.app.load_params_from_file(path)
+        self.assertEqual(self.errors, [])
+        self.assertTrue(section['open'])
+        self.assertEqual(self.app.vars['herringbone'].get(), 'on')
+        self.app.run_calculation()
+        self.assertEqual(self.errors, [])
+        self.assertIn("Herringbone", self.app.warning_var.get())
+
     def test_advanced_inputs_fold_and_open_on_load(self):
         import json
-        # gear 1, gear 2, ISO 6336 load capacity (the flank line sections: their own test)
-        sections = [s for s in self.app.advanced_sections if 'Flank line' not in s['title']]
+        # gear 1, gear 2, ISO 6336 load capacity (the flank line and herringbone sections:
+        # their own tests)
+        sections = [s for s in self.app.advanced_sections
+                    if 'Flank line' not in s['title'] and 'Herringbone' not in s['title']]
         self.assertEqual(len(sections), 3)
         for section in sections:
             self.assertFalse(section['open'])
