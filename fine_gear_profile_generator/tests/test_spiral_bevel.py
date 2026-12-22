@@ -267,6 +267,28 @@ def _gap(s1, s2, to_mesh, from_mesh, side, k, z):
     return max(lo - rel, rel - hi)
 
 
+class CommandLineTests(unittest.TestCase):
+
+    def test_headless_report(self):
+        import os
+        import tempfile
+        from contextlib import redirect_stdout
+        from io import StringIO
+
+        from fine_gear_profile_generator import main
+
+        with tempfile.TemporaryDirectory() as tmp:
+            with redirect_stdout(StringIO()), self.assertRaises(SystemExit) as stop:
+                main.main(['--headless', '--bevel', '--z1', '12', '--z2', '20', '--module', '2',
+                           '--face-width', '6', '--spiral-angle', '35', '--spiral-hand', 'left',
+                           '--cutter-radius', '22', '--output-dir', tmp, '--name', 'pair'])
+            self.assertEqual(stop.exception.code, 0)
+            with open(os.path.join(tmp, 'pair.txt'), encoding='utf-8') as handle:
+                report = handle.read()
+            self.assertIn('beta_m = 35 deg, gear 1 left hand, cutter radius r_c = 22.0000 mm', report)
+            self.assertIn('Gear 2: z = 20', report)
+
+
 class MeshTests(unittest.TestCase):
 
     def test_conjugate_without_backlash(self):

@@ -374,8 +374,14 @@ class SphereSection:
                              np.full_like(phi, math.cos(theta))], -1)
 
         def parts(side: _Side) -> List[Tuple[str, np.ndarray]]:
+            # The flank is sampled at even steps of polar angle: from sphere to sphere the
+            # samples then move smoothly, also where the undercut crossing comes and goes
+            # (the flank's start then moves fast along the blade but hardly on the gear).
+            start = float(polar_azimuth(self.flank_points(side, side.flank[0]))[0][0])
+            polars = np.linspace(start, self.tip, flank_count)
+            z = [side.flank[0]] + [self.roll_at(side, float(t))[1] for t in polars[1:-1]] + [side.flank[1]]
             return [("root_fillet", self.fillet_points(side, np.linspace(*side.fillet, fillet_count))),
-                    ("flank", self.flank_points(side, np.linspace(*side.flank, flank_count)))]
+                    ("flank", self.flank_points(side, np.array(z)))]
 
         lower, upper = parts(self.lower), parts(self.upper)
         low_root = float(polar_azimuth(lower[0][1][0])[1])

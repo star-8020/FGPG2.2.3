@@ -358,14 +358,15 @@ def run_headless_mode(
 
 
 def run_bevel_headless(args) -> int:
-    """A straight bevel gear pair without a GUI (issue #45): report and, with ``--step``, solids.
+    """A bevel gear pair without a GUI (issue #45): report and, with ``--step``, solids.
 
     Uses ``--z1``, ``--z2``, ``--module`` (outer transverse module), ``--face-width``,
     ``--shaft-angle``, ``--pressure-angle``, ``--addendum``, ``--dedendum``,
     ``--hob-edge`` (edge radius of the crown gear's tooth), ``--x1``, ``--x2``,
     ``--bore``, ``--bore-2``, ``--name`` and ``--output-dir``; writes
     ``<name>.txt`` and, with ``--step``, ``<name>.step``, ``<name>_gear1.step``
-    and ``<name>_gear2.step``.
+    and ``<name>_gear2.step``.  With ``--spiral-angle`` (and ``--spiral-hand``,
+    ``--cutter-radius``) a face-milled spiral bevel pair instead of a straight one.
     """
 
     from datetime import datetime
@@ -373,7 +374,8 @@ def run_bevel_headless(args) -> int:
     from .core import bevel
     from .core.bevel_blank import BevelGearPair
 
-    print("Running in headless mode (straight bevel gears)...")
+    spiral = args.spiral_angle is not None
+    print(f"Running in headless mode ({'spiral' if spiral else 'straight'} bevel gears)...")
     if args.step and not step_exporter.available():
         print(f"An error occurred during the headless run: {cad.INSTALL_HINT}", file=sys.stderr)
         return 1
@@ -385,8 +387,11 @@ def run_bevel_headless(args) -> int:
         values = {'shaft_angle_deg': args.shaft_angle, 'pressure_angle_deg': args.pressure_angle,
                   'addendum_factor': args.a, 'dedendum_factor': args.d, 'edge_radius_factor': args.c,
                   'profile_shift1': args.x1, 'profile_shift2': args.x2}
+        values = {k: v for k, v in values.items() if v is not None}
+        if spiral:
+            return _run_spiral_bevel(args, values)
         pair = BevelGearPair(teeth1=args.z1, teeth2=args.z2, module=args.module, face_width=args.face_width,
-                             **{k: v for k, v in values.items() if v is not None})
+                             **values)
         sections = [bevel.tooth_section(pair, gear) for gear in (1, 2)]
         config_data = config_manager.load_app_config()
         working_dir = config_manager.resolve_working_directory(
@@ -414,6 +419,50 @@ def run_bevel_headless(args) -> int:
     except Exception as exc:  # report any failure as a non-zero exit code
         print(f"An error occurred during the headless run: {exc}", file=sys.stderr)
         return 1
+    return 0
+
+
+def _run_spiral_bevel(args, values: dict) -> int:
+    """The spiral bevel part of :func:`run_bevel_headless` (inputs already checked)."""
+
+    from datetime import datetime
+
+    from .core import spiral_bevel
+    from .core.bevel_blank import SpiralBevelPair
+
+    extra = {'hand': args.spiral_hand, 'cutter_radius': args.cutter_radius}
+    pair = SpiralBevelPair(teeth1=args.z1, teeth2=args.z2, module=args.module, face_width=args.face_width,
+                           spiral_angle_deg=args.spiral_angle, **values,
+                           **{k: v for k, v in extra.items() if v is not None})
+    lines = [pair.report()]
+    toe = pair.outer_cone_distance - pair.face_width
+    for number in (1, 2):
+        gear = spiral_bevel.SpiralBevelGear(pair, number)
+        undercut = []
+        for name, radius in (('toe', toe), ('mean point', pair.mean_cone_distance),
+                             ('heel', pair.outer_cone_distance)):
+            if gear.section(radius).undercut:  # also stops on a pointed tooth
+                undercut.append(name)
+        if undercut:
+            lines.append(f"  Note: gear {number} is undercut at the {', '.join(undercut)} "
+                         f"(the root fillet cuts into the flank).")
+    config_data = config_manager.load_app_config()
+    working_dir = config_manager.resolve_working_directory(
+        args.output_dir or config_manager.get_default_working_directory(config_data))
+    os.makedirs(working_dir, exist_ok=True)
+    base = args.name or (f"FGPG_spiral_bevel_m{pair.module:g}_z{pair.teeth1}_z{pair.teeth2}"
+                         f"_beta{pair.spiral_angle_deg:g}_{datetime.now().strftime('%Y%m%d-%H%M%S')}")
+    report = "\n".join(lines) + "\n"
+    report_path = os.path.join(working_dir, base + '.txt')
+    with open(report_path, 'w', encoding='utf-8') as handle:
+        handle.write(report)
+    print(report, end='')
+    print(f"Wrote {report_path}")
+    if args.step:
+        from .cad import spiral_bevel_solid
+        bores = (args.bore or 0.0, args.bore2 or 0.0)
+        for path in spiral_bevel_solid.write_steps(pair, working_dir, base, bores):
+            print(f"Wrote {path}")
     return 0
 
 
@@ -537,6 +586,13 @@ def main(argv: Optional[list[str]] = None) -> None:
                              'see docs/bevel.md.')
     parser.add_argument('--shaft-angle', type=float,
                         help='Headless, with --bevel: shaft angle Sigma [deg] (default 90).')
+    parser.add_argument('--spiral-angle', type=float,
+                        help='Headless, with --bevel: mean spiral angle beta_m [deg]; makes a face-milled '
+                             'spiral bevel pair (uniform depth) instead of a straight one.')
+    parser.add_argument('--spiral-hand', choices=('right', 'left'),
+                        help='Headless, with --bevel --spiral-angle: hand of spiral of gear 1 (default right).')
+    parser.add_argument('--cutter-radius', type=float,
+                        help='Headless, with --bevel --spiral-angle: cutter radius r_c [mm] (default R_m).')
     parser.add_argument('--pressure-angle', type=float,
                         help='Headless: pressure angle alpha [deg] (normal for helical gears).')
     parser.add_argument('--backlash', type=float, help='Headless: backlash factor b.')
@@ -617,8 +673,8 @@ def main(argv: Optional[list[str]] = None) -> None:
 
     if args.headless and args.bevel:
         sys.exit(run_bevel_headless(args))
-    if args.bevel or args.shaft_angle is not None:
-        parser.error("--bevel and --shaft-angle need --headless (and --shaft-angle needs --bevel).")
+    if args.bevel or args.shaft_angle is not None or args.spiral_angle is not None:
+        parser.error("--bevel, --shaft-angle and --spiral-angle need --headless (and the others need --bevel).")
     if args.headless:
         overrides = {'module': args.module, 'z1': args.z1, 'z2': args.z2,
                      'x1': args.x1, 'x2': args.x2, 'helix_angle': args.helix_angle,

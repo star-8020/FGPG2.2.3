@@ -2,8 +2,9 @@
 
 Status: **straight bevel gears**: tooth geometry (`core/bevel_blank.py`, `core/bevel.py`),
 solids and STEP files (`cad/bevel_solid.py`), command line `--headless --bevel`.
-**Spiral bevel gears** (face-milled, uniform depth): tooth geometry (`core/spiral_bevel.py`);
-solids and command line follow.
+**Spiral bevel gears** (face-milled, uniform depth): tooth geometry (`core/spiral_bevel.py`),
+solids and STEP files (`cad/spiral_bevel_solid.py`), command line `--headless --bevel
+--spiral-angle`.
 Not yet: DXF, GUI, flank modifications (contact localisation), load capacity.
 ISO 23509-1 (bevel gear geometry) was not at hand; every convention it may define differently
 is kept in `core/bevel_blank.py` and listed below, so the two can be aligned later.
@@ -164,10 +165,36 @@ line at every roll: the pair is exactly conjugate with line contact (no contact 
   gear 2 (gap 0 within 1e-10 rad) and nowhere cut into it.
 - Undercut pinion (z = 8): fillet and flank trimmed at their crossing.
 
+### Spiral bevel solids and STEP (`cad/spiral_bevel_solid.py`)
+
+The teeth are no longer cones through the apex, so the solid is lofted through sphere sections
+(each from `core/spiral_bevel.py`, exact): sections at most 0.6 m_mn apart from the toe to beyond
+the heel, two more beyond each end to keep the loft's end effects out of the kept part (fewer at
+the toe if the tooth would be pointed there). Every section's curves have the same number of
+points at the same parameters, so the loft keeps a modest number of poles; the flank is sampled
+at even steps of polar angle, so the samples move smoothly from sphere to sphere also where the
+undercut crossing appears or vanishes. The ends are closed by ruled caps to points of the axis
+(the toe's to the apex), which lie outside the blank, so the closed solid holds the body under
+the roots; one boolean with the blank of revolution (as for straight bevels, with its lines
+parallel to the pitch cone for uniform depth) makes the gear.
+
+Accuracy: exact tooth points lie on the solid within 0.01 µm, and within 0.1 µm next to where an
+undercut ends along the face (the trim's crease moves fast there). The example below (z = 12
+with 20) takes about 15 s for both gears and writes about 8 MB per gear.
+
+```
+python -m fine_gear_profile_generator.main --headless --bevel --z1 12 --z2 20 --module 2 --face-width 6 --spiral-angle 35 --bore 4 --step
+```
+
+Checks (`tests/test_spiral_bevel_solid.py`): valid solid with 7 faces per tooth plus front and
+back cones and faces and bore; exact flank and fillet points from toe to heel on the surface
+within 0.1 µm; steps of 0.2 µm into and out of the flanks classify as inside and outside; tooth
+and space middles, body and bore; STEP files in mm, read back valid, both gears in mesh.
+
 ## Next steps
 
 1. GUI and DXF (the tooth on the back cone, developed) for bevel pairs.
-2. Spiral bevel solids, STEP and command line; then contact localisation (cutter radius and
-   blade angle mismatch, flank modifications).
+2. Contact localisation for spiral bevels (cutter radius and blade angle mismatch, flank
+   modifications), tapered depth.
 3. Machining-centre mode (issue #41) on bevel teeth.
 4. Align with ISO 23509-1 once its text is available.
