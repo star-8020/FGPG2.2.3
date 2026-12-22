@@ -322,6 +322,12 @@ class SpiralBevelPair:
             the root, where the arc keeps bending).  Made with blades whose profile is a
             circular arc tangent to the straight blade at the pitch plane; 0 (the default)
             keeps the straight blades.
+        bias1, bias2: Flank twist (bias, mm): relief, normal to the flank, at the heel end
+            of the tooth at the tip on the mean-sphere scale, the same at the toe end
+            toward the root, and as much added at the other two corners; the pressure angle
+            changes linearly along the tooth.  Made by twisting the crown tooth's flanks
+            (their offset from the blade cone grows with the distance along the tooth and
+            from the pitch plane); 0 (the default) keeps the blade cones.
     """
 
     teeth1: int
@@ -344,6 +350,8 @@ class SpiralBevelPair:
     lengthwise_crowning2: float = 0.0
     profile_crowning1: float = 0.0
     profile_crowning2: float = 0.0
+    bias1: float = 0.0
+    bias2: float = 0.0
 
     def as_straight(self) -> BevelGearPair:
         """The same pitch cones, sizes and depths as inputs of :class:`BevelGearPair`."""
@@ -395,12 +403,18 @@ class SpiralBevelPair:
             if not 0 <= amount < 0.05 * self.depths(gear)[0]:
                 raise ValueError(f"Gear {gear}: the profile crowning must lie between 0 and 5 % of the "
                                  f"addendum (got {amount:g} mm).")
+            if not abs(self.bias(gear)) < 0.05 * self.depths(gear)[0]:
+                raise ValueError(f"Gear {gear}: the bias must be smaller than 5 % of the addendum "
+                                 f"(got {self.bias(gear):g} mm).")
 
     def lengthwise_crowning(self, gear: int) -> float:
         return self.lengthwise_crowning1 if gear == 1 else self.lengthwise_crowning2
 
     def profile_crowning(self, gear: int) -> float:
         return self.profile_crowning1 if gear == 1 else self.profile_crowning2
+
+    def bias(self, gear: int) -> float:
+        return self.bias1 if gear == 1 else self.bias2
 
     def tooth_thickness(self, gear: int) -> float:
         """``s_mn = m_mn (pi/2 + 2 x tan(alpha_n) + x_s)`` (FGPG's definition, see above)."""
@@ -437,4 +451,8 @@ class SpiralBevelPair:
         if crowned:
             lines.append("  Profile crowning (at the tip on the mean sphere): " + ", ".join(
                 f"gear {g} {self.profile_crowning(g) * 1000:.1f} um" for g in crowned))
+        twisted = [g for g in GEARS if self.bias(g)]
+        if twisted:
+            lines.append("  Bias (relief at heel tip and toe root, nominal): " + ", ".join(
+                f"gear {g} {self.bias(g) * 1000:.1f} um" for g in twisted))
         return "\n".join(lines)

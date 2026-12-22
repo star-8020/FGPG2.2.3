@@ -46,8 +46,7 @@ def _inside_crown_tooth(gear, points):
 
     inside = np.ones(len(points), dtype=bool)
     for blade in gear.blades:
-        rho = np.hypot(points[:, 0] - blade.centre[0], points[:, 1] - blade.centre[1])
-        z = points[:, 2]
+        rho, z = blade.meridian_of(points)
         meridian = np.stack([rho, z], -1)
         inside &= blade.flank_depth(rho, z) >= 0
         inside &= (z - blade.tip) * blade.n_tip[1] >= 0
@@ -323,7 +322,7 @@ class CommandLineTests(unittest.TestCase):
                 main.main(['--headless', '--bevel', '--z1', '12', '--z2', '20', '--module', '2',
                            '--face-width', '6', '--spiral-angle', '35', '--spiral-hand', 'left',
                            '--cutter-radius', '22', '--lengthwise-crowning', '0.01',
-                           '--bevel-profile-crowning-2', '0.005',
+                           '--bevel-profile-crowning-2', '0.005', '--bevel-bias', '-0.004',
                            '--output-dir', tmp, '--name', 'pair'])
             self.assertEqual(stop.exception.code, 0)
             with open(os.path.join(tmp, 'pair.txt'), encoding='utf-8') as handle:
@@ -332,6 +331,7 @@ class CommandLineTests(unittest.TestCase):
             self.assertIn('Gear 2: z = 20', report)
             self.assertIn('Lengthwise crowning (nominal, at toe and heel): gear 1 10.0 um', report)
             self.assertIn('Profile crowning (at the tip on the mean sphere): gear 2 5.0 um', report)
+            self.assertIn('Bias (relief at heel tip and toe root, nominal): gear 1 -4.0 um', report)
 
     def test_crowning_needs_a_spiral_bevel(self):
         from contextlib import redirect_stderr, redirect_stdout
@@ -427,6 +427,46 @@ class LocalisationTests(unittest.TestCase):
                 with self.subTest(gear=g, flank=name):
                     self.assertAlmostEqual(tip, self.PROFILE, delta=0.05 * self.PROFILE)
                     self.assertGreater(below, tip)
+
+    def test_bias(self):
+        # Pressure angle changing along the tooth: relief at heel tip and toe root, the same
+        # added at heel root and toe tip, nothing on the pitch cone.
+        bias = 0.02
+        for g, (plain, _) in self.gears.items():
+            twisted = sb.SpiralBevelGear(replace(PAIR, **{f'bias{g}': bias}), g)
+            toe, heel = PAIR.outer_cone_distance - PAIR.face_width, PAIR.outer_cone_distance
+            for name in ('lower', 'upper'):
+                for radius in _radii(PAIR):
+                    with self.subTest(gear=g, flank=name, R=radius):
+                        self.assertAlmostEqual(_flank_shift(plain, twisted, radius, plain.delta, name), 0.0,
+                                               delta=1e-9)
+                for radius, upward in ((heel, 1), (toe, -1)):
+                    tip = _flank_shift(plain, twisted, radius, plain.face_polar(radius), name)
+                    root = _flank_shift(plain, twisted, radius, plain.delta - math.asin(plain.addendum / radius), name)
+                    with self.subTest(gear=g, flank=name, R=radius):
+                        self.assertGreater(upward * tip, 0.75 * bias)
+                        self.assertLess(upward * tip, 1.4 * bias)
+                        self.assertGreater(-upward * root, 0.75 * bias)
+                        self.assertLess(-upward * root, 1.4 * bias)
+            with self.subTest(gear=g, check='mean tip'):
+                for name in ('lower', 'upper'):
+                    tip = _flank_shift(plain, twisted, PAIR.mean_cone_distance, plain.face_polar(PAIR.mean_cone_distance),
+                                       name)
+                    self.assertLess(abs(tip), 0.1 * bias)
+
+    def test_twisted_still_generated_exactly(self):
+        gear = sb.SpiralBevelGear(replace(PAIR, bias1=0.02, profile_crowning1=0.01, lengthwise_crowning1=0.02), 1)
+        radius = PAIR.outer_cone_distance - 0.5
+        section = gear.section(radius)
+        for theta in (0.5 * (gear.delta + section.tip), 0.5 * (gear.delta + section.root)):
+            with self.subTest(theta=theta):
+                exact = section.azimuth(section.lower, theta)
+                rolls = np.linspace(-0.5, 0.5, 1001)
+                fine_phis = np.linspace(exact - 2e-4, exact + 2e-4, 2001)
+                best_roll = max(rolls, key=lambda r: _swept_lower_flank(gear, radius, theta, [r], fine_phis))
+                fine = _swept_lower_flank(gear, radius, theta,
+                                          np.linspace(best_roll - 1e-3, best_roll + 1e-3, 401), fine_phis)
+                self.assertLess(abs(fine - exact), 5e-7)
 
     def test_profile_crowned_still_generated_exactly(self):
         gear = self.profiled[1]
