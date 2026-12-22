@@ -5,6 +5,14 @@ FGPG generates precise 2D tooth profiles of spur and helical gear pairs, externa
 them as DXF (CAD) and PNG (preview). Each tooth is assembled from exact primitives: involute flanks and root fillets as fit-point SPLINEs, and the tip and root
 circles as ARCs.
 
+With the optional CAD layer it also writes the gear solids as STEP files
+([3D solids as STEP](#3d-solids-as-step)), with profile and flank line modifications (ISO 21771-1, 8.3 to 8.5),
+and straight bevel pairs from the command line ([Bevel gears](docs/bevel.md)). Given a torque, it reports the
+Hertz contact stress and, given the load factors, ISO 6336 load capacity reference values
+([Hertz contact stress](docs/gear-data.md#hertz-contact-stress)); given a ball end mill, the machining-centre
+passes over the fillet as a tool path CSV
+([Machining centre](docs/fillets.md#machining-centre-the-fillet-within-a-ball-end-mill-issue-41)).
+
 The root fillet can be generated in three ways, chosen per gear:
 
 | Method | Model | When to use |

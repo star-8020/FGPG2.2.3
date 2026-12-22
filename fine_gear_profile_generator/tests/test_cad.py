@@ -15,8 +15,8 @@ import pytest
 
 from fine_gear_profile_generator import cad
 from fine_gear_profile_generator.core import gear_core, model3d
-from fine_gear_profile_generator.core.models import (SegmentationSettings, ShaperCutterParameters,
-                                                     Spline)
+from fine_gear_profile_generator.core.models import (Arc, ProfileSegment, SegmentationSettings,
+                                                     ShaperCutterParameters, Spline)
 from fine_gear_profile_generator.utils.config_manager import get_default_gear_pair_parameters
 
 BASE = get_default_gear_pair_parameters()
@@ -138,6 +138,68 @@ class CadTests(unittest.TestCase):
                     self.assertAlmostEqual(after.volume / before.volume, 1.0, delta=1e-9)
                     np.testing.assert_allclose(after.bounds, before.bounds, atol=1e-6)
                     self.assertAlmostEqual(before.bounds[2], -WIDTH, delta=1e-6)
+
+
+@pytest.mark.step
+@unittest.skipUnless(cad.available() or os.environ.get("FGPG_REQUIRE_CAD"), cad.INSTALL_HINT)
+class EdgeTests(unittest.TestCase):
+    """Single curves of the chain as edges: short arcs, both directions, degenerate splines."""
+
+    @staticmethod
+    def _travel(edge):
+        """Start, end and unit start tangent of the edge in its direction of travel."""
+        from OCP.BRep import BRep_Tool
+        from OCP.BRepAdaptor import BRepAdaptor_Curve
+        from OCP.gp import gp_Pnt, gp_Vec
+        from OCP.TopAbs import TopAbs_REVERSED
+        from OCP.TopExp import TopExp
+
+        def xy(vertex):
+            p = BRep_Tool.Pnt_s(vertex)
+            return np.array([p.X(), p.Y()])
+
+        start, end = xy(TopExp.FirstVertex_s(edge, True)), xy(TopExp.LastVertex_s(edge, True))
+        curve = BRepAdaptor_Curve(edge)
+        reversed_ = edge.Orientation() == TopAbs_REVERSED
+        u = curve.LastParameter() if reversed_ else curve.FirstParameter()
+        p, v = gp_Pnt(), gp_Vec()
+        curve.D1(u, p, v)
+        tangent = np.array([v.X(), v.Y()]) * (-1.0 if reversed_ else 1.0)
+        return start, end, tangent / np.linalg.norm(tangent), curve
+
+    def test_short_arcs_keep_their_circle_ends_and_direction(self):
+        from OCP.GeomAbs import GeomAbs_Circle
+
+        from fine_gear_profile_generator.cad import occ_outline
+
+        centre, radius = (3.0, -2.0), 40.0
+        for start_angle, end_angle in ((0.3, 0.3 + 1e-4), (0.3 + 1e-4, 0.3), (2.0, 2.0 + 1e-7), (1.0, 2.5)):
+            for reverse in (False, True):
+                with self.subTest(start=start_angle, end=end_angle, reverse=reverse):
+                    seg = ProfileSegment(role="top_land", side=None,
+                                         curve=Arc(centre, radius, start_angle, end_angle),
+                                         start_tangent=(0.0, 1.0), end_tangent=(0.0, 1.0), reverse=reverse)
+                    start, end, tangent, curve = self._travel(occ_outline.segment_edge(seg))
+                    self.assertEqual(curve.GetType(), GeomAbs_Circle)
+                    circle = curve.Circle()
+                    self.assertAlmostEqual(circle.Radius(), radius, delta=1e-12)
+                    self.assertAlmostEqual(circle.Location().X(), centre[0], delta=1e-12)
+                    self.assertAlmostEqual(circle.Location().Y(), centre[1], delta=1e-12)
+                    np.testing.assert_allclose(start, seg.start, atol=1e-9)
+                    np.testing.assert_allclose(end, seg.end, atol=1e-9)
+                    # The tangent at the start points along the travel: perpendicular to the
+                    # radius and towards the end.
+                    radial = (seg.start - np.array(centre)) / radius
+                    self.assertAlmostEqual(float(tangent @ radial), 0.0, delta=1e-9)
+                    self.assertGreater(float(tangent @ (seg.end - seg.start)), 0.0)
+
+    def test_a_spline_of_one_distinct_point_is_refused(self):
+        from fine_gear_profile_generator.cad import occ_outline
+
+        seg = ProfileSegment(role="flank", side="left", curve=Spline([(1.0, 2.0), (1.0, 2.0)]),
+                             start_tangent=(0.0, 1.0), end_tangent=(0.0, 1.0))
+        with self.assertRaisesRegex(ValueError, "flank curve has fewer than two distinct points"):
+            occ_outline.segment_edge(seg)
 
 
 if __name__ == "__main__":
