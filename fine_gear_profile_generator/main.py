@@ -441,7 +441,7 @@ def _run_spiral_bevel(args, values: dict) -> int:
 
     from datetime import datetime
 
-    from .core import spiral_bevel
+    from .core import spiral_bevel, spiral_bevel_contact
     from .core.bevel_blank import SpiralBevelPair
 
     extra = {'hand': args.spiral_hand, 'cutter_radius': args.cutter_radius,
@@ -469,6 +469,8 @@ def _run_spiral_bevel(args, values: dict) -> int:
         if meet:
             lines.append(f"  Note: gear {number} has no bottom land at the {', '.join(meet)}: the slot is "
                          f"narrower than the two edge rounds, and its root fillets meet above the root cone.")
+    if spiral_bevel_contact.localised(pair):
+        lines.append(spiral_bevel_contact.report(pair))
     config_data = config_manager.load_app_config()
     working_dir = config_manager.resolve_working_directory(
         args.output_dir or config_manager.get_default_working_directory(config_data))

@@ -219,6 +219,30 @@ its points on a sphere come from a short fixed-point iteration on the angle and 
 the surface's derivatives, and the contact condition is the same closed form. On a cutting
 machine a bias comes from machine settings (such as a modified roll); here it is set directly.
 
+**Contact pattern and motion curve** (`core/spiral_bevel_contact.py`, in the report whenever a
+pair is localised): to first order in the amounts each gear's flank moves, normal to itself, by
+its crown flank's offset at the point that generates it, so the gap between the two gears at a
+reference crown point p is the ease-off e(p) = d1(p) + d2(p) (the depths of p in the two modified
+crown teeth). Every crown point lies on one contact line, the one in mesh at its crown roll ψ(p)
+(closed form). Along a line the gears touch where e is least, m(ψ); the tooth pairs follow one
+another a crown pitch τ apart in roll and the pair with the least gap carries,
+M(ψ) = min_k m(ψ + kτ), the transmission error as a normal gap. The pattern is where
+e(p) − M(ψ(p)) is at most the marking compound's thickness (6 µm), as on a roll test, for rigid
+gears at their nominal positions (no load, no misalignment). The report gives, for each flank
+pair on gear 1's flank, the pattern's share of the face and of the height with its cone distances
+and depths, its centre relative to the mean point, the edges it reaches and the peak-to-peak
+transmission error. Example (15/41, m 4, b 25, gear 1 with 30 µm lengthwise and 20 µm profile
+crowning): about 60 % of the face and 70 % of the height, centred within 0.1 mm of the mean point,
+reaching no edge, transmission error about 6.5 µm.
+
+The first-order mapping agrees with the exact flanks within 0.1 µm (1 %) for amounts of
+20 to 30 µm. Not yet: misalignments (V, H, J offsets), load and deflection.
+
+Checks (`test_spiral_bevel_contact.py`): the exact pair has line contact over the whole flank and
+no transmission error; lengthwise crowning keeps the pattern off toe and heel, profile crowning
+off tip and root, both together leave a middle pattern and a transmission error; the ease-off
+equals the exact flanks' relief at sample points (1 % or 0.2 µm).
+
 Checks (`LocalisationTests`): no change at the mean point (1e-12 mm), relief at toe and heel
 within 15 % of C on both flanks of both gears, toe less than heel; the brute-force sweep of the
 crowned crown tooth agrees with the closed form (5e-7 rad); crowned gear 1 with the exact gear 2
