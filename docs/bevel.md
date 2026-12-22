@@ -144,7 +144,15 @@ line at every roll: the pair is exactly conjugate with line contact (no contact 
 - The crown tooth of gear 1 is the cutter's point width W = π m_mn − s_mn1 with
   s_mn = m_mn (π/2 + 2 x tan α_n + x_s); gear 2's crown tooth is gear 1's crown space narrowed on
   each side by (s_mn1 + s_mn2 − π m_mn)/2. With a constant point width the space is equally wide
-  along the face, so the tooth is thinner at the toe (a pointed toe is reported).
+  along the face, so the tooth is thinner at the toe (a pointed toe is reported). Gear 2's
+  space is cut by two blade circles about different centres, so it narrows toward the toe;
+  where it is narrower at the bottom than the two edge rounds need, the two root fillets meet
+  above the root cone and there is no bottom land. The space bottom is then the crease where
+  the fillets cross (`SphereSection.fillets_meet`, `bottom_land` < 0), and the report names
+  the toe, mean point or heel where this happens. Assumed: each fillet is the envelope of the
+  whole edge round, also where the crown tooth's two rounds would overlap; a brute-force sweep
+  of the real crown tooth agrees (nothing is cut below the crease). ISO 23509 limits the slot
+  width, and a pair that needs this trim inside the face should be checked against it.
 - r_c defaults to R_m. The edge radius is constant along the face.
 - Hand: seen from the apex side along the gear axis, the outer half of a right-hand tooth turns
   clockwise from the mean point (its azimuth rises towards the heel). Gear 2 has the other hand.
@@ -164,13 +172,18 @@ line at every roll: the pair is exactly conjugate with line contact (no contact 
 - Conjugacy: on spheres at toe, mean and heel and at several rolls, both flanks of gear 1 touch
   gear 2 (gap 0 within 1e-10 rad) and nowhere cut into it.
 - Undercut pinion (z = 8): fillet and flank trimmed at their crossing.
+- Fillets meeting (z = 10 with 40, gear 2 at the toe): no bottom land, both fillets start at
+  the crease, the outline is closed, and the brute-force sweep cuts nothing below the crease
+  and as far as the trimmed fillet above it (5e-7 rad).
 
 ### Spiral bevel solids and STEP (`cad/spiral_bevel_solid.py`)
 
 The teeth are no longer cones through the apex, so the solid is lofted through sphere sections
 (each from `core/spiral_bevel.py`, exact): sections at most 0.6 m_mn apart from the toe to beyond
 the heel, two more beyond each end to keep the loft's end effects out of the kept part (fewer at
-the toe if the tooth would be pointed there). Every section's curves have the same number of
+the toe if the tooth would be pointed there). No section lies on R_i or R_e: such a sphere
+touches the front or back cone along the pitch circle, and a section edge tangent to a blank
+face made the boolean fail. Every section's curves have the same number of
 points at the same parameters, so the loft keeps a modest number of poles; the flank is sampled
 at even steps of polar angle, so the samples move smoothly from sphere to sphere also where the
 undercut crossing appears or vanishes. The ends are closed by ruled caps to points of the axis
@@ -178,9 +191,17 @@ undercut crossing appears or vanishes. The ends are closed by ruled caps to poin
 the roots; one boolean with the blank of revolution (as for straight bevels, with its lines
 parallel to the pitch cone for uniform depth) makes the gear.
 
+Where the root fillets meet (see above) the bottom-land curve of a section is the first piece
+of the fillet from the crease, so every section keeps the same curves; the bottom lands are
+splines like the fillets. A boolean result without exactly one solid is an error.
+
 Accuracy: exact tooth points lie on the solid within 0.01 µm, and within 0.1 µm next to where an
-undercut ends along the face (the trim's crease moves fast there). The example below (z = 12
-with 20) takes about 15 s for both gears and writes about 8 MB per gear.
+undercut ends along the face (the trim's crease moves fast there). Where the bottom land runs
+out along the face (gear 2 of the 15/41 pair below, near the toe) the faces of the space change
+there, which one loft cannot follow exactly: within about two sections of that place the root
+fillets are off by up to 0.5 µm (flanks stay within 0.01 µm). The example below (z = 12
+with 20) takes about 15 s for both gears and writes about 8 MB per gear; z = 15 with 41,
+m = 4, b = 25 takes about 35 s and writes 13 MB and 33 MB.
 
 ```
 python -m fine_gear_profile_generator.main --headless --bevel --z1 12 --z2 20 --module 2 --face-width 6 --spiral-angle 35 --bore 4 --step
@@ -188,7 +209,8 @@ python -m fine_gear_profile_generator.main --headless --bevel --z1 12 --z2 20 --
 
 Checks (`tests/test_spiral_bevel_solid.py`): valid solid with 7 faces per tooth plus front and
 back cones and faces and bore; exact flank and fillet points from toe to heel on the surface
-within 0.1 µm; steps of 0.2 µm into and out of the flanks classify as inside and outside; tooth
+within 0.1 µm (0.5 µm next to where gear 2's bottom land runs out, with the crease on the
+surface: 15/41 pair); steps of 0.2 µm into and out of the flanks classify as inside and outside; tooth
 and space middles, body and bore; STEP files in mm, read back valid, both gears in mesh.
 
 ## Next steps

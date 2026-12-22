@@ -125,7 +125,10 @@ class ToothTests(unittest.TestCase):
                         with self.subTest(pair=pair.hand, gear=g, R=radius):
                             root = polar_azimuth(section.fillet_points(side, side.fillet[0]))[0][0]
                             tip = polar_azimuth(section.flank_points(side, side.flank[1]))[0][0]
-                            self.assertAlmostEqual(root, gear.root_polar(radius), places=12)
+                            if section.fillets_meet:  # gear 2 of PAIR at the toe: no bottom land
+                                self.assertGreater(root, gear.root_polar(radius))
+                            else:
+                                self.assertAlmostEqual(root, gear.root_polar(radius), places=12)
                             self.assertAlmostEqual(tip, gear.face_polar(radius), places=12)
                     # Uniform depth: root and face cones parallel to the pitch cone.
                     self.assertAlmostEqual(radius * math.sin(gear.delta - section.root), gear.dedendum, places=11)
@@ -249,6 +252,44 @@ class ToothTests(unittest.TestCase):
             if side.undercut:
                 np.testing.assert_allclose(section.fillet_points(side, side.fillet[1]),
                                            section.flank_points(side, side.flank[0]), atol=1e-12)
+
+    def test_root_fillets_meet(self):
+        # Gear 2's slot narrows toward the toe; at the toe of this pair it is narrower than
+        # the two edge rounds, so the fillets meet above the root cone and leave no bottom land.
+        pair = SpiralBevelPair(teeth1=10, teeth2=40, module=3.0, face_width=20.0, spiral_angle_deg=35.0)
+        gear = sb.SpiralBevelGear(pair, 2)
+        radius = pair.outer_cone_distance - pair.face_width
+        section = gear.section(radius)
+        self.assertTrue(section.fillets_meet)
+        self.assertLess(section.bottom_land, 0.0)
+        heel = gear.section(pair.outer_cone_distance)
+        self.assertFalse(heel.fillets_meet)
+        self.assertGreater(heel.bottom_land, 0.0)
+        # Both fillets start at the crease.
+        crease = section.fillet_points(section.lower, section.lower.fillet[0])[0]
+        np.testing.assert_allclose(
+            rot_z(-2 * math.pi / gear.teeth) @ section.fillet_points(section.upper, section.upper.fillet[0])[0],
+            crease, atol=1e-12)
+        theta_c, phi_c = (float(v) for v in polar_azimuth(crease))
+        self.assertGreater(theta_c, section.root)
+        # The outline runs from crease to crease without a gap.
+        outline = section.outline()
+        for (_, _, a), (_, _, b) in zip(outline[:-1], outline[1:], strict=True):
+            np.testing.assert_allclose(a[-1], b[0], atol=1e-12)
+        np.testing.assert_allclose(outline[0][2][0], crease, atol=1e-12)
+        # The crown tooth swept through many rolls cuts nothing below the crease and, above
+        # it, as far as the trimmed fillet.
+        rolls = np.linspace(-0.6, 0.6, 1201)
+        phis = np.linspace(phi_c - 0.02, phi_c + 0.02, 801)
+        below = _swept_lower_flank(gear, radius, theta_c - 1e-4, rolls, phis)
+        self.assertEqual(below, -np.inf)
+        theta = theta_c + 1e-4
+        exact = section.azimuth(section.lower, theta)
+        fine_phis = np.linspace(exact - 2e-4, exact + 2e-4, 2001)
+        best_roll = max(rolls, key=lambda r: _swept_lower_flank(gear, radius, theta, [r], fine_phis))
+        fine = _swept_lower_flank(gear, radius, theta, np.linspace(best_roll - 1e-3, best_roll + 1e-3, 401),
+                                  fine_phis)
+        self.assertLess(abs(fine - exact), 5e-7)
 
 
 def _gap(s1, s2, to_mesh, from_mesh, side, k, z):

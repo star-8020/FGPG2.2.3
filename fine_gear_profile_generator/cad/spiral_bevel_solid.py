@@ -49,7 +49,7 @@ from OCP.gp import gp_Ax1, gp_Dir, gp_Pnt, gp_Trsf  # noqa: E402
 from OCP.TColgp import TColgp_HArray1OfPnt  # noqa: E402
 from OCP.TColStd import TColStd_HArray1OfReal  # noqa: E402
 from OCP.ShapeFix import ShapeFix_Solid  # noqa: E402
-from OCP.TopAbs import TopAbs_SHELL  # noqa: E402
+from OCP.TopAbs import TopAbs_SHELL, TopAbs_SOLID  # noqa: E402
 from OCP.TopExp import TopExp_Explorer  # noqa: E402
 from OCP.TopoDS import TopoDS, TopoDS_Shape, TopoDS_Wire  # noqa: E402
 from OCP.TopTools import TopTools_ListOfShape  # noqa: E402
@@ -60,7 +60,8 @@ from ..core.bevel_blank import GEARS, SpiralBevelPair  # noqa: E402
 from .bevel_solid import INTERPOLATION_TOLERANCE, _arc_edge  # noqa: E402
 from .solid import write_named_step  # noqa: E402
 
-# Points per root fillet and flank in a sphere section.
+# Points per bottom land, root fillet and flank in a sphere section.
+LAND_POINTS = 5
 FILLET_POINTS = 25
 FLANK_POINTS = 40
 # Sections: at most this many mean normal modules apart, at least MIN_SECTIONS, and
@@ -72,6 +73,8 @@ EXTRA_SECTIONS = 2
 # back cones end (h_f).
 OUTER_MARGIN = 0.5
 BELOW_ROOT = 0.5
+# Least distance (in section steps) from R_i and R_e to a section.
+SECTION_CLEARANCE = 0.15
 SEWING_TOLERANCE = 1e-6
 BOOLEAN_FUZZY = 1e-6
 
@@ -119,7 +122,11 @@ def _revolved(profile: Sequence[Tuple[float, float]]) -> TopoDS_Shape:
 
 def section_radii(gear: spiral_bevel.SpiralBevelGear) -> np.ndarray:
     """Radii of the sphere sections: the kept part from ``R_i`` to the farthest point of the
-    blank above the body, ``EXTRA_SECTIONS`` beyond either end."""
+    blank above the body, ``EXTRA_SECTIONS`` beyond either end.
+
+    No section lies on ``R_i`` or ``R_e``: the sphere of such a radius touches the front or
+    back cone along the pitch circle, and a section edge tangent to a face of the blank
+    makes the boolean cut fail (it came out empty for a 15/41 pair)."""
 
     pair = gear.pair
     first = pair.outer_cone_distance - pair.face_width
@@ -127,16 +134,18 @@ def section_radii(gear: spiral_bevel.SpiralBevelGear) -> np.ndarray:
                (gear.addendum + OUTER_MARGIN * pair.mean_normal_module, (1 + BELOW_ROOT) * gear.dedendum))
     count = max(MIN_SECTIONS, math.ceil((last - first) / (SECTION_STEP * pair.mean_normal_module)) + 1)
     step = (last - first) / (count - 1)
+    # Sections at first + (j - phase) * step; pick the phase that keeps R_e off them too.
+    heel = (pair.outer_cone_distance - first) / step
+    phase = next(p for p in (0.5, 0.3, 0.7) if abs((heel + p) - round(heel + p)) >= SECTION_CLEARANCE)
     extra_toe = EXTRA_SECTIONS
     # The tooth is thinnest at the toe: drop extra sections there that would be pointed.
     while extra_toe > 0:
         try:
-            gear.section(first - extra_toe * step)
+            gear.section(first - (extra_toe + phase) * step)
             break
         except ValueError:
             extra_toe -= 1
-    return np.linspace(first - extra_toe * step, last + EXTRA_SECTIONS * step,
-                       count + extra_toe + EXTRA_SECTIONS)
+    return first + (np.arange(-extra_toe, count + EXTRA_SECTIONS) - phase) * step
 
 
 def _uniform_spline_edge(points: np.ndarray):
@@ -162,13 +171,16 @@ def _uniform_spline_edge(points: np.ndarray):
 def section_wire(gear: spiral_bevel.SpiralBevelGear, radius: float) -> TopoDS_Wire:
     """All teeth on the sphere of ``radius`` about the apex, as one closed wire."""
 
-    outline = gear.section(radius).outline(land_count=3, fillet_count=FILLET_POINTS, flank_count=FLANK_POINTS)
+    outline = gear.section(radius).outline(land_count=LAND_POINTS, fillet_count=FILLET_POINTS,
+                                           flank_count=FLANK_POINTS)
     builder = BRepBuilderAPI_MakeWire()
     for k in range(gear.teeth):
         turn = rot_z(2 * math.pi * k / gear.teeth)
         for role, _, points in outline:
             pts = radius * points @ turn.T
-            builder.Add(_arc_edge(pts) if role in ("bottom_land", "top_land") else _uniform_spline_edge(pts))
+            # The bottom land is a spline too: where the root fillets meet it is a piece of
+            # fillet, and the loft wants the same kind of curve on every sphere.
+            builder.Add(_arc_edge(pts) if role == "top_land" else _uniform_spline_edge(pts))
             if not builder.IsDone():
                 raise ValueError(f"The spiral bevel outline does not join at the {role} curve.")
     return builder.Wire()
@@ -242,7 +254,15 @@ def gear_solid(pair: SpiralBevelPair, gear_number: int, bore: float = 0.0,
     common.Build()
     if not common.IsDone():
         raise ValueError(f"The teeth of gear {gear.gear} could not be cut to the blank.")
-    return common.Shape()
+    shape = common.Shape()
+    solids = TopExp_Explorer(shape, TopAbs_SOLID)
+    count = 0
+    while solids.More():
+        count += 1
+        solids.Next()
+    if count != 1:
+        raise ValueError(f"Cutting the teeth of gear {gear.gear} to the blank gave {count} solids, not one.")
+    return shape
 
 
 def placed_solid(gear: spiral_bevel.SpiralBevelGear, solid: TopoDS_Shape, roll: float = 0.0) -> TopoDS_Shape:

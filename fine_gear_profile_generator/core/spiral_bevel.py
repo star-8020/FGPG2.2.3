@@ -272,6 +272,8 @@ class SphereSection:
         lower, upper = (sides[0], sides[1]) if at[0] > at[1] else (sides[1], sides[0])
         upper.offset = 2 * math.pi / gear.teeth
         self.lower, self.upper = lower, upper
+        self.fillets_meet = False
+        self._trim_slot()
         if centred:
             low = self.azimuth(lower, self.tip)
             high = self.azimuth(upper, self.tip)
@@ -341,6 +343,73 @@ class SphereSection:
             side.fillet, side.flank, side.undercut = (0.0, hit[0]), (hit[1], top), True
         return side
 
+    def _root_azimuths(self) -> Tuple[float, float]:
+        """Azimuths where the root fillets of tooth 0's lower flank and of the tooth below's
+        upper flank leave the root cone (the ends of the bottom land between them)."""
+
+        low = float(polar_azimuth(self.fillet_points(self.lower, self.lower.fillet[0]))[1][0])
+        up = float(polar_azimuth(self.fillet_points(self.upper, self.upper.fillet[0]))[1][0])
+        return low, up - 2 * math.pi / self.gear.teeth
+
+    def _trim_slot(self) -> None:
+        """Where the slot is narrower at the bottom than the two edge rounds need, the two
+        root fillets of the space cross above the root cone and there is no bottom land:
+        the space bottom is the crease where they meet.  Both fillets are trimmed there.
+
+        Assumption: each fillet is taken as the envelope of the whole edge round, also where
+        the rounds of the generating tooth would themselves overlap (its tip is then a
+        ridge, not a land).  ISO 23509 sets limits on the slot width; such a gear should be
+        checked against them."""
+
+        low, below = self._root_azimuths()
+        if low >= below:
+            return
+        lower, upper = self.lower, self.upper
+        shift = -2 * math.pi / self.gear.teeth
+
+        def at(side: _Side, theta: float, offset: float = 0.0) -> Tuple[float, float]:
+            _, t = self._fillet_at(side, theta)
+            return float(polar_azimuth(self.fillet_points(side, t))[1][0]) + offset, t
+
+        def gap(theta: float) -> float:
+            return at(lower, theta)[0] - at(upper, theta, shift)[0]
+
+        top = min(float(polar_azimuth(self.fillet_points(side, side.fillet[1]))[0][0]) for side in (lower, upper))
+        if gap(top) <= 0:
+            raise ValueError(f"Gear {self.gear.gear}: the root fillets close the tooth space at a cone "
+                             f"distance of {self.radius:.4f} mm.")
+        start = max(float(polar_azimuth(self.fillet_points(side, side.fillet[0]))[0][0]) for side in (lower, upper))
+        if gap(start) >= 0:  # the fillets just touch at the root (to rounding)
+            return
+        theta = brentq(gap, start, top, xtol=1e-15)
+        lower.fillet = (at(lower, theta)[1], lower.fillet[1])
+        upper.fillet = (at(upper, theta, shift)[1], upper.fillet[1])
+        self.fillets_meet = True
+
+    def _fillet_at(self, side: _Side, theta: float) -> Tuple[str, float]:
+        def polar(u: float) -> float:
+            return float(polar_azimuth(self.fillet_points(side, u))[0][0])
+
+        span = side.fillet
+        if theta <= polar(span[0]):
+            return "root_fillet", span[0]
+        if theta >= polar(span[1]):
+            return "root_fillet", span[1]
+        return "root_fillet", float(brentq(lambda u: polar(u) - theta, span[0], span[1], xtol=1e-15))
+
+    @property
+    def bottom_land(self) -> float:
+        """Width of the bottom land (mm, along the root cone); negative where the root
+        fillets meet above it (the overlap of the full fillets)."""
+
+        if self.fillets_meet:
+            lower, upper = self.lower, self.upper
+            low = float(polar_azimuth(self.fillet_points(lower, 0.0))[1][0])
+            up = float(polar_azimuth(self.fillet_points(upper, 0.0))[1][0]) - 2 * math.pi / self.gear.teeth
+        else:
+            low, up = self._root_azimuths()
+        return (low - up) * self.radius * math.sin(self.root)
+
     def azimuth(self, side: _Side, theta: float) -> float:
         """Azimuth of ``side`` at polar angle ``theta`` (root cone to tip cone)."""
 
@@ -373,6 +442,14 @@ class SphereSection:
             return np.stack([math.sin(theta) * np.cos(phi), math.sin(theta) * np.sin(phi),
                              np.full_like(phi, math.cos(theta))], -1)
 
+        def bottom(side: _Side) -> np.ndarray:
+            # Where the fillets meet, the bottom "land" is the first piece of the fillet from
+            # the crease, so that the outline keeps its curves from sphere to sphere (the
+            # piece shrinks to nothing as the bottom land does on the other side).
+            t0, t1 = side.fillet
+            end = min(2 * t0, 0.5 * (t0 + t1))
+            return self.fillet_points(side, np.linspace(t0, end, land_count))
+
         def parts(side: _Side) -> List[Tuple[str, np.ndarray]]:
             # The flank is sampled at even steps of polar angle: from sphere to sphere the
             # samples then move smoothly, also where the undercut crossing comes and goes
@@ -380,7 +457,10 @@ class SphereSection:
             start = float(polar_azimuth(self.flank_points(side, side.flank[0]))[0][0])
             polars = np.linspace(start, self.tip, flank_count)
             z = [side.flank[0]] + [self.roll_at(side, float(t))[1] for t in polars[1:-1]] + [side.flank[1]]
-            return [("root_fillet", self.fillet_points(side, np.linspace(*side.fillet, fillet_count))),
+            t0, t1 = side.fillet
+            if self.fillets_meet:
+                t0 = min(2 * t0, 0.5 * (t0 + t1))
+            return [("root_fillet", self.fillet_points(side, np.linspace(t0, t1, fillet_count))),
                     ("flank", self.flank_points(side, np.array(z)))]
 
         lower, upper = parts(self.lower), parts(self.upper)
@@ -388,12 +468,18 @@ class SphereSection:
         up_root = float(polar_azimuth(upper[0][1][0])[1])
         middle_below = 0.5 * (low_root + up_root - 2 * math.pi / z)
         name_low, name_up = SpiralBevelGear.side(self.lower.blade), SpiralBevelGear.side(self.upper.blade)
-        out.append(("bottom_land", name_low, ring(self.root, middle_below, low_root)))
+        if self.fillets_meet:
+            out.append(("bottom_land", name_low, bottom(self.lower)))
+        else:
+            out.append(("bottom_land", name_low, ring(self.root, middle_below, low_root)))
         out += [(role, name_low, pts) for role, pts in lower]
         out.append(("top_land", None, ring(self.tip, float(polar_azimuth(lower[1][1][-1])[1]),
                                             float(polar_azimuth(upper[1][1][-1])[1]))))
         out += [(role, name_up, pts[::-1]) for role, pts in reversed(upper)]
-        out.append(("bottom_land", name_up, ring(self.root, up_root, middle_below + 2 * math.pi / z)))
+        if self.fillets_meet:
+            out.append(("bottom_land", name_up, bottom(self.upper)[::-1]))
+        else:
+            out.append(("bottom_land", name_up, ring(self.root, up_root, middle_below + 2 * math.pi / z)))
         return out
 
 

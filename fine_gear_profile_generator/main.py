@@ -438,14 +438,20 @@ def _run_spiral_bevel(args, values: dict) -> int:
     toe = pair.outer_cone_distance - pair.face_width
     for number in (1, 2):
         gear = spiral_bevel.SpiralBevelGear(pair, number)
-        undercut = []
+        undercut, meet = [], []
         for name, radius in (('toe', toe), ('mean point', pair.mean_cone_distance),
                              ('heel', pair.outer_cone_distance)):
-            if gear.section(radius).undercut:  # also stops on a pointed tooth
+            section = gear.section(radius)  # also stops on a pointed tooth
+            if section.undercut:
                 undercut.append(name)
+            if section.fillets_meet:
+                meet.append(f"{name} ({-section.bottom_land:.3f} mm too narrow)")
         if undercut:
             lines.append(f"  Note: gear {number} is undercut at the {', '.join(undercut)} "
                          f"(the root fillet cuts into the flank).")
+        if meet:
+            lines.append(f"  Note: gear {number} has no bottom land at the {', '.join(meet)}: the slot is "
+                         f"narrower than the two edge rounds, and its root fillets meet above the root cone.")
     config_data = config_manager.load_app_config()
     working_dir = config_manager.resolve_working_directory(
         args.output_dir or config_manager.get_default_working_directory(config_data))
