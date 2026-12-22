@@ -548,7 +548,14 @@ def _machining_centre(params: GearPairParameters, gear_type: str, root: "_RootFi
     setup = machining3d.ToolSetup(
         radius=r_t, neck=float(params.mating_tool_neck or 2 * r_t), machine=params.mating_tool_machine,
         entry=params.mating_tool_entry, holder=float(params.mating_tool_holder),
-        length=float(params.mating_tool_length), face_width=float(params.gear_face_width(gear_type)))
+        length=float(params.mating_tool_length),
+        # A herringbone gear: one helix (the other is its mirror image).
+        face_width=float(params.herringbone_half_width(gear_type) if params.herringbone
+                         else params.gear_face_width(gear_type)))
+    if params.herringbone and omega != 0:
+        notes.append(f"{label}: herringbone: the end mill is checked on one helix, b_B = "
+                     f"{setup.face_width:g} mm; the other helix is its mirror image about the middle "
+                     "plane, and the middle zone itself is not in the check or the tool path (issue #41).")
     transverse = root.mating is not None and root.mating.tool_radius > 0  # external spur pair
     if transverse and root.mating.tool_too_large:
         return  # the note is made with the fillet

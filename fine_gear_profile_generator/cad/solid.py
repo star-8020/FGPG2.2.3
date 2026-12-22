@@ -18,6 +18,12 @@ over its face width.
 * A bore (external gear) or the rim (internal gear) is a loop of the same
   section, so the solid is built in one piece: the end faces at faces I and II
   and the side faces of every loop, sewn together (no boolean operations).
+* A herringbone gear (:func:`core.model3d.herringbone_depth`) is symmetric by
+  construction: its face I half is lofted the same way, in pieces split at the
+  ends of the rounded middle zone (more sections there, ``ROUND_SECTIONS``), and
+  mirrored about the middle plane; the piece through the rounded middle is lofted
+  over mirrored stations.  Its own frame has the middle plane at z = 0,
+  face I at z = B/2 (see :func:`_herringbone_solid`).
 
 Lengths in mm.  STEP files are written in millimetres.
 """
@@ -39,7 +45,7 @@ from OCP.BRepBuilderAPI import (BRepBuilderAPI_MakeSolid, BRepBuilderAPI_Sewing,
                                 BRepBuilderAPI_Transform)
 from OCP.BRepOffsetAPI import BRepOffsetAPI_ThruSections  # noqa: E402
 from OCP.BRepPrimAPI import BRepPrimAPI_MakePrism  # noqa: E402
-from OCP.gp import gp_Ax1, gp_Dir, gp_Pnt, gp_Trsf, gp_Vec  # noqa: E402
+from OCP.gp import gp_Ax1, gp_Ax2, gp_Dir, gp_Pnt, gp_Trsf, gp_Vec  # noqa: E402
 from OCP.IFSelect import IFSelect_RetDone  # noqa: E402
 from OCP.Interface import Interface_Static  # noqa: E402
 from OCP.STEPCAFControl import STEPCAFControl_Writer  # noqa: E402
@@ -53,7 +59,7 @@ from OCP.TopExp import TopExp_Explorer  # noqa: E402
 from OCP.TopoDS import TopoDS, TopoDS_Shape  # noqa: E402
 from OCP.XCAFDoc import XCAFDoc_DocumentTool  # noqa: E402
 
-from ..core import gear_core, model3d  # noqa: E402
+from ..core import gear_core, model3d, outline  # noqa: E402
 from ..core.models import Arc, GearPairParameters, GearPairResult, ProfileSegment  # noqa: E402
 from . import occ_outline, validation  # noqa: E402
 
@@ -61,6 +67,8 @@ from . import occ_outline, validation  # noqa: E402
 # number of sections.
 SECTION_TURN_STEP = math.radians(5.0)
 MIN_SECTIONS = 5
+# Least number of sections over each side of a herringbone gear's rounded middle zone.
+ROUND_SECTIONS = 9
 # Gap (mm) up to which the faces of a solid are sewn together.
 SEWING_TOLERANCE = 1e-6
 
@@ -84,14 +92,22 @@ def section_pieces(params: GearPairParameters, gear_type: str) -> List[np.ndarra
 
     width = params.gear_face_width(gear_type)
     modified = model3d.has_flank_line_modifications(params, gear_type)
-    turn = abs(float(model3d.section_turn(params, gear_type, width)))
+    turn = abs(float(model3d.helix_turn(params, gear_type, width)))
     if turn == 0.0 and not modified:
         return [np.array([0.0, width])]
-    edges = [0.0] + model3d.modification_breaks(params, gear_type) + [width]
+    herringbone = model3d.herringbone_breaks(params, gear_type)
+    edges = sorted(set([0.0] + model3d.modification_breaks(params, gear_type) + herringbone + [width]))
+    gap = (herringbone[0], herringbone[1]) if params.herringbone and params.herringbone_gap else None
+    rounding = float(params.herringbone_round) if params.herringbone and not gap else 0.0
+    middle = 0.5 * width
     pieces = []
     for start, end in pairwise(edges):
-        piece_turn = turn * (end - start) / width
+        if gap is not None and abs(start - gap[0]) < 1e-12 and abs(end - gap[1]) < 1e-12:
+            continue  # the gap: no teeth
+        piece_turn = abs(float(np.diff(model3d.section_turn(params, gear_type, [start, end]))[0]))
         count = max(MIN_SECTIONS, math.ceil(piece_turn / SECTION_TURN_STEP) + 1)
+        if rounding and abs(start - middle) < rounding + 1e-12 and abs(end - middle) < rounding + 1e-12:
+            count = max(count, ROUND_SECTIONS)
         pieces.append(np.linspace(start, end, count))
     return pieces
 
@@ -173,6 +189,8 @@ def gear_solid(params: GearPairParameters, gear_type: str,
     label = _label(gear_type)
     result = result if result is not None else gear_core.generate_gear_pair(params)
     geometry = result.gear2 if gear_type == "driven" else result.gear1
+    if params.herringbone:
+        return _herringbone_solid(params, gear_type, geometry, label)
     pieces = section_pieces(params, gear_type)
     width = float(pieces[-1][-1])
     if len(pieces) == 1 and len(pieces[0]) == 2:  # a straight sweep
@@ -202,6 +220,86 @@ def gear_solid(params: GearPairParameters, gear_type: str,
     return _sewn_solid(faces, label)
 
 
+def _herringbone_solid(params: GearPairParameters, gear_type: str, geometry, label: str) -> TopoDS_Shape:
+    """A herringbone gear's solid, symmetric by construction about its middle plane z = 0
+    (face I at z = B/2, face II at z = -B/2): the faces of the face I half (end face I,
+    lofted teeth, bore or rim, and half the gap), the same faces mirrored about z = 0,
+    sewn into one solid.
+
+    With a rounded middle the teeth's faces next to the middle plane are one loft through
+    it, over stations mirrored about it (the same sections at y and B - y), so the flank
+    is smooth there and symmetric as the stations are; the rest is mirrored.  With a sharp
+    middle the mirrored faces meet the half's at the apex; a gap's bottom cylinder is
+    split at the middle plane.
+    """
+
+    width = params.gear_face_width(gear_type)
+    middle = 0.5 * width
+    pieces = [p for p in section_pieces(params, gear_type) if p[-1] <= middle + 1e-9]
+    sections = {}
+
+    def section(depth):
+        if depth not in sections:
+            sections[depth] = model3d.modified_section(params, gear_type, geometry, depth)
+        return sections[depth]
+
+    def placed(shape, depth):
+        return _moved(shape, float(model3d.section_turn(params, gear_type, depth)), middle - float(depth))
+
+    # A rounded middle: the piece next to the middle plane is lofted on through it, over
+    # stations mirrored about it, so the flank has no seam in the middle plane.
+    across = bool(params.herringbone_round) and not params.herringbone_gap
+    whole = []
+    if across:
+        inner = pieces.pop()
+        whole_depths = np.concatenate([inner, width - inner[-2::-1]])
+    half = [placed(occ_outline.outline_face(section(0.0)), 0.0)]
+    for k, loop in enumerate(section(0.0).loops):
+        if _is_circle(loop):  # the bore or the rim, from face I to the middle plane
+            half.append(_moved(BRepPrimAPI_MakePrism(occ_outline.segment_edge(loop[0]),
+                                                     gp_Vec(0.0, 0.0, -middle)).Shape(), 0.0, middle))
+            continue
+        for depths in pieces:
+            wires = [placed(occ_outline.loop_wire(section(float(y)).loops[k]), float(y)) for y in depths]
+            half.append(_side_faces(wires, label))
+        if across:
+            wires = [placed(occ_outline.loop_wire(section(float(y)).loops[k]), float(y)) for y in whole_depths]
+            whole.append(_side_faces(wires, label))
+        if params.herringbone_gap:
+            half += _gap_faces(params, gear_type, geometry, section(float(pieces[-1][-1])).loops[k],
+                               float(pieces[-1][-1]), middle, placed, label)
+    mirror = gp_Trsf()
+    mirror.SetMirror(gp_Ax2(gp_Pnt(0, 0, 0), gp_Dir(0, 0, 1)))
+    faces = half + [BRepBuilderAPI_Transform(face, mirror, True).Shape() for face in half] + whole
+    return _sewn_solid(faces, label)
+
+
+def _gap_faces(params: GearPairParameters, gear_type: str, geometry, teeth: Sequence[ProfileSegment],
+               start: float, middle: float, placed, label: str) -> List[TopoDS_Shape]:
+    """The faces of the face I half of a herringbone gear's gap: the ring face at its
+    face I end, between the tooth loop and the gap's bottom circle, and the bottom
+    cylinder from there to the middle plane."""
+
+    profile = geometry.profile
+    radius = model3d.groove_radius(params, profile)
+    if profile.internal:
+        rim = model3d.rim_radius(params, profile)
+        if not radius < rim:
+            raise ValueError(f"The herringbone gap of {label.lower()} reaches its rim "
+                             f"(gap bottom diameter {2 * radius:.4f} mm, rim diameter {2 * rim:.4f} mm).")
+    else:
+        bore = 0.5 * params.bore_diameter(gear_type)
+        if not radius > bore:
+            raise ValueError(f"The herringbone gap of {label.lower()} reaches its bore "
+                             f"(gap bottom diameter {2 * radius:.4f} mm, bore diameter {2 * bore:.4f} mm).")
+    circle = model3d._circle('gap', radius)
+    ring = (outline.GearOutline(outer=[circle], holes=[list(teeth)]) if profile.internal
+            else outline.GearOutline(outer=list(teeth), holes=[[circle]]))
+    return [placed(occ_outline.outline_face(ring), start),
+            _moved(BRepPrimAPI_MakePrism(occ_outline.segment_edge(circle),
+                                         gp_Vec(0.0, 0.0, -(middle - start))).Shape(), 0.0, middle - start)]
+
+
 def placed_solid(params: GearPairParameters, gear_type: str, solid: TopoDS_Shape,
                  result: GearPairResult) -> TopoDS_Shape:
     """A gear's solid moved into mesh: gear 1 about ``(center_x, center_y)``, gear 2
@@ -216,8 +314,10 @@ def placed_solid(params: GearPairParameters, gear_type: str, solid: TopoDS_Shape
     geometry = result.gear2 if gear_type == "driven" else result.gear1
     centre, turn = model3d.placement(params, gear_type, geometry.teeth, result.analysis.center_distance)
     z = model3d.face_range(params, gear_type)[0]
-    turn -= float(model3d.section_turn(params, gear_type, z))
-    return _moved(solid, turn, z, centre)
+    # The face I half of a herringbone gear is the plain helix: carry it on to gear 1's face I.
+    turn -= float(model3d.helix_turn(params, gear_type, z))
+    # Herringbone gears: both middle planes at z = 0 (each gear's own frame has its middle there).
+    return _moved(solid, turn, 0.0 if params.herringbone else z, centre)
 
 
 def pair_solids(params: GearPairParameters,

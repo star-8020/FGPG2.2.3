@@ -280,7 +280,7 @@ def pair_contact_stress(given: GearPairParameters, section: GearPairParameters,
     torque = float(given.torque_t1)
     if not torque > 0:
         return None
-    width = model3d.common_face_width(given)
+    width = model3d.loaded_face_width(given)  # both helices of a herringbone pair
     report = ContactStressReport(torque=torque, face_width=float(width))
     if not width > 0:
         report.note = "the contact stress needs the face width (face_width)"
@@ -430,7 +430,7 @@ def _iso_nominal(given, section, basic, pi, gi, internal, width, torque, z_e,
     beta = np.deg2rad(given.helix_angle_deg)
     beta_b = np.deg2rad(mesh.base_helix_angle_deg or 0.0)
     eps_alpha = mesh.path_of_contact / mesh.base_pitch
-    eps_beta = width * np.sin(beta) / (np.pi * given.module)
+    eps_beta = model3d.overlap_face_width(given) * np.sin(beta) / (np.pi * given.module)
     z_h = float(np.sqrt(2 * np.cos(beta_b) * np.cos(alpha_wt) / (np.cos(alpha_t) ** 2 * np.sin(alpha_wt))))
     if eps_beta >= 1:
         z_eps = float(np.sqrt(1 / eps_alpha))

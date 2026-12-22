@@ -18,7 +18,7 @@ from dataclasses import replace
 from typing import Optional
 
 from . import cad
-from .core import gear_core, inspection, segmentation
+from .core import gear_core, inspection, model3d, segmentation
 from .core.models import (FILLET_METHODS, HELIX_HANDS, RATING_FIELDS, TOOL_ENTRIES, TOOL_MACHINES,
                           ShaperCutterParameters)
 from .io import dxf_exporter, image_exporter, step_exporter, toolpath_exporter
@@ -79,6 +79,12 @@ FIELD_OVERRIDES = (
     ('driver_bore_diameter', 'bore'),
     ('driven_bore_diameter', 'bore2'),
     ('rim_diameter', 'rim_diameter'),
+    ('herringbone', 'herringbone'),
+    ('herringbone_gap', 'herringbone_gap'),
+    ('herringbone_round', 'herringbone_round'),
+    ('herringbone_groove_depth', 'herringbone_groove_depth'),
+    ('herringbone_relief', 'herringbone_relief'),
+    ('herringbone_relief_length', 'herringbone_relief_length'),
     ('speed_n1', 'speed_n1'),
     ('torque_t1', 'torque_t1'),
     ('elastic_modulus', 'elastic_modulus'),
@@ -330,6 +336,8 @@ def run_headless_mode(
     if result.rating is not None:
         for line in result.rating.lines():
             print(f"Load capacity   : {line}")
+    for line in model3d.herringbone_lines(params, result):
+        print(f"Herringbone     : {line}")
     print(f"Gear 1 undercut : {result.gear1.undercut_status}")
     print(f"Gear 2 undercut : {result.gear2.undercut_status}")
     for label, gear in (("Gear 1", result.gear1), ("Gear 2", result.gear2)):
@@ -531,6 +539,22 @@ def main(argv: Optional[list[str]] = None) -> None:
     parser.add_argument('--rim-diameter', type=float,
                         help='Headless: outer (rim) diameter of an internal gear [mm] '
                              '(default: root diameter + 6 m).')
+    parser.add_argument('--herringbone', action='store_true', default=None,
+                        help='Headless: herringbone (double helical) gears: two helices of opposite hand, '
+                             'symmetric about the middle plane; --face-width is the total width B.')
+    parser.add_argument('--herringbone-gap', type=float,
+                        help='Headless: width of the gap between the two helices [mm] (0 = they meet).')
+    parser.add_argument('--herringbone-round', type=float,
+                        help='Headless: rounding of the middle zone [mm] either side of the middle plane, '
+                             'for halves that meet (0 = sharp apex).')
+    parser.add_argument('--herringbone-groove-depth', type=float,
+                        help='Headless: depth of the gap below the root circle [mm] (default 0.25 m).')
+    parser.add_argument('--herringbone-relief', type=float,
+                        help='Headless: backlash at the middle of halves that meet: relief [mm] of both '
+                             'flanks of both gears at the middle plane (0 = exact shape).')
+    parser.add_argument('--herringbone-relief-length', type=float,
+                        help='Headless: length [mm] of the middle relief either side of the middle plane '
+                             '(default: the rounding).')
     parser.add_argument('--bevel', action='store_true',
                         help='Headless: a straight bevel gear pair instead of a cylindrical one (issue #45): '
                              '--z1, --z2, --module (outer transverse module), --face-width are needed; '
@@ -625,6 +649,11 @@ def main(argv: Optional[list[str]] = None) -> None:
                      'helix_hand': args.helix_hand, 'face_width': args.face_width,
                      'face_width2': args.face_width2, 'axial_offset': args.axial_offset,
                      'bore': args.bore, 'bore2': args.bore2, 'rim_diameter': args.rim_diameter,
+                     'herringbone': args.herringbone, 'herringbone_gap': args.herringbone_gap,
+                     'herringbone_round': args.herringbone_round,
+                     'herringbone_groove_depth': args.herringbone_groove_depth,
+                     'herringbone_relief': args.herringbone_relief,
+                     'herringbone_relief_length': args.herringbone_relief_length,
                      'speed_n1': args.speed_n1,
                      'torque_t1': args.torque_t1,
                      'elastic_modulus': args.elastic_modulus,

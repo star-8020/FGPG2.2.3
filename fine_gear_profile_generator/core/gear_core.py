@@ -156,7 +156,8 @@ def generate_gear_pair(
             p.pressure_angle_deg,
         ) * p.module / given.module  # factor of the module as given (normal for helical)
 
-    overlap = helical.overlap_ratio(model3d.common_face_width(given), given.helix_angle_deg, given.module)
+    # Herringbone gears: the overlap ratio of one helix (ISO 6336-1, b_B).
+    overlap = helical.overlap_ratio(model3d.overlap_face_width(given), given.helix_angle_deg, given.module)
 
     def geometry(gear_type: str) -> GearProfileGeometry:
         profile, teeth, pitch, align, status = profiles[gear_type]
