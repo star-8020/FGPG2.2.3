@@ -233,7 +233,8 @@ pair on gear 1's flank, the pattern's share of the face and of the height with i
 and depths, its centre relative to the mean point, the edges it reaches and the peak-to-peak
 transmission error. Example (15/41, m 4, b 25, gear 1 with 30 µm lengthwise and 20 µm profile
 crowning): about 60 % of the face and 70 % of the height, centred within 0.1 mm of the mean point,
-reaching no edge, transmission error about 6.5 µm.
+reaching no edge, transmission error about 6.5 µm. Solids and STEP files of localised gears are built from the
+localised sections (checked: gear 2 of a 12/20 pair with all three, within 0.1 µm).
 
 The first-order mapping agrees with the exact flanks within 0.1 µm (1 %) for amounts of
 20 to 30 µm. Not yet: misalignments (V, H, J offsets), load and deflection.
@@ -278,7 +279,10 @@ solid is an error.
 
 Accuracy: exact tooth points lie on the solid within 0.01 µm, and within 0.1 µm next to where an
 undercut ends along the face (the trim's crease moves fast there) or where the root fillets
-meet. The example below (z = 12 with 20) takes about 25 s for both gears and writes about 8 MB
+meet. Localised flanks (below) go through the same sections and are as accurate, except that
+profile crowning can make a pinion undercut toward the toe, with a sharper turn of the flank's
+lower edge where that undercut ends: there the loft misses it by up to 0.2 µm (12/20 pinion with
+10 µm profile crowning). The example below (z = 12 with 20) takes about 25 s for both gears and writes about 8 MB
 per gear; z = 15 with 41, m = 4, b = 25 takes about a minute, needs about 4 GB of memory for
 gear 2's boolean, and writes 13 MB and 33 MB.
 
