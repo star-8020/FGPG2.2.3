@@ -15,7 +15,7 @@ try:
 except ImportError:
     PIL_AVAILABLE = False
 
-from ..core import gear_core, inspection
+from ..core import gear_core, inspection, segmentation
 from ..core.models import (DEFAULT_MATING_ALLOWANCE, FILLET_METHODS, HELIX_HANDS, RATING_FIELDS,
                            TOOL_ENTRIES, TOOL_MACHINES,
                            GearPairParameters, GearSpec, SegmentationSettings, optional_float, parse_flag,
@@ -172,7 +172,8 @@ GRAPHIC_FIELDS = [
     ("x_0", "Center, x_0", "[mm]"),
     ("y_0", "Center, y_0", "[mm]"),
     ("seg_involute", "Seg, involute", "[ea]"),
-    ("seg_root_r", "Seg, root_r", "[ea]")
+    ("seg_root_r", "Seg, root_r", "[ea]"),
+    ("shape_tolerance", "Shape Tolerance", "[mm] (blank = Seg counts)"),
 ]
 
 INSPECTION_FIELDS = [
@@ -651,7 +652,7 @@ class GearApp(tk.Tk):
         frame.grid(row=4, column=0, sticky="ew", pady=5)
         for i, (key, label, unit) in enumerate(GRAPHIC_FIELDS):
             default_val = self.defaults.get(key)
-            self.create_entry(frame, i, key, label, default_val, unit)
+            self.create_entry(frame, i, key, label, "" if default_val is None else default_val, unit)
 
         # Output options (the CLI's --dxf-reference, --dxf-sections and --step).
         options = (
@@ -788,6 +789,7 @@ class GearApp(tk.Tk):
                 involute=int(self.vars['seg_involute'].get()),
                 edge=int(self.defaults.get('seg_edge_r', 15)),  # tip rounds are exact arcs
                 root_round=int(self.vars['seg_root_r'].get()),
+                tolerance=config_manager.shape_tolerance(self.vars['shape_tolerance'].get()),
             )
             driver = GearSpec(
                 teeth=int(self.vars['teeth_number_z'].get()),
@@ -922,6 +924,7 @@ class GearApp(tk.Tk):
             # A given centre distance sets the profile shift of gear 2.
             params = gear_core.resolve_center_distance(params)
             result = gear_core.generate_gear_pair(params)
+            segmentation.pair_accuracy(result)  # shape error of the splines, for the report
             dims = inspection.inspect_gear_pair(params, result, pin_diameters)
 
             analysis = result.analysis
@@ -1026,6 +1029,9 @@ class GearApp(tk.Tk):
                 if gear.root_strength is not None:
                     lines += [f"\u2139 {label} root strength: {line}"
                               for line in gear.root_strength.lines(params.module)]
+                if gear.shape_accuracy is not None:
+                    mark = "\u2139" if gear.shape_accuracy.met else "\u26a0"
+                    lines += [f"{mark} {label} shape: {line}" for line in gear.shape_accuracy.lines()]
             self.warning_var.set("\n".join(lines))
             self.display_result_image(image_path)
 

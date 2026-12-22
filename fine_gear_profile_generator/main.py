@@ -18,7 +18,7 @@ from dataclasses import replace
 from typing import Optional
 
 from . import cad
-from .core import gear_core, inspection
+from .core import gear_core, inspection, segmentation
 from .core.models import (FILLET_METHODS, HELIX_HANDS, RATING_FIELDS, TOOL_ENTRIES, TOOL_MACHINES,
                           ShaperCutterParameters)
 from .io import dxf_exporter, image_exporter, step_exporter, toolpath_exporter
@@ -52,6 +52,9 @@ def _apply_overrides(params, overrides: dict):
     if (driver is not params.driver or driven is not params.driven or module != params.module
             or values):
         params = replace(params, module=module, driver=driver, driven=driven, **values)
+    if overrides.get('shape_tolerance') is not None:
+        params = replace(params, segmentation=replace(
+            params.segmentation, tolerance=config_manager.shape_tolerance(overrides['shape_tolerance'])))
     cutter = {key: overrides[name] for key, name in CUTTER_OVERRIDES
               if overrides.get(name) is not None}
     if cutter:
@@ -227,6 +230,7 @@ def run_headless_mode(
         # A given centre distance sets the profile shift of gear 2.
         params = gear_core.resolve_center_distance(params)
         result = gear_core.generate_gear_pair(params)
+        segmentation.pair_accuracy(result)  # shape error of the splines, for the report
         analysis = result.analysis
         dims = inspection.inspect_gear_pair(params, result, pin_diameters)
         base = name or output_naming.unique_basename(working_dir, params)
@@ -337,6 +341,9 @@ def run_headless_mode(
         if gear.root_strength is not None:
             for line in gear.root_strength.lines(params.module):
                 print(f"Root strength ({label}): {line}")
+        if gear.shape_accuracy is not None:
+            for line in gear.shape_accuracy.lines():
+                print(f"Shape ({label}): {line}")
     for label, gear_dims in (("Gear 1", dims[0]), ("Gear 2", dims[1])):
         for line in gear_dims.summary_lines(label):
             print(line)
@@ -514,6 +521,10 @@ def main(argv: Optional[list[str]] = None) -> None:
                              '11.1.3); default: the tip round runs into the offset main flank.')
     parser.add_argument('--cutter-teeth', type=int,
                         help='Headless: shaper cutter tooth count (overrides config.json).')
+    parser.add_argument('--shape-tolerance', type=float,
+                        help='Headless: largest shape error allowed [mm], e.g. 0.001; the points of '
+                             'every flank, root fillet and tip chamfer are then chosen for each gear '
+                             'so that its spline stays within it (0 = use the segment counts).')
     parser.add_argument('--dxf-sections', action='store_true',
                         help='Headless, helical gears: also write <name>_sections.dxf with the '
                              'transverse, normal and axial sections of one tooth space of each '
@@ -586,7 +597,8 @@ def main(argv: Optional[list[str]] = None) -> None:
                      'cutter_tip_radius': args.cutter_tip_radius,
                      'cutter_protuberance': args.cutter_protuberance,
                      'cutter_shift': args.cutter_shift,
-                     'cutter_protuberance_angle': args.cutter_protuberance_angle}
+                     'cutter_protuberance_angle': args.cutter_protuberance_angle,
+                     'shape_tolerance': args.shape_tolerance}
         sys.exit(run_headless_mode(args.output_dir, args.fillet_method, args.cutter_teeth, args.name,
                                    (args.pin_diameter, args.pin_diameter_2), args.tip_shortening,
                                    args.params, overrides, args.dxf_reference, args.dxf_sections,

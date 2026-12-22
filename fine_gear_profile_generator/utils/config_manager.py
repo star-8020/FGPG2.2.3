@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import os
-from typing import Dict, Tuple
+from typing import Dict, Optional, Tuple
 
 from ..core.models import (
     RATING_FIELDS,
@@ -36,6 +36,10 @@ FALLBACK_DEFAULTS = {
     'seg_involute': 15,
     'seg_edge_r': 15,
     'seg_root_r': 15,
+    # Largest shape error allowed (mm): when given, the segment counts above are
+    # chosen for each gear so that every spline stays within it (core/segmentation.py).
+    # None or 0 = draw with the segment counts.
+    'shape_tolerance': None,
     'root_fillet_method': 'rack_trochoid',
     'root_fillet_method_2': None,
     'tip_shortening': False,
@@ -175,7 +179,16 @@ def _build_segmentation(defaults: Dict[str, object]) -> SegmentationSettings:
         involute=int(defaults.get('seg_involute', FALLBACK_DEFAULTS['seg_involute'])),
         edge=int(defaults.get('seg_edge_r', FALLBACK_DEFAULTS['seg_edge_r'])),
         root_round=int(defaults.get('seg_root_r', FALLBACK_DEFAULTS['seg_root_r'])),
+        tolerance=shape_tolerance(defaults.get('shape_tolerance')),
     )
+
+
+def shape_tolerance(value: object) -> Optional[float]:
+    """The shape tolerance (mm) from config, GUI or a parameter file; blank, None
+    and 0 give None (draw with the segment counts)."""
+
+    tolerance = optional_float(value)
+    return tolerance if tolerance else None
 
 
 def _build_gear_specs(defaults: Dict[str, object]) -> Tuple[GearSpec, GearSpec]:

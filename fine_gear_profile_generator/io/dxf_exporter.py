@@ -46,7 +46,14 @@ def _render_tooth_profile(
 
             points = [Vec3(x, y, 0) for x, y in zip(x_final, y_final, strict=True)]
             if len(points) > 1:
-                msp.add_spline(fit_points=points, dxfattribs={'layer': layer})
+                spline = msp.add_spline(fit_points=points, dxfattribs={'layer': layer})
+                if element.start_tangent is not None and element.end_tangent is not None:
+                    # Exact end tangents (shape tolerance mode, core.segmentation),
+                    # turned with the tooth; without them CAD estimates the ends.
+                    for attr, tangent in (('start_tangent', element.start_tangent),
+                                          ('end_tangent', element.end_tangent)):
+                        tx, ty = transformations.rotate(tangent[0], tangent[1], rotation_angle)
+                        spline.dxf.set(attr, Vec3(float(tx), float(ty), 0))
 
         elif isinstance(element, Arc):
             center_x, center_y = element.center

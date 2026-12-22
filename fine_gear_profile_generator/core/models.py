@@ -21,9 +21,17 @@ class Arc:
 
 @dataclass
 class Spline:
-    """Represents a spline curve defined by its vertices."""
+    """Represents a spline curve defined by its vertices.
+
+    ``start_tangent`` / ``end_tangent``: unit tangents at the first and last
+    vertex in the order of the vertices, written in the DXF when given (a
+    shape tolerance gives them, see :mod:`.segmentation`); else a CAD program
+    estimates them from the points.
+    """
 
     vertices: List[Tuple[float, float]]
+    start_tangent: Optional[Tuple[float, float]] = None
+    end_tangent: Optional[Tuple[float, float]] = None
 
 
 @dataclass
@@ -114,6 +122,9 @@ class StructuredToothProfile:
     segments: List["ProfileSegment"] = field(default_factory=list)
     # True for an internal gear: the outline drawn is the complement of the ring.
     internal: bool = False
+    # Shape error of the drawn splines and the point counts chosen for them when
+    # a shape tolerance is given (core.segmentation.ShapeAccuracy), else None.
+    shape_accuracy: Optional[object] = None
 
 
 @dataclass
@@ -286,16 +297,36 @@ class GearSpec:
             )
 
 
+# Smallest allowed shape tolerance (mm) of SegmentationSettings.tolerance.
+MIN_SHAPE_TOLERANCE = 1e-5
+
+
 @dataclass
 class SegmentationSettings:
-    """Rendering segmentation resolution for generated tooth geometry."""
+    """Rendering segmentation resolution for generated tooth geometry.
+
+    ``involute``, ``root_round`` and ``edge`` are the numbers of points of the
+    flank, of the root fillet (and of a ring's generated root) and of a tip
+    chamfer; the curves are written as splines through them.  ``tolerance``
+    (mm), when given, is the largest shape error allowed instead: the counts
+    are then chosen for each gear so that every spline stays within it of the
+    exact curve (see :mod:`.segmentation`), and the counts given here are
+    not used for those curves.
+    """
 
     involute: int
     edge: int
     root_round: int
+    tolerance: Optional[float] = None
 
     def __post_init__(self) -> None:
         """Ensure that the segmentation counts are strictly positive integers."""
+
+        if self.tolerance is not None:
+            if not (np.isfinite(self.tolerance) and self.tolerance >= MIN_SHAPE_TOLERANCE):
+                raise ValueError(
+                    f"The shape tolerance must be at least {MIN_SHAPE_TOLERANCE:g} mm "
+                    f"(got {self.tolerance}); leave it blank to use the segment counts.")
 
         for name, value in (
             ("involute", self.involute),
@@ -1290,6 +1321,7 @@ class GearPairParameters:
             "SEG_INVOLUTE": self.segmentation.involute,
             "SEG_EDGE_R": self.segmentation.edge,
             "SEG_ROOT_R": self.segmentation.root_round,
+            "SHAPE_TOLERANCE": self.segmentation.tolerance,
             "z2": self.driven.teeth,
             "x2": self.driven.profile_shift,
             "X_0": self.center_x,
@@ -1367,6 +1399,7 @@ class GearPairParameters:
             involute=int(params["SEG_INVOLUTE"]),
             edge=int(params["SEG_EDGE_R"]),
             root_round=int(params["SEG_ROOT_R"]),
+            tolerance=optional_float(params.get("SHAPE_TOLERANCE")) or None,
         )
         return cls(
             module=float(params["M"]),
@@ -1502,6 +1535,12 @@ class GearProfileGeometry:
     def root_strength(self) -> Optional[RootStrengthReport]:
         """Root strength estimate (Y_F, Y_S) of the fillet as drawn."""
         return getattr(self.profile, "root_strength", None)
+
+    @property
+    def shape_accuracy(self):
+        """Shape error and point counts of the drawn tooth (core.segmentation), when
+        a shape tolerance chose the counts; see :func:`.segmentation.measure` otherwise."""
+        return getattr(self.profile, "shape_accuracy", None)
 
 
 @dataclass

@@ -7,7 +7,8 @@ from typing import Dict, Union
 
 import numpy as np
 
-from . import basic_data, contact_stress, gear_math, geometry_generator, helical, load_capacity, model3d
+from . import (basic_data, contact_stress, gear_math, geometry_generator, helical, load_capacity, model3d,
+               segmentation)
 from .models import (
     GearPairAnalysis,
     GearPairParameters,
@@ -68,10 +69,11 @@ def generate_gear_pair(
     # spur pair with the transverse values; spur gears pass through unchanged.
     p = helical.transverse_parameters(given)
 
-    profiles = {
-        gear_type: geometry_generator.generate_tooth_profile(params=p, gear_type=gear_type)
-        for gear_type in ('driver', 'driven')
-    }
+    # With a shape tolerance, each gear gets the point counts that keep its
+    # splines within it (core.segmentation); else the counts given are drawn.
+    draw = (geometry_generator.generate_tooth_profile if p.segmentation.tolerance is None
+            else segmentation.fit)
+    profiles = {gear_type: draw(p, gear_type) for gear_type in ('driver', 'driven')}
 
     def actual_tip(gear_type: str, teeth: int):
         # External gears: use the tip radius actually drawn (it may have been
