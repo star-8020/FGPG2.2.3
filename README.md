@@ -527,8 +527,9 @@ checks that.
 
 - Bevel gears (issue #45): straight and face-milled spiral bevel gears from the command line
   (`--bevel`, `--spiral-angle`: report and STEP). Spiral bevels have uniform depth; contact
-  localisation so far by lengthwise and profile crowning (`--lengthwise-crowning`,
-  `--bevel-profile-crowning`, default 0: exact conjugate teeth with line contact). Where gear 2's slot is narrower at the toe than its
+  localisation by lengthwise and profile crowning and bias (`--lengthwise-crowning`,
+  `--bevel-profile-crowning`, `--bevel-bias`, default 0: exact conjugate teeth with line
+  contact). Where gear 2's slot is narrower at the toe than its
   two edge rounds, the root fillets meet in a crease (reported; ISO 23509's slot width limits
   are not checked). No DXF or GUI yet, no load capacity.
   Tapered depth, sizes at the heel and the blank's front and back faces are FGPG's conventions

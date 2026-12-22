@@ -433,7 +433,7 @@ def run_bevel_headless(args) -> int:
 
 
 _LOCALISATION_ARGS = ('lengthwise_crowning1', 'lengthwise_crowning2', 'bevel_profile_crowning1',
-                      'bevel_profile_crowning2')
+                      'bevel_profile_crowning2', 'bevel_bias1', 'bevel_bias2')
 
 
 def _run_spiral_bevel(args, values: dict) -> int:
@@ -446,7 +446,8 @@ def _run_spiral_bevel(args, values: dict) -> int:
 
     extra = {'hand': args.spiral_hand, 'cutter_radius': args.cutter_radius,
              'lengthwise_crowning1': args.lengthwise_crowning1, 'lengthwise_crowning2': args.lengthwise_crowning2,
-             'profile_crowning1': args.bevel_profile_crowning1, 'profile_crowning2': args.bevel_profile_crowning2}
+             'profile_crowning1': args.bevel_profile_crowning1, 'profile_crowning2': args.bevel_profile_crowning2,
+             'bias1': args.bevel_bias1, 'bias2': args.bevel_bias2}
     pair = SpiralBevelPair(teeth1=args.z1, teeth2=args.z2, module=args.module, face_width=args.face_width,
                            spiral_angle_deg=args.spiral_angle, **values,
                            **{k: v for k, v in extra.items() if v is not None})
@@ -642,6 +643,10 @@ def main(argv: Optional[list[str]] = None) -> None:
         parser.add_argument(flag, dest=dest, type=float,
                             help=f'Headless, with --bevel --spiral-angle: profile crowning of gear {gear} [mm], '
                                  'relief at its tip on the mean sphere by circular-arc blades (default 0).')
+    for flag, dest, gear in (('--bevel-bias', 'bevel_bias1', 1), ('--bevel-bias-2', 'bevel_bias2', 2)):
+        parser.add_argument(flag, dest=dest, type=float,
+                            help=f'Headless, with --bevel --spiral-angle: bias (flank twist) of gear {gear} [mm], '
+                                 'relief at heel tip and toe root, added at heel root and toe tip (default 0).')
     parser.add_argument('--pressure-angle', type=float,
                         help='Headless: pressure angle alpha [deg] (normal for helical gears).')
     parser.add_argument('--backlash', type=float, help='Headless: backlash factor b.')

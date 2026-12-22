@@ -6,7 +6,7 @@ solids and STEP files (`cad/bevel_solid.py`), command line `--headless --bevel`.
 solids and STEP files (`cad/spiral_bevel_solid.py`), command line `--headless --bevel
 --spiral-angle`.
 Not yet: DXF, GUI, load capacity. Contact localisation of spiral bevels is being added in steps
-(lengthwise and profile crowning so far).
+(lengthwise and profile crowning and bias so far).
 ISO 23509-1 (bevel gear geometry) was not at hand; every convention it may define differently
 is kept in `core/bevel_blank.py` and listed below, so the two can be aligned later.
 
@@ -206,12 +206,27 @@ growing (about 23 µm for gear 2 and 30 µm for the pinion at h_a below the pitc
 round touches the arc and the tip plane; the generation stays in closed form (the contact
 condition holds for any blade surface).
 
+**Bias** (`SpiralBevelPair.bias1/2`, `--bevel-bias`, `--bevel-bias-2`, mm, either sign): a flank
+twist, with the pressure angle changing linearly along the tooth, so the contact pattern lies
+diagonally. The crown tooth's flank is moved off its blade surface by
+twist · (θ − θ_P) · z in ρ (θ the angle about the cutter axis, θ_P that of the mean point, z the
+height above the pitch plane), with the twist chosen so that the crown tooth grows by B (normal)
+at a tooth-line length b / (2 cos β_m) toward the heel at the height of the blade point that cuts
+the gear's tip on the mean sphere. The gear is relieved by about B at the heel tip and the toe
+root and gets as much added at the heel root and the toe tip (15/41, B = 20 µm: 18 to 26 µm at the
+corners), with nothing on the pitch cone. The twisted flank is no longer a surface of revolution:
+its points on a sphere come from a short fixed-point iteration on the angle and its normals from
+the surface's derivatives, and the contact condition is the same closed form. On a cutting
+machine a bias comes from machine settings (such as a modified roll); here it is set directly.
+
 Checks (`LocalisationTests`): no change at the mean point (1e-12 mm), relief at toe and heel
 within 15 % of C on both flanks of both gears, toe less than heel; the brute-force sweep of the
 crowned crown tooth agrees with the closed form (5e-7 rad); crowned gear 1 with the exact gear 2
 still touches at the mean point (1e-10 rad) and keeps clear at toe and heel at every roll.
 Profile crowning: no change on the pitch cone (1e-12 mm), relief at the tip on the mean sphere
-within 5 % of C, more at h_a below the pitch cone; brute-force sweep agrees (5e-7 rad).
+within 5 % of C, more at h_a below the pitch cone; brute-force sweep agrees (5e-7 rad). Bias:
+no change on the pitch cone (1e-9 mm), the four corners within 25 to 40 % of ±B, little at the
+mean point's tip; brute-force sweep of a twisted, crowned crown tooth agrees (5e-7 rad).
 
 ### Spiral bevel solids and STEP (`cad/spiral_bevel_solid.py`)
 

@@ -56,6 +56,12 @@ from .bevel_blank import GEARS, SpiralBevelPair, pitch_angles
 _K = np.array([0.0, 0.0, 1.0])
 
 
+def _wrap(angle):
+    """``angle`` into (-pi, pi]."""
+
+    return (np.asarray(angle) + math.pi) % (2 * math.pi) - math.pi
+
+
 def _nearest(angle, target: float = 0.0):
     """``angle`` taken modulo pi into the half turn about ``target``."""
 
@@ -84,6 +90,23 @@ class Blade:
     edge: float
     near: float
     profile_radius: float = math.inf
+    # Flank twist (bias): the surface is moved off the surface of revolution by
+    # ``twist * (theta - twist_theta) * z`` in ``rho`` (``theta`` the angle about the cutter
+    # axis): its pressure angle changes linearly along the tooth.
+    twist: float = 0.0
+    twist_theta: float = 0.0
+
+    def twist_offset(self, theta, z):
+        """``rho`` offset of the twisted flank at cutter angle ``theta`` and height ``z``."""
+
+        return self.twist * _wrap(np.asarray(theta) - self.twist_theta) * np.asarray(z)
+
+    def meridian_of(self, points: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
+        """Meridian coordinates ``(rho, z)`` of crown-frame points, with the twist taken off."""
+
+        d = points[..., :2] - self.centre[:2]
+        theta = np.arctan2(d[..., 1], d[..., 0])
+        return np.hypot(d[..., 0], d[..., 1]) - self.twist_offset(theta, points[..., 2]), points[..., 2]
 
     def __post_init__(self) -> None:
         self.centre = np.array([self.centre[0], self.centre[1], 0.0])
@@ -154,16 +177,41 @@ class Blade:
         rho, z, a, b = (np.atleast_1d(v) for v in meridian)
         c = math.hypot(self.centre[0], self.centre[1])
         towards = math.atan2(self.centre[1], self.centre[0])
-        with np.errstate(invalid="ignore"):
-            cosine = (radius ** 2 - c ** 2 - rho ** 2 - z ** 2) / (2 * rho * c)
-            spread = np.arccos(cosine)
+
+        def angle(sign, radial):
+            with np.errstate(invalid="ignore"):
+                cosine = (radius ** 2 - c ** 2 - radial ** 2 - z ** 2) / (2 * radial * c)
+                return towards + sign * np.arccos(cosine)
+
         best_points = best_normals = None
         best_gap = None
         for sign in (1.0, -1.0):
-            theta = towards + sign * spread
+            theta = angle(sign, rho)
+            radial = rho
+            if self.twist:
+                # The offset changes little with the angle: a few fixed-point steps.
+                for _ in range(60):
+                    radial = rho + self.twist_offset(theta, z)
+                    new = angle(sign, radial)
+                    done = np.nanmax(np.abs(new - theta), initial=0.0) < 1e-15
+                    theta = new
+                    if done:
+                        break
+                radial = rho + self.twist_offset(theta, z)
             e = np.stack([np.cos(theta), np.sin(theta), np.zeros_like(theta)], -1)
-            points = self.centre + rho[:, None] * e + z[:, None] * _K
+            points = self.centre + radial[:, None] * e + z[:, None] * _K
             normals = a[:, None] * e + b[:, None] * _K
+            if self.twist:
+                # Normal of S(theta, t) = centre + (rho(t) + offset) e(theta) + z(t) k, with the
+                # meridian's tangent (b, -a).
+                across = np.stack([-np.sin(theta), np.cos(theta), np.zeros_like(theta)], -1)
+                d_theta = (self.twist * z)[:, None] * e + radial[:, None] * across
+                d_z = self.twist * _wrap(theta - self.twist_theta)
+                d_t = (b - a * d_z)[:, None] * e - a[:, None] * _K
+                n = np.cross(d_theta, d_t)
+                n /= np.linalg.norm(n, axis=1)[:, None]
+                n *= np.sign(np.einsum("ij,ij->i", n, normals))[:, None]
+                normals = n
             gap = np.abs(np.angle(np.exp(1j * (np.arctan2(points[:, 1], points[:, 0]) - self.near))))
             if best_gap is None:
                 best_points, best_normals, best_gap = points, normals, gap
@@ -228,13 +276,8 @@ class SpiralBevelGear:
         return [self._crowned(blade) for blade in blades]
 
     def _crowned(self, blade: Blade) -> Blade:
-        """``blade`` with lengthwise crowning: its circle on the pitch plane replaced by one
-        tangent to it where it crosses the mean cone distance, curved more or less by
-        ``2 C / (L^2 cos alpha)`` so that the crown tooth grows by ``C`` (normal to the
-        flank) at a tooth-line length ``L = b / (2 cos beta_m)`` either side.  The gear's
-        tooth is then thinner toward toe and heel and unchanged at the mean point.  The
-        flank stays a cone about an axis parallel to +z, so the closed-form generation
-        holds as before."""
+        """``blade`` with the pair's contact localisation for this gear: profile crowning,
+        lengthwise crowning and bias, in that order (0 leaves the blade as it is)."""
 
         p = self.pair
         profile = p.profile_crowning(self.gear)
@@ -246,11 +289,52 @@ class SpiralBevelGear:
             blade = Blade(blade.centre[:2], blade.radius, blade.slope, blade.material, blade.tip, blade.edge,
                           blade.near, (reach ** 2 + profile ** 2) / (2 * profile))
         amount = p.lengthwise_crowning(self.gear)
-        if not amount:
-            return blade
+        if amount:
+            blade = self._lengthwise(blade, amount)
+        bias = p.bias(self.gear)
+        if bias:
+            blade = self._twisted(blade, bias)
+        return blade
+
+    def _pitch_point(self, blade: Blade) -> np.ndarray:
+        """Crown-frame point of ``blade`` on the pitch plane at the mean cone distance."""
+
         meridian = (np.array([blade.radius]), np.zeros(1), np.array([-blade.n_flank[0]]),
                     np.array([-blade.n_flank[1]]))
-        point = blade.on_sphere(meridian, p.mean_cone_distance)[0][0]
+        return blade.on_sphere(meridian, self.pair.mean_cone_distance)[0][0]
+
+    def _twisted(self, blade: Blade, bias: float) -> Blade:
+        """``blade`` with a flank twist: offset ``twist (theta - theta_P) z`` in ``rho`` so that
+        the crown tooth grows by ``bias`` (normal) a tooth-line length ``b / (2 cos beta_m)``
+        toward the heel at the height of the blade point that cuts the gear's tip on the
+        mean sphere (and toward the toe as far the other side of the pitch plane), and
+        shrinks as much at the other two corners."""
+
+        p = self.pair
+        point = self._pitch_point(blade)
+        theta = math.atan2(point[1] - blade.centre[1], point[0] - blade.centre[0])
+        step = 1e-6
+        ahead = blade.centre[:2] + blade.radius * np.array([math.cos(theta + step), math.sin(theta + step)])
+        heel = math.copysign(1.0, np.linalg.norm(ahead) - np.linalg.norm(point[:2]))
+        length = 0.5 * p.face_width / math.cos(p.spiral_angle)
+        height = -math.copysign(1.0, blade.tip) * self._tip_reach(blade) / math.sqrt(1 + blade.slope ** 2)
+        # Growth of the crown tooth means moving the flank away from its material.
+        offset = -blade.material * bias / math.cos(p.as_straight().pressure_angle)
+        twist = offset / (heel * length / blade.radius * height)
+        return Blade(blade.centre[:2], blade.radius, blade.slope, blade.material, blade.tip, blade.edge, blade.near,
+                     blade.profile_radius, twist, theta)
+
+    def _lengthwise(self, blade: Blade, amount: float) -> Blade:
+        """``blade`` with lengthwise crowning: its circle on the pitch plane replaced by one
+        tangent to it where it crosses the mean cone distance, curved more or less by
+        ``2 C / (L^2 cos alpha)`` so that the crown tooth grows by ``C`` (normal to the
+        flank) at a tooth-line length ``L = b / (2 cos beta_m)`` either side.  The gear's
+        tooth is then thinner toward toe and heel and unchanged at the mean point.  The
+        flank stays a cone about an axis parallel to +z, so the closed-form generation
+        holds as before."""
+
+        p = self.pair
+        point = self._pitch_point(blade)
         towards = blade.centre - point
         towards /= np.linalg.norm(towards)
         length = 0.5 * p.face_width / math.cos(p.spiral_angle)
