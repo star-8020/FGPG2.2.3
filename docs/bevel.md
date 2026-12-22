@@ -5,7 +5,8 @@ solids and STEP files (`cad/bevel_solid.py`), command line `--headless --bevel`.
 **Spiral bevel gears** (face-milled, uniform depth): tooth geometry (`core/spiral_bevel.py`),
 solids and STEP files (`cad/spiral_bevel_solid.py`), command line `--headless --bevel
 --spiral-angle`.
-Not yet: DXF, GUI, flank modifications (contact localisation), load capacity.
+Not yet: DXF, GUI, load capacity. Contact localisation of spiral bevels is being added in steps
+(lengthwise crowning so far).
 ISO 23509-1 (bevel gear geometry) was not at hand; every convention it may define differently
 is kept in `core/bevel_blank.py` and listed below, so the two can be aligned later.
 
@@ -136,7 +137,8 @@ the straight bevel's unit sphere, with the same undercut trim.
 **Pair.** Gear 1 is cut from below the pitch plane by the crown gear's teeth, gear 2 from above
 by its tooth spaces (bounded by the outer blade of one crown tooth and the inner blade of the
 next). The instantaneous axis is common, so each crown flank touches both gears along the same
-line at every roll: the pair is exactly conjugate with line contact (no contact localisation yet).
+line at every roll: the pair is exactly conjugate with line contact (unless crowned, see
+*Contact localisation* below).
 
 **Conventions (FGPG; ISO 23509-1 to check).**
 - m_mn = m_et (R_m/R_e) cos β_m; h_a = m_mn (h_a* + x), h_f = m_mn (h_f* − x), the same along the
@@ -175,6 +177,28 @@ line at every roll: the pair is exactly conjugate with line contact (no contact 
 - Fillets meeting (z = 10 with 40, gear 2 at the toe): no bottom land, both fillets start at
   the crease, the outline is closed, and the brute-force sweep cuts nothing below the crease
   and as far as the trimmed fillet above it (5e-7 rad).
+
+### Contact localisation (spiral bevel)
+
+With exactly conjugate flanks the teeth touch along a line across the whole face, and a small
+misalignment or deflection moves the load onto a tooth end. Localised flanks are relieved away
+from the middle so that the contact stays near it. All amounts are inputs and 0 by default,
+which keeps the exact conjugate teeth.
+
+**Lengthwise crowning** (`SpiralBevelPair.lengthwise_crowning1/2`, `--lengthwise-crowning`,
+`--lengthwise-crowning-2`, mm): made as on a cutting machine, by a cutter radius mismatch. Each
+blade circle of the gear's crown tooth is replaced by a circle tangent to it where it crosses the
+mean cone distance, with its curvature changed by 2 C / (L² cos α_n), L = b / (2 cos β_m), so
+that the crown tooth grows by C (normal to the flank) at a tooth-line length L either side of the
+mean point. The flank is still a cone about an axis parallel to the crown gear's, so the gear is
+still generated exactly (closed form). The tooth is unchanged at the mean point and thinner
+toward toe and heel; C is nominal, and the real relief grows with the distance from the mean
+point (15/41, m 4, b 25, C = 30 µm: about 28 µm at the toe and 32 µm at the heel).
+
+Checks (`LocalisationTests`): no change at the mean point (1e-12 mm), relief at toe and heel
+within 15 % of C on both flanks of both gears, toe less than heel; the brute-force sweep of the
+crowned crown tooth agrees with the closed form (5e-7 rad); crowned gear 1 with the exact gear 2
+still touches at the mean point (1e-10 rad) and keeps clear at toe and heel at every roll.
 
 ### Spiral bevel solids and STEP (`cad/spiral_bevel_solid.py`)
 

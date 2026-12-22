@@ -2,6 +2,7 @@
 
 import math
 import unittest
+from dataclasses import replace
 from functools import partial
 
 import numpy as np
@@ -322,12 +323,25 @@ class CommandLineTests(unittest.TestCase):
             with redirect_stdout(StringIO()), self.assertRaises(SystemExit) as stop:
                 main.main(['--headless', '--bevel', '--z1', '12', '--z2', '20', '--module', '2',
                            '--face-width', '6', '--spiral-angle', '35', '--spiral-hand', 'left',
-                           '--cutter-radius', '22', '--output-dir', tmp, '--name', 'pair'])
+                           '--cutter-radius', '22', '--lengthwise-crowning', '0.01',
+                           '--output-dir', tmp, '--name', 'pair'])
             self.assertEqual(stop.exception.code, 0)
             with open(os.path.join(tmp, 'pair.txt'), encoding='utf-8') as handle:
                 report = handle.read()
             self.assertIn('beta_m = 35 deg, gear 1 left hand, cutter radius r_c = 22.0000 mm', report)
             self.assertIn('Gear 2: z = 20', report)
+            self.assertIn('Lengthwise crowning (nominal, at toe and heel): gear 1 10.0 um', report)
+
+    def test_crowning_needs_a_spiral_bevel(self):
+        from contextlib import redirect_stderr, redirect_stdout
+        from io import StringIO
+
+        from fine_gear_profile_generator import main
+
+        with redirect_stdout(StringIO()), redirect_stderr(StringIO()), self.assertRaises(SystemExit) as stop:
+            main.main(['--headless', '--bevel', '--z1', '12', '--z2', '20', '--module', '2', '--face-width', '6',
+                       '--lengthwise-crowning', '0.01'])
+        self.assertNotEqual(stop.exception.code, 0)
 
 
 class MeshTests(unittest.TestCase):
@@ -362,6 +376,104 @@ class MeshTests(unittest.TestCase):
                                 self.assertGreater(best.fun, -1e-11)
                                 touches.append(best.fun)
                             self.assertAlmostEqual(min(touches), 0.0, delta=1e-10)
+
+
+def _flank_shift(reference, modified, radius, theta, name):
+    """Normal shift (mm) of a flank from ``reference`` to ``modified`` at polar angle ``theta``;
+    positive where the modified tooth is thinner."""
+
+    a, b = reference.section(radius), modified.section(radius)
+    side_a, side_b = getattr(a, name), getattr(b, name)
+    _, z = a.roll_at(side_a, theta)
+    point, normal = a.flank_points(side_a, z)[0], a.flank_normals(side_a, z)[0]
+    along = np.cross([0.0, 0.0, 1.0], point)
+    along /= np.linalg.norm(along)
+    shift = (b.azimuth(side_b, theta) - a.azimuth(side_a, theta)) * radius * math.sin(theta) * abs(normal @ along)
+    return shift if name == 'lower' else -shift
+
+
+class LocalisationTests(unittest.TestCase):
+    """Lengthwise crowning by a cutter radius mismatch (contact localisation)."""
+
+    CROWNING = 0.03
+
+    @classmethod
+    def setUpClass(cls):
+        cls.gears = {}
+        for g in (1, 2):
+            crowned = replace(PAIR, **{f'lengthwise_crowning{g}': cls.CROWNING})
+            cls.gears[g] = (sb.SpiralBevelGear(PAIR, g), sb.SpiralBevelGear(crowned, g))
+
+    def test_relief_at_the_ends(self):
+        # Unchanged at the mean point, relieved toward toe and heel on both flanks by about
+        # the nominal amount (it grows with the distance from the mean point, so the heel
+        # gets a little more than the toe).
+        for g, (plain, crowned) in self.gears.items():
+            for name in ('lower', 'upper'):
+                with self.subTest(gear=g, flank=name):
+                    mean = _flank_shift(plain, crowned, PAIR.mean_cone_distance, plain.delta, name)
+                    self.assertAlmostEqual(mean, 0.0, delta=1e-12)
+                    toe = _flank_shift(plain, crowned, PAIR.outer_cone_distance - PAIR.face_width, plain.delta, name)
+                    heel = _flank_shift(plain, crowned, PAIR.outer_cone_distance, plain.delta, name)
+                    for end in (toe, heel):
+                        self.assertGreater(end, 0.85 * self.CROWNING)
+                        self.assertLess(end, 1.15 * self.CROWNING)
+                    self.assertLess(toe, heel)
+
+    def test_unchanged_without_crowning(self):
+        plain = sb.SpiralBevelGear(replace(PAIR, lengthwise_crowning1=0.0), 1)
+        for a, b in zip(plain.blades, self.gears[1][0].blades, strict=True):
+            np.testing.assert_array_equal(a.centre, b.centre)
+            self.assertEqual(a.radius, b.radius)
+
+    def test_still_generated_exactly(self):
+        # The crowned gear is still the envelope of its crown tooth: brute-force sweep.
+        gear = self.gears[1][1]
+        radius = PAIR.outer_cone_distance - 0.5
+        section = gear.section(radius)
+        theta = gear.delta
+        exact = section.azimuth(section.lower, theta)
+        rolls = np.linspace(-0.5, 0.5, 1001)
+        fine_phis = np.linspace(exact - 2e-4, exact + 2e-4, 2001)
+        best_roll = max(rolls, key=lambda r: _swept_lower_flank(gear, radius, theta, [r], fine_phis))
+        fine = _swept_lower_flank(gear, radius, theta, np.linspace(best_roll - 1e-3, best_roll + 1e-3, 401),
+                                  fine_phis)
+        self.assertLess(abs(fine - exact), 5e-7)
+
+    def test_contact_moves_off_the_ends(self):
+        # Crowned gear 1 with the exact gear 2: at the mean point the flanks still touch
+        # (when the pitch point is in mesh); at toe and heel they keep clear at every roll.
+        g1, g2 = self.gears[1][1], self.gears[2][0]
+        for radius, touching in ((PAIR.mean_cone_distance, True), (PAIR.outer_cone_distance - PAIR.face_width, False),
+                                 (PAIR.outer_cone_distance, False)):
+            s1, s2 = g1.section(radius), g2.section(radius)
+            for side in (s1.lower, s1.upper):
+                # The pitch point of the crowned crown flank (on the mean cone distance) is in
+                # mesh at its own roll; elsewhere a range of rolls.
+                pitch = (np.array([side.blade.radius]), np.zeros(1), np.array([-side.blade.n_flank[0]]),
+                         np.array([-side.blade.n_flank[1]]))
+                rolls = g1.contact_rolls(side.blade, pitch, radius) if touching else np.linspace(-0.06, 0.06, 7)
+                for roll in rolls:
+                    to_mesh, from_mesh = sb.gear_to_mesh(g1, roll), sb.gear_to_mesh(g2, roll).T
+                    gaps = []
+                    grid = np.linspace(*side.flank, 200)
+                    step = abs(grid[1] - grid[0])
+                    for k in range(-3, 4):
+                        gap = partial(_gap, s1, s2, to_mesh, from_mesh, side, k)
+                        values = [(v, z) for v, z in ((gap(z), z) for z in grid) if v is not None]
+                        if not values:
+                            continue
+                        z0 = min(values)[1]
+                        best = minimize_scalar(
+                            partial(_or_one, gap),
+                            bounds=(max(z0 - step, min(side.flank)), min(z0 + step, max(side.flank))),
+                            method='bounded', options={'xatol': 1e-12})
+                        gaps += [v for v, _ in values] + [best.fun]
+                    with self.subTest(R=radius, roll=roll, side=g1.side(side.blade)):
+                        if touching:
+                            self.assertAlmostEqual(min(gaps), 0.0, delta=1e-10)
+                        else:
+                            self.assertGreater(min(gaps), 1e-5)
 
 
 def _or_one(f, z):

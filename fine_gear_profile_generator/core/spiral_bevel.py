@@ -183,12 +183,43 @@ class SpiralBevelGear:
         width_1 = math.pi * m_mn - p.tooth_thickness(1)
         if self.gear == 1:
             tip = -self.dedendum
-            return [Blade(centre, r_c - width_1 / 2, -slope, 1, tip, edge, 0.0),
-                    Blade(centre, r_c + width_1 / 2, slope, -1, tip, edge, 0.0)]
-        narrow = (p.tooth_thickness(1) + p.tooth_thickness(2) - math.pi * m_mn) / 2
-        tip = self.dedendum
-        return [Blade(centre, r_c + width_1 / 2 + narrow, slope, 1, tip, edge, 0.0),
-                Blade(next_centre, r_c - width_1 / 2 - narrow, -slope, -1, tip, edge, neighbour)]
+            blades = [Blade(centre, r_c - width_1 / 2, -slope, 1, tip, edge, 0.0),
+                      Blade(centre, r_c + width_1 / 2, slope, -1, tip, edge, 0.0)]
+        else:
+            narrow = (p.tooth_thickness(1) + p.tooth_thickness(2) - math.pi * m_mn) / 2
+            tip = self.dedendum
+            blades = [Blade(centre, r_c + width_1 / 2 + narrow, slope, 1, tip, edge, 0.0),
+                      Blade(next_centre, r_c - width_1 / 2 - narrow, -slope, -1, tip, edge, neighbour)]
+        return [self._crowned(blade) for blade in blades]
+
+    def _crowned(self, blade: Blade) -> Blade:
+        """``blade`` with lengthwise crowning: its circle on the pitch plane replaced by one
+        tangent to it where it crosses the mean cone distance, curved more or less by
+        ``2 C / (L^2 cos alpha)`` so that the crown tooth grows by ``C`` (normal to the
+        flank) at a tooth-line length ``L = b / (2 cos beta_m)`` either side.  The gear's
+        tooth is then thinner toward toe and heel and unchanged at the mean point.  The
+        flank stays a cone about an axis parallel to +z, so the closed-form generation
+        holds as before."""
+
+        amount = self.pair.lengthwise_crowning(self.gear)
+        if not amount:
+            return blade
+        p = self.pair
+        meridian = (np.array([blade.radius]), np.zeros(1), np.array([-blade.n_flank[0]]),
+                    np.array([-blade.n_flank[1]]))
+        point = blade.on_sphere(meridian, p.mean_cone_distance)[0][0]
+        towards = blade.centre - point
+        towards /= np.linalg.norm(towards)
+        length = 0.5 * p.face_width / math.cos(p.spiral_angle)
+        change = 2 * amount / (length ** 2 * math.cos(p.as_straight().pressure_angle))
+        # The crown tooth grows at the ends: a blade with the tooth outside its circle
+        # (material +1) gets a smaller circle, one with the tooth inside a larger one.
+        radius = 1.0 / (1.0 / blade.radius + blade.material * change)
+        if not radius > 0.5 * p.face_width:
+            raise ValueError(f"Gear {self.gear}: the lengthwise crowning needs a blade circle of radius "
+                             f"{radius:.4f} mm, too small for the face width.")
+        centre = point + radius * towards
+        return Blade(centre[:2], radius, blade.slope, blade.material, blade.tip, blade.edge, blade.near)
 
     @staticmethod
     def side(blade: Blade) -> str:
