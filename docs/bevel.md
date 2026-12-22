@@ -6,7 +6,7 @@ solids and STEP files (`cad/bevel_solid.py`), command line `--headless --bevel`.
 solids and STEP files (`cad/spiral_bevel_solid.py`), command line `--headless --bevel
 --spiral-angle`.
 Not yet: DXF, GUI, load capacity. Contact localisation of spiral bevels is being added in steps
-(lengthwise crowning so far).
+(lengthwise and profile crowning so far).
 ISO 23509-1 (bevel gear geometry) was not at hand; every convention it may define differently
 is kept in `core/bevel_blank.py` and listed below, so the two can be aligned later.
 
@@ -195,10 +195,23 @@ still generated exactly (closed form). The tooth is unchanged at the mean point 
 toward toe and heel; C is nominal, and the real relief grows with the distance from the mean
 point (15/41, m 4, b 25, C = 30 µm: about 28 µm at the toe and 32 µm at the heel).
 
+**Profile crowning** (`SpiralBevelPair.profile_crowning1/2`, `--bevel-profile-crowning`,
+`--bevel-profile-crowning-2`, mm): blades whose profile is a circular arc tangent to the straight
+blade at the pitch plane (as a cutter with curved blades). The arc bends into the gear, so the
+crown tooth grows away from the pitch plane and the gear's tooth is relieved toward tip and root,
+unchanged on the pitch cone. Its radius ρ follows from ρ − √(ρ² − s²) = C, with s the blade length
+from the pitch plane to the point that cuts the gear's tip on the mean sphere, so the relief there
+is C (within a few %: 15/41, C = 20 µm gives 20.2 to 20.4 µm). Toward the root the relief keeps
+growing (about 23 µm for gear 2 and 30 µm for the pinion at h_a below the pitch cone). The edge
+round touches the arc and the tip plane; the generation stays in closed form (the contact
+condition holds for any blade surface).
+
 Checks (`LocalisationTests`): no change at the mean point (1e-12 mm), relief at toe and heel
 within 15 % of C on both flanks of both gears, toe less than heel; the brute-force sweep of the
 crowned crown tooth agrees with the closed form (5e-7 rad); crowned gear 1 with the exact gear 2
 still touches at the mean point (1e-10 rad) and keeps clear at toe and heel at every roll.
+Profile crowning: no change on the pitch cone (1e-12 mm), relief at the tip on the mean sphere
+within 5 % of C, more at h_a below the pitch cone; brute-force sweep agrees (5e-7 rad).
 
 ### Spiral bevel solids and STEP (`cad/spiral_bevel_solid.py`)
 

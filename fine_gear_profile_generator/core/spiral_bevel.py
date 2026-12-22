@@ -64,14 +64,16 @@ def _nearest(angle, target: float = 0.0):
 
 @dataclass
 class Blade:
-    """One flank of the crown gear's tooth: a cone about a cutter axis parallel to +z.
+    """One flank of the crown gear's tooth: a surface of revolution about a cutter axis parallel to +z.
 
     In the meridian half plane of the cutter (``rho`` from its axis, ``z``) the
-    flank is the line ``rho = radius + slope z``.  ``material`` is +1 when the
-    crown gear's tooth lies at larger ``rho``, -1 when at smaller.  ``tip`` is the
-    ``z`` of the blade tip (the plane the tooth ends in) and ``edge`` the edge
-    radius between flank and tip.  ``near`` is the azimuth (about the apex) about
-    which the blade works.
+    flank is the line ``rho = radius + slope z`` or, with ``profile_radius`` finite,
+    the circular arc of that radius tangent to it at ``z = 0`` that bends into the
+    gear (profile crowning: the crown tooth grows away from the pitch plane).
+    ``material`` is +1 when the crown gear's tooth lies at larger ``rho``, -1 when
+    at smaller.  ``tip`` is the ``z`` of the blade tip (the plane the tooth ends in)
+    and ``edge`` the edge radius between flank and tip.  ``near`` is the azimuth
+    (about the apex) about which the blade works.
     """
 
     centre: np.ndarray
@@ -81,28 +83,61 @@ class Blade:
     tip: float
     edge: float
     near: float
+    profile_radius: float = math.inf
 
     def __post_init__(self) -> None:
         self.centre = np.array([self.centre[0], self.centre[1], 0.0])
         n_flank = self.material * np.array([1.0, -self.slope])
-        self.n_flank = n_flank / np.linalg.norm(n_flank)  # into the crown tooth
+        self.n_flank = n_flank / np.linalg.norm(n_flank)  # into the crown tooth, at z = 0
         self.n_tip = np.array([0.0, -math.copysign(1.0, self.tip)])  # into the crown tooth
         corner = np.array([self.radius + self.slope * self.tip, self.tip])
         self.round_centre = corner + np.linalg.solve(np.array([self.n_flank, self.n_tip]),
                                                      np.array([self.edge, self.edge]))
-        self.flank_start = (self.round_centre - self.edge * self.n_flank)[1]  # z where the round ends
+        if math.isfinite(self.profile_radius):
+            # Arc centre on the gear's side of the pitch point; the crown tooth lies outside
+            # the circle.  The round touches the tip plane and the arc from outside.
+            self.arc_centre = np.array([self.radius, 0.0]) - self.profile_radius * self.n_flank
+            z = self.tip + self.edge * self.n_tip[1]
+            reach = math.sqrt((self.profile_radius + self.edge) ** 2 - (z - self.arc_centre[1]) ** 2)
+            options = [self.arc_centre[0] + reach, self.arc_centre[0] - reach]
+            rho = min(options, key=lambda r: abs(r - self.round_centre[0]))
+            self.round_centre = np.array([rho, z])
+            towards = self.round_centre - self.arc_centre
+            touch = self.arc_centre + self.profile_radius * towards / np.linalg.norm(towards)
+            self.flank_start = touch[1]
+            flank_out = -towards / np.linalg.norm(towards)
+        else:
+            self.flank_start = (self.round_centre - self.edge * self.n_flank)[1]  # z where the round ends
+            flank_out = -self.n_flank
+        self.n_round_flank = -flank_out  # into the crown tooth where the round meets the flank
         # Outward unit normals of the round turn from the tip's to the flank's, the short way.
         start = math.atan2(-self.n_tip[1], -self.n_tip[0])
-        end = math.atan2(-self.n_flank[1], -self.n_flank[0])
+        end = math.atan2(flank_out[1], flank_out[0])
         span = (end - start + math.pi) % (2 * math.pi) - math.pi
         self.round_angles = (start, start + span)
 
     def flank_meridian(self, z) -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
         z = np.asarray(z, dtype=float)
-        rho = self.radius + self.slope * z
-        a = np.full_like(z, -self.n_flank[0])
-        b = np.full_like(z, -self.n_flank[1])
+        if not math.isfinite(self.profile_radius):
+            rho = self.radius + self.slope * z
+            a = np.full_like(z, -self.n_flank[0])
+            b = np.full_like(z, -self.n_flank[1])
+            return rho, z, a, b
+        c, r = self.arc_centre, self.profile_radius
+        # The branch through the pitch point (radius, 0).
+        branch = math.copysign(1.0, self.radius - c[0])
+        rho = c[0] + branch * np.sqrt(r ** 2 - (z - c[1]) ** 2)
+        a, b = (c[0] - rho) / r, (c[1] - z) / r  # outward: toward the arc centre
         return rho, z, a, b
+
+    def flank_depth(self, rho, z) -> np.ndarray:
+        """Signed distance (meridian plane) of points from the flank, positive inside the crown tooth."""
+
+        rho, z = np.asarray(rho, dtype=float), np.asarray(z, dtype=float)
+        if not math.isfinite(self.profile_radius):
+            line = np.array([self.radius, 0.0])
+            return (rho - line[0]) * self.n_flank[0] + (z - line[1]) * self.n_flank[1]
+        return np.hypot(rho - self.arc_centre[0], z - self.arc_centre[1]) - self.profile_radius
 
     def round_meridian(self, t) -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
         """The edge round, ``t`` from 0 (on the tip) to 1 (on the flank)."""
@@ -160,8 +195,8 @@ class SpiralBevelGear:
         else:
             self.axes = np.array([[sd, 0.0, -cd], [0.0, 1.0, 0.0], [cd, 0.0, sd]])
             self.turn_rate = 1.0 / sd
-        self.blades = self._blades()
         self.shift = 0.0
+        self.blades = self._blades()
         self.shift = self._centring()
 
     # The crown gear's tooth -------------------------------------------------------------
@@ -201,10 +236,18 @@ class SpiralBevelGear:
         flank stays a cone about an axis parallel to +z, so the closed-form generation
         holds as before."""
 
-        amount = self.pair.lengthwise_crowning(self.gear)
+        p = self.pair
+        profile = p.profile_crowning(self.gear)
+        if profile:
+            # The arc leaves the straight blade by C (normal) at the blade point that cuts the
+            # gear's tip at the mean cone distance, a length s from the pitch plane:
+            # rho - sqrt(rho^2 - s^2) = C.
+            reach = self._tip_reach(blade)
+            blade = Blade(blade.centre[:2], blade.radius, blade.slope, blade.material, blade.tip, blade.edge,
+                          blade.near, (reach ** 2 + profile ** 2) / (2 * profile))
+        amount = p.lengthwise_crowning(self.gear)
         if not amount:
             return blade
-        p = self.pair
         meridian = (np.array([blade.radius]), np.zeros(1), np.array([-blade.n_flank[0]]),
                     np.array([-blade.n_flank[1]]))
         point = blade.on_sphere(meridian, p.mean_cone_distance)[0][0]
@@ -219,7 +262,30 @@ class SpiralBevelGear:
             raise ValueError(f"Gear {self.gear}: the lengthwise crowning needs a blade circle of radius "
                              f"{radius:.4f} mm, too small for the face width.")
         centre = point + radius * towards
-        return Blade(centre[:2], radius, blade.slope, blade.material, blade.tip, blade.edge, blade.near)
+        return Blade(centre[:2], radius, blade.slope, blade.material, blade.tip, blade.edge, blade.near,
+                     blade.profile_radius)
+
+    def _tip_reach(self, blade: Blade) -> float:
+        """Length along the (straight) blade from the pitch plane to the point that cuts the
+        gear's tip on the sphere of the mean cone distance."""
+
+        radius = self.pair.mean_cone_distance
+        tip = self.face_polar(radius)
+
+        def polar(z: float) -> float:
+            return float(polar_azimuth(self.generate(blade, blade.flank_meridian(np.array([z])), radius) / radius)[0][0])
+
+        # The gear's tip is cut by the blade's end away from its tip plane.
+        step = -math.copysign(1.0, blade.tip) * 0.5 * self.addendum
+        end = step
+        for _ in range(20):
+            if (polar(end) - tip) * (polar(0.0) - tip) < 0:
+                break
+            end += step
+        else:
+            raise ValueError(f"Gear {self.gear}: the blade does not reach the tip cone.")
+        z = brentq(lambda v: polar(v) - tip, 0.0, end, xtol=1e-13)
+        return abs(z) * math.sqrt(1 + blade.slope ** 2)
 
     @staticmethod
     def side(blade: Blade) -> str:
