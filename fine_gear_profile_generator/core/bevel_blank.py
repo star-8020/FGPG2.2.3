@@ -279,3 +279,122 @@ def blank(pair: BevelGearPair, gear: int) -> BevelBlank:
 
 def blanks(pair: BevelGearPair) -> Tuple[BevelBlank, BevelBlank]:
     return blank(pair, 1), blank(pair, 2)
+
+
+# --- Spiral bevel gears (face-milled, uniform depth) -------------------------------------------
+#
+# FGPG conventions (ISO 23509-1 may differ; to be checked):
+#
+# * The mean spiral angle ``beta_m`` and the cutter radius ``r_c`` set the tooth line: on the
+#   pitch plane of the generating crown gear it is the circle of radius ``r_c`` about the cutter
+#   centre, through the mean point at ``beta_m`` to the radial direction.
+# * Uniform depth: the cutter's axis is parallel to the crown gear's axis, so addendum and
+#   dedendum are the same along the face; the face and root cones are parallel to the pitch
+#   cone (their apexes lie off the pitch apex).  ISO 23509-1 also has tapered and duplex depth.
+# * Depths and thickness at the mean normal module ``m_mn = m_et (R_m / R_e) cos(beta_m)``:
+#   ``h_a = m_mn (h_a* + x)``, ``h_f = m_mn (h_f* - x)``; the crown gear's tooth (the cutter's
+#   point width) is ``W = m_mn (pi/2 - 2 x tan(alpha_n) - x_s)`` for gear 1; gear 2 is cut by
+#   the tooth space of gear 1's crown gear, narrowed on each side by
+#   ``(s_1 + s_2 - pi m_mn) / 2`` with ``s = m_mn (pi/2 + 2 x tan(alpha_n) + x_s)``.
+# * The edge radius of the cutter's blades is ``rho_a0* m_mn`` (constant, as on a real cutter).
+
+HANDS = ("right", "left")
+
+
+@dataclass(frozen=True)
+class SpiralBevelPair:
+    """Inputs of a face-milled spiral bevel gear pair (uniform depth).
+
+    Attributes as :class:`BevelGearPair`, and:
+        spiral_angle_deg: Mean spiral angle ``beta_m``.
+        hand: Hand of spiral of gear 1, ``'right'`` or ``'left'`` (gear 2 has the other).
+        cutter_radius: Cutter radius ``r_c`` (mm) at the middle of the crown gear's tooth;
+            ``None`` takes the mean cone distance ``R_m`` (FGPG's default).
+        edge_radius_factor: Edge radius of the cutter's blades / ``m_mn``.
+    """
+
+    teeth1: int
+    teeth2: int
+    module: float
+    face_width: float
+    spiral_angle_deg: float = 35.0
+    hand: str = "right"
+    cutter_radius: Optional[float] = None
+    shaft_angle_deg: float = 90.0
+    pressure_angle_deg: float = 20.0
+    addendum_factor: float = 1.0
+    dedendum_factor: float = 1.25
+    edge_radius_factor: float = 0.2
+    profile_shift1: float = 0.0
+    profile_shift2: Optional[float] = None
+    thickness_modification1: float = 0.0
+    thickness_modification2: Optional[float] = None
+
+    def as_straight(self) -> BevelGearPair:
+        """The same pitch cones, sizes and depths as inputs of :class:`BevelGearPair`."""
+
+        return BevelGearPair(
+            teeth1=self.teeth1, teeth2=self.teeth2, module=self.module, face_width=self.face_width,
+            shaft_angle_deg=self.shaft_angle_deg, pressure_angle_deg=self.pressure_angle_deg,
+            addendum_factor=self.addendum_factor, dedendum_factor=self.dedendum_factor,
+            edge_radius_factor=self.edge_radius_factor, profile_shift1=self.profile_shift1,
+            profile_shift2=self.profile_shift2, thickness_modification1=self.thickness_modification1,
+            thickness_modification2=self.thickness_modification2)
+
+    @property
+    def spiral_angle(self) -> float:
+        return math.radians(self.spiral_angle_deg)
+
+    @property
+    def outer_cone_distance(self) -> float:
+        return outer_cone_distance(self.as_straight())
+
+    @property
+    def mean_cone_distance(self) -> float:
+        return self.outer_cone_distance - 0.5 * self.face_width
+
+    @property
+    def mean_normal_module(self) -> float:
+        return self.module * self.mean_cone_distance / self.outer_cone_distance * math.cos(self.spiral_angle)
+
+    @property
+    def cutter(self) -> float:
+        return self.mean_cone_distance if self.cutter_radius is None else self.cutter_radius
+
+    def validate(self) -> None:
+        self.as_straight().validate()
+        if not 0 <= self.spiral_angle_deg < 60:
+            raise ValueError(f"Spiral angle must lie between 0 and 60 deg (got {self.spiral_angle_deg:g}).")
+        if self.hand not in HANDS:
+            raise ValueError(f"Hand must be 'right' or 'left' (got {self.hand!r}).")
+        if not self.cutter > 0.5 * self.face_width:
+            raise ValueError(f"Cutter radius must be larger than half the face width (got {self.cutter:g} mm).")
+
+    def tooth_thickness(self, gear: int) -> float:
+        """``s_mn = m_mn (pi/2 + 2 x tan(alpha_n) + x_s)`` (FGPG's definition, see above)."""
+
+        pair = self.as_straight()
+        return self.mean_normal_module * (math.pi / 2 + 2 * pair.profile_shift(gear) * math.tan(pair.pressure_angle)
+                                          + pair.thickness_modification(gear))
+
+    def depths(self, gear: int) -> Tuple[float, float]:
+        """Addendum and dedendum ``(h_a, h_f)`` (uniform along the face)."""
+
+        x = self.as_straight().profile_shift(gear)
+        m = self.mean_normal_module
+        return m * (self.addendum_factor + x), m * (self.dedendum_factor - x)
+
+    def report(self) -> str:
+        pair = self.as_straight()
+        deg = math.degrees
+        lines = [f"Spiral bevel pair (face-milled, uniform depth): beta_m = {self.spiral_angle_deg:g} deg, "
+                 f"gear 1 {self.hand} hand, cutter radius r_c = {self.cutter:.4f} mm, "
+                 f"m_mn = {self.mean_normal_module:.4f} mm"]
+        for gear, delta in zip(GEARS, pitch_angles(pair), strict=True):
+            h_a, h_f = self.depths(gear)
+            lines.append(f"Gear {gear}: z = {pair.teeth(gear)}, delta = {deg(delta):.4f} deg, "
+                         f"d_e = {self.module * pair.teeth(gear):.4f} mm, h_a = {h_a:.4f} mm, h_f = {h_f:.4f} mm, "
+                         f"s_mn = {self.tooth_thickness(gear):.4f} mm")
+        lines.append(f"  R_e = {self.outer_cone_distance:.4f} mm, R_m = {self.mean_cone_distance:.4f} mm, "
+                     f"b = {self.face_width:.4f} mm")
+        return "\n".join(lines)

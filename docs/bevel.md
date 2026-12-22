@@ -2,7 +2,9 @@
 
 Status: **straight bevel gears**: tooth geometry (`core/bevel_blank.py`, `core/bevel.py`),
 solids and STEP files (`cad/bevel_solid.py`), command line `--headless --bevel`.
-Not yet: DXF, GUI, spiral bevel gears, flank modifications, load capacity.
+**Spiral bevel gears** (face-milled, uniform depth): tooth geometry (`core/spiral_bevel.py`);
+solids and command line follow.
+Not yet: DXF, GUI, flank modifications (contact localisation), load capacity.
 ISO 23509-1 (bevel gear geometry) was not at hand; every convention it may define differently
 is kept in `core/bevel_blank.py` and listed below, so the two can be aligned later.
 
@@ -111,10 +113,61 @@ seconds to some tens of seconds, mostly in the boolean.
   mean point and the heel lie on the solid's surface within 0.01 nm, and a step of 0.02 µm into
   the tooth is inside, out of it outside. STEP files round-trip in millimetres.
 
+## Spiral bevel gears (`core/spiral_bevel.py`)
+
+The same crown gear, now carrying the teeth of a face-mill cutter on the cradle:
+
+| Part | Shape |
+|---|---|
+| Flanks | cones of revolution about the cutter axis (parallel to the crown gear's axis), at α_n to it |
+| Tooth line on the pitch plane | circle of radius r_c about the cutter centre, through the mean point at β_m |
+| Tip | plane at the dedendum below the pitch plane (uniform depth) |
+| Edge round | torus of radius ρ_a0* m_mn between blade and tip (constant, as on a cutter) |
+
+**Law of gearing in closed form.** Crown gear and gear turn about axes through the apex, so the
+relative motion is a turn about the pitch line, the instantaneous axis I. A crown point r with
+normal N touches the gear when (r × N) · I = 0; with I = (cos ψ, −sin ψ, 0) at roll ψ this
+gives tan ψ = (r × N)_x / (r × N)_y. Every point of the crown tooth generates exactly one gear
+point, with no iteration. Rotations keep the distance from the apex, so the gear's tooth on the
+sphere of radius R comes from the crown tooth's points on that sphere; each sphere is worked like
+the straight bevel's unit sphere, with the same undercut trim.
+
+**Pair.** Gear 1 is cut from below the pitch plane by the crown gear's teeth, gear 2 from above
+by its tooth spaces (bounded by the outer blade of one crown tooth and the inner blade of the
+next). The instantaneous axis is common, so each crown flank touches both gears along the same
+line at every roll: the pair is exactly conjugate with line contact (no contact localisation yet).
+
+**Conventions (FGPG; ISO 23509-1 to check).**
+- m_mn = m_et (R_m/R_e) cos β_m; h_a = m_mn (h_a* + x), h_f = m_mn (h_f* − x), the same along the
+  face; face and root cones parallel to the pitch cone. Tapered and duplex depth are not done.
+- The crown tooth of gear 1 is the cutter's point width W = π m_mn − s_mn1 with
+  s_mn = m_mn (π/2 + 2 x tan α_n + x_s); gear 2's crown tooth is gear 1's crown space narrowed on
+  each side by (s_mn1 + s_mn2 − π m_mn)/2. With a constant point width the space is equally wide
+  along the face, so the tooth is thinner at the toe (a pointed toe is reported).
+- r_c defaults to R_m. The edge radius is constant along the face.
+- Hand: seen from the apex side along the gear axis, the outer half of a right-hand tooth turns
+  clockwise from the mean point (its azimuth rises towards the heel). Gear 2 has the other hand.
+- Flanks are named concave and convex: a blade with the crown tooth inside its circle (the
+  crown tooth's convex side) cuts a concave flank.
+
+**Checks (`tests/test_spiral_bevel.py`).**
+- Tooth thickness: at every cone distance the tooth's arc on the pitch cone equals the crown
+  gear's tooth space on its pitch plane at that radius (rolling without slip), within 1e-12 rad.
+- Root and face cones reached exactly, parallel to the pitch cone at h_f and h_a.
+- Spiral angle: each flank crosses the pitch cone at the angle its blade circle crosses that
+  radius on the pitch plane (within 1e-7 rad); gear 1's crown tooth middle passes the mean point
+  at β_m.
+- Hand of both gears; normal pressure angle α_n at the mean point (1e-12 rad).
+- Brute force: sweeping the crown tooth (blades, tip, rounds as an in/out test) through many rolls
+  cuts the space as far as the closed form, within 5e-7 rad (the sweep's resolution).
+- Conjugacy: on spheres at toe, mean and heel and at several rolls, both flanks of gear 1 touch
+  gear 2 (gap 0 within 1e-10 rad) and nowhere cut into it.
+- Undercut pinion (z = 8): fillet and flank trimmed at their crossing.
+
 ## Next steps
 
 1. GUI and DXF (the tooth on the back cone, developed) for bevel pairs.
-2. Spiral bevel gears: the crown gear's flanks become the cones of a face-mill cutter's blades;
-   the same envelope approach, without the reduction to one sphere.
+2. Spiral bevel solids, STEP and command line; then contact localisation (cutter radius and
+   blade angle mismatch, flank modifications).
 3. Machining-centre mode (issue #41) on bevel teeth.
 4. Align with ISO 23509-1 once its text is available.
