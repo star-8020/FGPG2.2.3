@@ -12,7 +12,7 @@ from unittest import mock
 import numpy as np
 
 from fine_gear_profile_generator import main as fgpg_main
-from fine_gear_profile_generator.core import gear_core, machining
+from fine_gear_profile_generator.core import gear_core, machining, machining3d
 from fine_gear_profile_generator.core.models import GearPairParameters
 from fine_gear_profile_generator.utils import config_manager
 
@@ -79,22 +79,47 @@ class TestEndMill(unittest.TestCase):
         too_big = machining.tool_access(elements, 0.6, 0.5, x0 - w, x0 + 1.9)
         self.assertTrue(too_big.gouge)
 
-    def test_helical_pairs_get_a_note(self):
-        result = gear_core.generate_gear_pair(replace(BASE, helix_angle_deg=15.0,
-                                                      mating_tool_radius=0.3))
-        self.assertTrue(any("external spur pairs only" in n for n in result.gear1.profile.notes))
+    def test_helical_fillet_is_checked_as_a_surface(self):
+        # The helical fillet surface is tighter than its transverse arc: a ball between
+        # the two radii does not fit (issue #41 extension).
+        result = gear_core.generate_gear_pair(replace(BASE, helix_angle_deg=15.0, mating_tool_radius=0.3))
+        notes = result.gear1.profile.notes
+        self.assertTrue(any("largest ball 0.56" in n and "fits the end mill r_T = 0.3000" in n for n in notes))
+        self.assertTrue(any("end mill access (3+1 axes, radial entry)" in n for n in notes))
+        too_big = gear_core.generate_gear_pair(replace(BASE, helix_angle_deg=15.0, mating_tool_radius=0.58))
+        self.assertTrue(any("largest ball that cuts the fillet of the helical fillet surface" in n
+                            for n in too_big.gear1.profile.notes))
+        self.assertIsNone(too_big.gear1.profile.tool_access)
 
     def test_refused_and_round_trip(self):
         with self.assertRaisesRegex(ValueError, "End mill radius"):
             replace(BASE, mating_tool_radius=-0.1)
         params = replace(BASE, mating_tool_radius=0.4)
         self.assertEqual(GearPairParameters.from_dict(params.to_calculation_dict()).mating_tool_radius, 0.4)
+        with self.assertRaisesRegex(ValueError, "Machine set-up"):
+            replace(BASE, mating_tool_machine='6axis')
+        with self.assertRaisesRegex(ValueError, "End mill entry"):
+            replace(BASE, mating_tool_entry='sideways')
+        with self.assertRaisesRegex(ValueError, "Tool holder"):
+            replace(BASE, mating_tool_holder=-1.0)
+        params = replace(BASE, mating_tool_machine='3+2', mating_tool_entry='axial', mating_tool_holder=6.0,
+                         mating_tool_length=12.0)
+        again = GearPairParameters.from_dict(params.to_calculation_dict())
+        self.assertEqual((again.mating_tool_machine, again.mating_tool_entry, again.mating_tool_holder,
+                          again.mating_tool_length), ('3+2', 'axial', 6.0, 12.0))
 
     def test_command_line_and_record(self):
         with mock.patch.object(fgpg_main, 'run_headless_mode', return_value=0) as headless:
             with self.assertRaises(SystemExit):
                 fgpg_main.main(['--headless', '--tool-radius', '0.4'])
         self.assertEqual(headless.call_args[0][7]['tool_radius'], 0.4)
+        with mock.patch.object(fgpg_main, 'run_headless_mode', return_value=0) as headless:
+            with self.assertRaises(SystemExit):
+                fgpg_main.main(['--headless', '--tool-machine', '5axis', '--tool-entry', 'axial',
+                                '--tool-holder', '6', '--tool-length', '12'])
+        given = headless.call_args[0][7]
+        self.assertEqual((given['tool_machine'], given['tool_entry'], given['tool_holder'],
+                          given['tool_length']), ('5axis', 'axial', 6.0, 12.0))
         with tempfile.TemporaryDirectory() as tmp:
             code = fgpg_main.run_headless_mode(tmp, 'mating_optimized', None, 'm',
                                                overrides={'tool_radius': 0.7})
@@ -171,6 +196,140 @@ class TestToolPath(unittest.TestCase):
         self.assertTrue(rows[0].startswith('"# ball end mill r_T = 0.500000 mm'))
         self.assertEqual(rows[1].split(',')[0], 'pass')
         self.assertEqual(rows[2].split(',')[0], '1')
+        # The z values and the tool axis of each pass (a spur gear: z = 0, the axis in the section).
+        self.assertEqual(rows[1].split(',')[-5:], ['centre_z_mm', 'normal_z', 'axis_x', 'axis_y', 'axis_z'])
+        values = np.array([[float(v) for v in row.split(',')] for row in rows[2:]])
+        np.testing.assert_allclose(values[:, 9], 0.0)
+        np.testing.assert_allclose(np.linalg.norm(values[:, 11:14], axis=1), 1.0, atol=1e-5)
+        self.assertIn("3+1 axes", rows[0])
+
+
+def screw_rate(params, gear_type='driver'):
+    from fine_gear_profile_generator.core import geometry_generator, helical
+    return geometry_generator._screw_rate(helical.transverse_parameters(params), gear_type)
+
+
+class TestSurface(unittest.TestCase):
+    """The tooth space as a surface (core/machining3d.py)."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.params = replace(BASE, helix_angle_deg=15.0, face_width=10.0)
+        result = gear_core.generate_gear_pair(cls.params)
+        cls.profile = result.gear1.profile
+        cls.omega = screw_rate(cls.params)
+        cls.space = machining3d.Space.from_elements(cls.profile.elements, 18, cls.omega, False,
+                                                    cls.profile.tip_radius, 0.5 / 40, copies=2)
+        spur = gear_core.generate_gear_pair(BASE).gear1.profile
+        cls.spur = machining3d.Space.from_elements(spur.elements, 18, 0.0, False, spur.tip_radius,
+                                                   0.5 / 40, copies=2)
+
+    def test_screw_rate_follows_the_hand(self):
+        from fine_gear_profile_generator.core import model3d
+        lead = 1 / self.omega
+        r = 0.5 * 18 / np.cos(np.deg2rad(15.0))
+        self.assertAlmostEqual(lead, r / np.tan(np.deg2rad(15.0)), places=9)
+        # Gear 1 right hand: the section at z is turned by z / p_z2 (model3d.section_turn).
+        self.assertAlmostEqual(float(model3d.section_turn(self.params, 'driver', -2.0)), 2.0 * self.omega,
+                               places=12)
+        self.assertAlmostEqual(screw_rate(self.params, 'driven'), -0.5 * self.omega, places=12)
+
+    def test_surface_distance_against_a_dense_cloud(self):
+        from scipy.spatial import cKDTree
+        heights = np.linspace(-1.0, 1.0, 1601)
+        cloud = np.vstack([np.column_stack([machining3d._rot(self.space.boundary, self.omega * h),
+                                            np.full(len(self.space.boundary), h)]) for h in heights])
+        centres, normals, valid, _ = self.space.balls(0.5)
+        points = centres[valid][::25] + np.array([0.0, 0.0, 0.2])
+        exact = cKDTree(cloud).query(points)[0]
+        np.testing.assert_allclose(self.space.surface_distance(points), exact, atol=2e-3)
+        # The ball centres are the ball radius off the surface, along a normal with an axial part.
+        np.testing.assert_allclose(self.space.surface_distance(centres[valid]), 0.5, rtol=2e-3)
+        self.assertGreater(np.abs(normals[:, 2]).max(), 0.1)
+
+    def test_neck_widths_reduce_to_the_transverse_check_for_a_spur_gear(self):
+        old = gear_core.generate_gear_pair(replace(BASE, mating_tool_radius=0.5)).gear1.profile.tool_access
+        found = machining3d.access(self.spur, machining3d.ToolSetup(0.5, 1.0, '4axis'))
+        self.assertAlmostEqual(found.reference_neck_max, old.radial_neck_max, places=6)
+        self.assertAlmostEqual(found.best_neck_max, old.tilted_neck_max, places=6)
+
+    def test_machine_set_ups_on_a_helical_gear(self):
+        results = {m: machining3d.access(self.space, machining3d.ToolSetup(0.5, 1.0, m, face_width=10.0))
+                   for m in ('3+1', '3+2', '4axis')}
+        # With 3+1 axes the space turns under the fixed tool axis over the face width.
+        self.assertGreater(results['3+1'].sweep, 0.1)
+        self.assertEqual(results['4axis'].sweep, 0.0)
+        self.assertLess(results['3+1'].reference_neck_max, results['4axis'].reference_neck_max)
+        self.assertLess(results['3+1'].best_neck_max, results['4axis'].best_neck_max)
+        # 3+2 offers the 3+1 axes and more.
+        self.assertGreaterEqual(results['3+2'].best_neck_max, results['3+1'].best_neck_max - 1e-9)
+        self.assertTrue(any("3+2 axes" in line and "in any direction" in line
+                            for line in results['3+2'].lines()))
+
+    def test_holder(self):
+        found = machining3d.access(self.spur, machining3d.ToolSetup(0.5, 1.0, holder=4.0, length=1.0))
+        self.assertGreater(found.holder_length, 1.0)
+        self.assertIsNotNone(found.holder_reach_diameter)
+        self.assertTrue(any("holder d_H = 4.0000 mm" in line and "with l_N = 1.0000 mm" in line
+                            for line in found.lines()))
+        enough = machining3d.access(self.spur, machining3d.ToolSetup(0.5, 1.0, holder=4.0,
+                                                                     length=found.holder_length + 0.01))
+        self.assertIsNone(enough.holder_reach_diameter)
+
+    def test_entry_from_the_face(self):
+        def depth(space, neck, machine='3+1'):
+            return machining3d.access(space, machining3d.ToolSetup(0.5, neck, machine, 'axial',
+                                                                   face_width=10.0)).axial_depth
+        # A spur gear's space is the same all the way down: a neck no wider than the ball reaches.
+        self.assertEqual(depth(self.spur, 0.8), np.inf)
+        self.assertEqual(depth(self.spur, 1.0), np.inf)
+        self.assertEqual(depth(self.spur, 1.2), 0.0)
+        # A helical space turns away from a straight neck: it reaches a little way only,
+        # further when the axis may lean along the helix.
+        straight = depth(self.space, 0.8)
+        self.assertGreater(straight, 0.0)
+        self.assertLess(straight, 1.0)
+        self.assertGreater(depth(self.space, 0.8, '5axis'), straight)
+
+    def test_helical_tool_path(self):
+        setup = machining3d.ToolSetup(0.5, 1.0, '4axis', face_width=10.0)
+        path = machining3d.tool_path(self.space, setup, 0.005, machining3d.access(self.space, setup))
+        self.assertLessEqual(path.scallops.max(), 0.005 * (1 + 1e-6))
+        self.assertEqual(path.passes % 2, 1)
+        # The -y passes are the +y passes turned half round the space axis.
+        np.testing.assert_allclose(path.centres3[::-1], path.centres3 * np.array([1.0, -1.0, -1.0]),
+                                   atol=1e-9)
+        np.testing.assert_allclose(self.space.surface_distance(path.centres3), 0.5, rtol=2e-3)
+        np.testing.assert_allclose(np.linalg.norm(path.axes, axis=1), 1.0, rtol=1e-12)
+        self.assertEqual(len(path.rows()[0]), 14)
+        self.assertTrue(any("follows the helix" in line for line in path.lines()))
+
+
+class TestRingGear(unittest.TestCase):
+    """A ring gear and its pinion (internal pair) in the machining-centre mode."""
+
+    def test_ring_from_the_bore(self):
+        from fine_gear_profile_generator.tests.test_internal_mating_fillet import make_params
+        result = gear_core.generate_gear_pair(replace(make_params(), mating_tool_radius=0.3,
+                                                      mating_tool_holder=3.0, mating_tool_length=2.0,
+                                                      mating_tool_scallop=0.005))
+        ring, pinion = result.gear2.profile, result.gear1.profile
+        self.assertTrue(any("fits the end mill r_T = 0.3000" in n for n in ring.notes))
+        self.assertTrue(any("radial entry from the bore (angle head)" in n for n in ring.notes))
+        self.assertTrue(any("inside the bore" in n for n in ring.notes))
+        access = ring.tool_access
+        self.assertTrue(access.internal)
+        self.assertGreater(access.reference_neck_max, 0.6)
+        self.assertAlmostEqual(access.root_diameter, result.basic.gear2.root_diameter, places=6)
+        self.assertGreater(access.bore_room, 60.0)
+        # The ring's passes: ball centres inside the ring's root, axes towards the gear axis.
+        path = ring.tool_path
+        self.assertLessEqual(path.scallops.max(), 0.005 * (1 + 1e-6))
+        radial = path.centres3[:, :2] / np.hypot(*path.centres3[:, :2].T)[:, None]
+        self.assertTrue(np.all(np.sum(path.axes[:, :2] * radial, axis=1) < 0))
+        self.assertIsNotNone(pinion.tool_access)
+        too_big = gear_core.generate_gear_pair(replace(make_params(), mating_tool_radius=0.51))
+        self.assertTrue(any("cannot cut it" in n for n in too_big.gear2.profile.notes))
 
 
 if __name__ == "__main__":

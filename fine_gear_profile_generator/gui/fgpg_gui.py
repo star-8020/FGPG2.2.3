@@ -17,6 +17,7 @@ except ImportError:
 
 from ..core import gear_core, inspection
 from ..core.models import (DEFAULT_MATING_ALLOWANCE, FILLET_METHODS, HELIX_HANDS, RATING_FIELDS,
+                           TOOL_ENTRIES, TOOL_MACHINES,
                            GearPairParameters, GearSpec, SegmentationSettings, optional_float, parse_flag,
                            parse_flank_lines)
 from ..io import dxf_exporter, image_exporter, step_exporter, toolpath_exporter
@@ -572,15 +573,50 @@ class GearApp(tk.Tk):
             ttk.Entry(frame, textvariable=self.vars['mating_tool_scallop'], width=10),
             ttk.Label(frame, text="[mm] (0 = no tool path)"),
         ]
+        # Machine set-up, direction of entry and holder of the end mill (issue #41).
+        self.vars['mating_tool_machine'] = tk.StringVar(
+            value=str(self.defaults.get('mating_tool_machine') or '3+1'))
+        self.mating_machine_widgets = [
+            ttk.Label(frame, text="Machine Set-up ="),
+            ttk.Combobox(frame, textvariable=self.vars['mating_tool_machine'], values=list(TOOL_MACHINES),
+                         state="readonly", width=8),
+            ttk.Label(frame, text="(3+1 / 3+2 / 4axis / 5axis)"),
+        ]
+        self.vars['mating_tool_entry'] = tk.StringVar(
+            value=str(self.defaults.get('mating_tool_entry') or 'radial'))
+        self.mating_entry_widgets = [
+            ttk.Label(frame, text="End Mill Entry ="),
+            ttk.Combobox(frame, textvariable=self.vars['mating_tool_entry'], values=list(TOOL_ENTRIES),
+                         state="readonly", width=8),
+            ttk.Label(frame, text="(radial / axial from the face)"),
+        ]
+        self.vars['mating_tool_holder'] = tk.StringVar(
+            value=str(self.defaults.get('mating_tool_holder') or 0.0))
+        self.mating_holder_widgets = [
+            ttk.Label(frame, text="Holder Diameter, d_H ="),
+            ttk.Entry(frame, textvariable=self.vars['mating_tool_holder'], width=10),
+            ttk.Label(frame, text="[mm] (0 = not checked)"),
+        ]
+        self.vars['mating_tool_length'] = tk.StringVar(
+            value=str(self.defaults.get('mating_tool_length') or 0.0))
+        self.mating_length_widgets = [
+            ttk.Label(frame, text="Neck Length, l_N ="),
+            ttk.Entry(frame, textvariable=self.vars['mating_tool_length'], width=10),
+            ttk.Label(frame, text="[mm] (0 = not checked)"),
+        ]
         self.mating_rows = [(row_index + 2, self.mating_allowance_widgets),
                             (row_index + 3, self.mating_tool_widgets),
                             (row_index + 4, self.mating_neck_widgets),
-                            (row_index + 5, self.mating_scallop_widgets)]
-        self._add_advanced_section(frame, row_index + 6, advanced,
+                            (row_index + 5, self.mating_scallop_widgets),
+                            (row_index + 6, self.mating_machine_widgets),
+                            (row_index + 7, self.mating_entry_widgets),
+                            (row_index + 8, self.mating_holder_widgets),
+                            (row_index + 9, self.mating_length_widgets)]
+        self._add_advanced_section(frame, row_index + 10, advanced,
                                    "Tolerances, hob and profile modifications (gear 2)")
-        self._add_flank_line_section(frame, row_index + 7 + len(advanced), "gear2")
+        self._add_flank_line_section(frame, row_index + 11 + len(advanced), "gear2")
         # ISO 6336 load capacity (issue #44): pair inputs, all blank by default.
-        self._add_advanced_section(frame, row_index + 9 + len(advanced) + len(FLANK_LINE_FIELDS),
+        self._add_advanced_section(frame, row_index + 13 + len(advanced) + len(FLANK_LINE_FIELDS),
                                    RATING_GUI_FIELDS, "Load capacity, ISO 6336 (reference values)")
 
     def create_analysis_widgets(self, parent: ttk.Frame) -> None:
@@ -791,6 +827,10 @@ class GearApp(tk.Tk):
                 mating_tool_radius=float(self.vars['mating_tool_radius'].get() or 0),
                 mating_tool_neck=float(self.vars['mating_tool_neck'].get() or 0),
                 mating_tool_scallop=float(self.vars['mating_tool_scallop'].get() or 0),
+                mating_tool_machine=self.vars['mating_tool_machine'].get() or '3+1',
+                mating_tool_entry=self.vars['mating_tool_entry'].get() or 'radial',
+                mating_tool_holder=float(self.vars['mating_tool_holder'].get() or 0),
+                mating_tool_length=float(self.vars['mating_tool_length'].get() or 0),
                 helix_angle_deg=float(self.vars['helix_angle_beta'].get() or 0),
                 helix_hand=self.vars['helix_hand'].get() or 'right',
                 face_width=float(self.vars['face_width'].get() or 0),

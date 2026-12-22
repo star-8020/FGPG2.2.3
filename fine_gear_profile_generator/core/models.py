@@ -319,6 +319,10 @@ DEFAULT_PROTUBERANCE_ANGLE = 10.0
 # chamfer height is given.
 DEFAULT_CHAMFER_ANGLE = 30.0
 HELIX_HANDS = ("right", "left")
+# Machine set-ups and directions of entry of the machining-centre mode (issue #41;
+# see core.machining3d).
+TOOL_MACHINES = ("3+1", "3+2", "4axis", "5axis")
+TOOL_ENTRIES = ("radial", "axial")
 
 
 @dataclass(frozen=True)
@@ -818,6 +822,15 @@ class GearPairParameters:
     # Largest scallop height (mm) left between the end mill's passes; the tool
     # path is laid out for it (issue #41, stage 3); 0 = no tool path.
     mating_tool_scallop: float = 0.0
+    # Machine set-up and direction of entry of the end mill (issue #41, see
+    # core.machining3d): '3+1' (default), '3+2', '4axis' or '5axis'; 'radial'
+    # (default) or 'axial' (from the face).
+    mating_tool_machine: str = "3+1"
+    mating_tool_entry: str = "radial"
+    # Tool holder diameter (mm; 0 = not checked) and the neck length from the
+    # ball centre to the holder (mm; 0 = not checked).
+    mating_tool_holder: float = 0.0
+    mating_tool_length: float = 0.0
     # Helical gears: helix angle at the reference circle (0 = spur gears) and
     # the hand of gear 1 (an external mate has the other hand).  With a helix
     # angle the module, pressure angle, profile shifts and rack factors are
@@ -1012,6 +1025,18 @@ class GearPairParameters:
         if not self.mating_tool_scallop >= 0:
             raise ValueError(
                 f"End mill scallop height must not be negative (got {self.mating_tool_scallop:g}).")
+        if self.mating_tool_machine not in TOOL_MACHINES:
+            raise ValueError(f"Machine set-up must be one of {', '.join(TOOL_MACHINES)} "
+                             f"(got '{self.mating_tool_machine}').")
+        if self.mating_tool_entry not in TOOL_ENTRIES:
+            raise ValueError(f"End mill entry must be one of {', '.join(TOOL_ENTRIES)} "
+                             f"(got '{self.mating_tool_entry}').")
+        if not self.mating_tool_holder >= 0:
+            raise ValueError(
+                f"Tool holder diameter must not be negative (got {self.mating_tool_holder:g}).")
+        if not self.mating_tool_length >= 0:
+            raise ValueError(
+                f"End mill neck length must not be negative (got {self.mating_tool_length:g}).")
         if not 0 <= self.helix_angle_deg < 45:
             raise ValueError(
                 f"Helix angle must be at least 0 and less than 45 degrees (got {self.helix_angle_deg:g}); "
@@ -1276,6 +1301,10 @@ class GearPairParameters:
             "MATING_TOOL_RADIUS": self.mating_tool_radius,
             "MATING_TOOL_NECK": self.mating_tool_neck,
             "MATING_TOOL_SCALLOP": self.mating_tool_scallop,
+            "MATING_TOOL_MACHINE": self.mating_tool_machine,
+            "MATING_TOOL_ENTRY": self.mating_tool_entry,
+            "MATING_TOOL_HOLDER": self.mating_tool_holder,
+            "MATING_TOOL_LENGTH": self.mating_tool_length,
             "HELIX_ANGLE": self.helix_angle_deg,
             "HELIX_HAND": self.helix_hand,
             "FACE_WIDTH": self.face_width,
@@ -1359,6 +1388,10 @@ class GearPairParameters:
             mating_tool_radius=float(params.get("MATING_TOOL_RADIUS", 0.0) or 0.0),
             mating_tool_neck=float(params.get("MATING_TOOL_NECK", 0.0) or 0.0),
             mating_tool_scallop=float(params.get("MATING_TOOL_SCALLOP", 0.0) or 0.0),
+            mating_tool_machine=str(params.get("MATING_TOOL_MACHINE") or "3+1"),
+            mating_tool_entry=str(params.get("MATING_TOOL_ENTRY") or "radial"),
+            mating_tool_holder=float(params.get("MATING_TOOL_HOLDER", 0.0) or 0.0),
+            mating_tool_length=float(params.get("MATING_TOOL_LENGTH", 0.0) or 0.0),
             helix_angle_deg=float(params.get("HELIX_ANGLE", 0.0)),
             helix_hand=str(params.get("HELIX_HAND", "right")),
             face_width=float(params.get("FACE_WIDTH", 0.0)),

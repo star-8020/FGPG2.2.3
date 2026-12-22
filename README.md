@@ -88,7 +88,7 @@ inputs and results). Values the file does not hold come from `config.json`. The 
 override the file: `--module`, `--z1`, `--z2`, `--x1`, `--x2`, `--center-distance`,
 `--addendum-2`, `--dedendum-2`, `--hob-edge-2`, `--tooth-edge-2`, `--thickness-upper`,
 `--thickness-lower`, `--thickness-upper-2`, `--thickness-lower-2`, `--pressure-angle`,
-`--backlash`, `--addendum`, `--dedendum`, `--hob-edge`, `--tooth-edge`, `--mating-allowance`, `--tool-radius`, `--tool-neck`, `--tool-scallop`,
+`--backlash`, `--addendum`, `--dedendum`, `--hob-edge`, `--tooth-edge`, `--mating-allowance`, `--tool-radius`, `--tool-neck`, `--tool-scallop`, `--tool-machine`, `--tool-entry`, `--tool-holder`, `--tool-length`,
 `--fillet-method-2`, `--cutter-tip-radius`, `--cutter-protuberance`, `--cutter-protuberance-angle`, `--cutter-shift`, `--fillet-method`,
 `--cutter-teeth`, `--tip-shortening`, `--pin-diameter`, `--pin-diameter-2`, `--dxf-reference`,
 `--dxf-sections`, `--step`, `--speed`, `--torque`, `--elastic-modulus`, `--poisson` (and `-2`), the ISO 6336 inputs (`--ka`, `--kv`, `--khb`, `--fby`, `--kha`, `--fpb`, `--ya`, `--sigma-hlim`, `--sigma-flim`, `--znt`, `--ynt` (and `-2`), `--z-other`, `--y-other`, `--sh-min`, `--sf-min`), `--profile-slope`, `--profile-crowning`, `--profile-crowning-diameter` (and `-2`),
@@ -202,7 +202,10 @@ counts, working directory) and `root_fillet_method` (`rack_trochoid`, `shaper_tr
 centre distance allowance in x m; `mating_tool_radius` is the ball end mill radius in mm that the
 fillet has to fit on a machining centre, 0 = not checked, and `mating_tool_neck` the diameter of
 its neck, 0 = `2 r_T`, and `mating_tool_scallop` the largest scallop height in mm the end mill's
-passes are laid out for, written as `<name>_gear1_toolpath.csv`, 0 = no tool path; see
+passes are laid out for, written as `<name>_gear1_toolpath.csv`, 0 = no tool path;
+`mating_tool_machine` the machine set-up (`3+1`, `3+2`, `4axis`, `5axis`), `mating_tool_entry`
+the direction of entry (`radial` or `axial` from the face), `mating_tool_holder` the holder
+diameter and `mating_tool_length` the neck length in mm, 0 = not checked; see
 [Machining centre](docs/fillets.md#machining-centre-the-fillet-within-a-ball-end-mill-issue-41)). Gear 2 can use its own method with
 `root_fillet_method_2` (`null` = same as gear 1). In the GUI it is the *Fillet Method*
 field of the mating gear.
@@ -442,10 +445,12 @@ checks that.
   protuberance angle is given (then a secondary involute, ISO 21771-1 11.1.3, for external
   gears and rings; where the round stands is FGPG's convention, see
   [Shaper-cutter fillet](docs/fillets.md#shaper-cutter-fillet-how-it-works)).
-- Machining-centre mode (issue #41): the end mill's fit, neck access and passes are checked
-  for an external spur pair with the mating-optimised fillet only (a helical pair gets a note,
-  a ring is not checked), in the transverse section with the tool axis in it. The tool holder and the neck
-  length are not checked, and the tool path is the ball centre per pass, not a full CAM program
+- Machining-centre mode (issue #41): the end mill's fit, neck access, holder and passes are
+  checked for gears with the mating-optimised fillet, spur and helical, external and ring gears,
+  for the set-ups 3+1, 3+2, 4 and 5 axes and a radial entry or one from the face. The surface is
+  the unmodified tooth space (no flank line modifications); the machine's travel, the spindle
+  and an angle head beyond the room given in the bore are not checked; an entry from the face
+  gets no passes; the tool path is the ball centre and tool axis per pass, not a full CAM program
   (see [Machining centre](docs/fillets.md#machining-centre-the-fillet-within-a-ball-end-mill-issue-41)).
 
 ## Reference
