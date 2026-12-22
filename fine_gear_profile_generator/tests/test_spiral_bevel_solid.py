@@ -7,6 +7,7 @@ import math
 import os
 import tempfile
 import unittest
+from dataclasses import replace
 
 import numpy as np
 import pytest
@@ -53,8 +54,13 @@ class SpiralBevelSolidTests(unittest.TestCase):
         self.assertEqual(report.solids, 1)
         # Per tooth: 2 bottom lands, 2 fillets, 2 flanks, 1 top land; front and back cones
         # and faces, bore.
-        # Two lofts (split where the bottom land runs out, inside the blank) halve each face.
-        self.assertEqual(report.faces, 7 * self.gear.teeth * len(self.module.section_groups(self.gear)) + 5)
+        # Lofted in parts where the tooth's faces change along the face (see section_groups):
+        # each part inside the blank adds its own faces.
+        pair = self.pair
+        inner = pair.outer_cone_distance - pair.face_width
+        parts = sum(1 for g in self.module.section_groups(self.gear)
+                    if g[-1] > inner and g[0] < pair.outer_cone_distance)
+        self.assertEqual(report.faces, 7 * self.gear.teeth * parts + 5)
         profile = self.module.blank_profile(self.gear, self.bore)
         self.assertAlmostEqual(report.bounds[5], profile[-1][1], delta=1e-6)
 
@@ -159,6 +165,19 @@ class MeetingFilletsSolidTests(SpiralBevelSolidTests):
 
     def test_step_files(self):
         self.skipTest("STEP files are tested with the smaller pair.")
+
+
+class LocalisedSolidTests(SpiralBevelSolidTests):
+    """Gear 2 with lengthwise and profile crowning and bias (contact localisation)."""
+
+    pair, number, bore = replace(PAIR, lengthwise_crowning2=0.015, profile_crowning2=0.01, bias2=-0.008), 2, BORE
+
+    def test_localised(self):
+        plain = sb.SpiralBevelGear(PAIR, 2)
+        self.assertNotEqual([b.radius for b in plain.blades], [b.radius for b in self.gear.blades])
+
+    def test_step_files(self):
+        self.skipTest("STEP files are tested with the plain pair.")
 
 
 if __name__ == '__main__':

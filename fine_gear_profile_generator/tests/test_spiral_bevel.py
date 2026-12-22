@@ -332,6 +332,7 @@ class CommandLineTests(unittest.TestCase):
             self.assertIn('Lengthwise crowning (nominal, at toe and heel): gear 1 10.0 um', report)
             self.assertIn('Profile crowning (at the tip on the mean sphere): gear 2 5.0 um', report)
             self.assertIn('Bias (relief at heel tip and toe root, nominal): gear 1 -4.0 um', report)
+            self.assertIn('Contact pattern (rigid, nominal positions', report)
 
     def test_crowning_needs_a_spiral_bevel(self):
         from contextlib import redirect_stderr, redirect_stdout
