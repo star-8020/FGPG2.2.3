@@ -49,10 +49,9 @@ def _inside_crown_tooth(gear, points):
         rho = np.hypot(points[:, 0] - blade.centre[0], points[:, 1] - blade.centre[1])
         z = points[:, 2]
         meridian = np.stack([rho, z], -1)
-        line = np.array([blade.radius + blade.slope * blade.tip, blade.tip])
-        inside &= (meridian - line) @ blade.n_flank >= 0
-        inside &= (meridian - line) @ blade.n_tip >= 0
-        corner = ((meridian - blade.round_centre) @ blade.n_flank <= 0) & \
+        inside &= blade.flank_depth(rho, z) >= 0
+        inside &= (z - blade.tip) * blade.n_tip[1] >= 0
+        corner = ((meridian - blade.round_centre) @ blade.n_round_flank <= 0) & \
                  ((meridian - blade.round_centre) @ blade.n_tip <= 0)
         inside &= ~corner | (np.linalg.norm(meridian - blade.round_centre, axis=1) <= blade.edge)
     return inside
@@ -324,6 +323,7 @@ class CommandLineTests(unittest.TestCase):
                 main.main(['--headless', '--bevel', '--z1', '12', '--z2', '20', '--module', '2',
                            '--face-width', '6', '--spiral-angle', '35', '--spiral-hand', 'left',
                            '--cutter-radius', '22', '--lengthwise-crowning', '0.01',
+                           '--bevel-profile-crowning-2', '0.005',
                            '--output-dir', tmp, '--name', 'pair'])
             self.assertEqual(stop.exception.code, 0)
             with open(os.path.join(tmp, 'pair.txt'), encoding='utf-8') as handle:
@@ -331,6 +331,7 @@ class CommandLineTests(unittest.TestCase):
             self.assertIn('beta_m = 35 deg, gear 1 left hand, cutter radius r_c = 22.0000 mm', report)
             self.assertIn('Gear 2: z = 20', report)
             self.assertIn('Lengthwise crowning (nominal, at toe and heel): gear 1 10.0 um', report)
+            self.assertIn('Profile crowning (at the tip on the mean sphere): gear 2 5.0 um', report)
 
     def test_crowning_needs_a_spiral_bevel(self):
         from contextlib import redirect_stderr, redirect_stdout
@@ -341,6 +342,10 @@ class CommandLineTests(unittest.TestCase):
         with redirect_stdout(StringIO()), redirect_stderr(StringIO()), self.assertRaises(SystemExit) as stop:
             main.main(['--headless', '--bevel', '--z1', '12', '--z2', '20', '--module', '2', '--face-width', '6',
                        '--lengthwise-crowning', '0.01'])
+        self.assertNotEqual(stop.exception.code, 0)
+        with redirect_stdout(StringIO()), redirect_stderr(StringIO()), self.assertRaises(SystemExit) as stop:
+            main.main(['--headless', '--bevel', '--z1', '12', '--z2', '20', '--module', '2', '--face-width', '6',
+                       '--bevel-profile-crowning', '0.01'])
         self.assertNotEqual(stop.exception.code, 0)
 
 
@@ -396,13 +401,45 @@ class LocalisationTests(unittest.TestCase):
     """Lengthwise crowning by a cutter radius mismatch (contact localisation)."""
 
     CROWNING = 0.03
+    PROFILE = 0.02
 
     @classmethod
     def setUpClass(cls):
-        cls.gears = {}
+        cls.gears, cls.profiled = {}, {}
         for g in (1, 2):
             crowned = replace(PAIR, **{f'lengthwise_crowning{g}': cls.CROWNING})
             cls.gears[g] = (sb.SpiralBevelGear(PAIR, g), sb.SpiralBevelGear(crowned, g))
+            cls.profiled[g] = sb.SpiralBevelGear(replace(PAIR, **{f'profile_crowning{g}': cls.PROFILE}), g)
+
+    def test_profile_relief(self):
+        # Unchanged on the pitch cone along the whole face; at the tip on the mean sphere
+        # about the nominal amount, and more as far below the pitch cone (the arc keeps
+        # bending toward the root).
+        for g, (plain, _) in self.gears.items():
+            crowned = self.profiled[g]
+            for name in ('lower', 'upper'):
+                for radius in _radii(PAIR):
+                    with self.subTest(gear=g, flank=name, R=radius):
+                        self.assertAlmostEqual(_flank_shift(plain, crowned, radius, plain.delta, name), 0.0, delta=1e-12)
+                radius = PAIR.mean_cone_distance
+                tip = _flank_shift(plain, crowned, radius, plain.face_polar(radius), name)
+                below = _flank_shift(plain, crowned, radius, plain.delta - math.asin(plain.addendum / radius), name)
+                with self.subTest(gear=g, flank=name):
+                    self.assertAlmostEqual(tip, self.PROFILE, delta=0.05 * self.PROFILE)
+                    self.assertGreater(below, tip)
+
+    def test_profile_crowned_still_generated_exactly(self):
+        gear = self.profiled[1]
+        radius = PAIR.mean_cone_distance
+        section = gear.section(radius)
+        theta = 0.5 * (gear.delta + section.tip)
+        exact = section.azimuth(section.lower, theta)
+        rolls = np.linspace(-0.5, 0.5, 1001)
+        fine_phis = np.linspace(exact - 2e-4, exact + 2e-4, 2001)
+        best_roll = max(rolls, key=lambda r: _swept_lower_flank(gear, radius, theta, [r], fine_phis))
+        fine = _swept_lower_flank(gear, radius, theta, np.linspace(best_roll - 1e-3, best_roll + 1e-3, 401),
+                                  fine_phis)
+        self.assertLess(abs(fine - exact), 5e-7)
 
     def test_relief_at_the_ends(self):
         # Unchanged at the mean point, relieved toward toe and heel on both flanks by about

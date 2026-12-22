@@ -398,8 +398,8 @@ def run_bevel_headless(args) -> int:
         values = {k: v for k, v in values.items() if v is not None}
         if spiral:
             return _run_spiral_bevel(args, values)
-        if args.lengthwise_crowning1 is not None or args.lengthwise_crowning2 is not None:
-            raise ValueError("lengthwise crowning is for spiral bevel gears (give --spiral-angle).")
+        if any(getattr(args, key) is not None for key in _LOCALISATION_ARGS):
+            raise ValueError("contact localisation (crowning) is for spiral bevel gears (give --spiral-angle).")
         pair = BevelGearPair(teeth1=args.z1, teeth2=args.z2, module=args.module, face_width=args.face_width,
                              **values)
         sections = [bevel.tooth_section(pair, gear) for gear in (1, 2)]
@@ -432,6 +432,10 @@ def run_bevel_headless(args) -> int:
     return 0
 
 
+_LOCALISATION_ARGS = ('lengthwise_crowning1', 'lengthwise_crowning2', 'bevel_profile_crowning1',
+                      'bevel_profile_crowning2')
+
+
 def _run_spiral_bevel(args, values: dict) -> int:
     """The spiral bevel part of :func:`run_bevel_headless` (inputs already checked)."""
 
@@ -441,7 +445,8 @@ def _run_spiral_bevel(args, values: dict) -> int:
     from .core.bevel_blank import SpiralBevelPair
 
     extra = {'hand': args.spiral_hand, 'cutter_radius': args.cutter_radius,
-             'lengthwise_crowning1': args.lengthwise_crowning1, 'lengthwise_crowning2': args.lengthwise_crowning2}
+             'lengthwise_crowning1': args.lengthwise_crowning1, 'lengthwise_crowning2': args.lengthwise_crowning2,
+             'profile_crowning1': args.bevel_profile_crowning1, 'profile_crowning2': args.bevel_profile_crowning2}
     pair = SpiralBevelPair(teeth1=args.z1, teeth2=args.z2, module=args.module, face_width=args.face_width,
                            spiral_angle_deg=args.spiral_angle, **values,
                            **{k: v for k, v in extra.items() if v is not None})
@@ -632,6 +637,11 @@ def main(argv: Optional[list[str]] = None) -> None:
                             help=f'Headless, with --bevel --spiral-angle: lengthwise crowning of gear {gear} [mm], '
                                  'nominal relief at toe and heel by a cutter radius mismatch (default 0: '
                                  'exact conjugate teeth).')
+    for flag, dest, gear in (('--bevel-profile-crowning', 'bevel_profile_crowning1', 1),
+                             ('--bevel-profile-crowning-2', 'bevel_profile_crowning2', 2)):
+        parser.add_argument(flag, dest=dest, type=float,
+                            help=f'Headless, with --bevel --spiral-angle: profile crowning of gear {gear} [mm], '
+                                 'relief at its tip on the mean sphere by circular-arc blades (default 0).')
     parser.add_argument('--pressure-angle', type=float,
                         help='Headless: pressure angle alpha [deg] (normal for helical gears).')
     parser.add_argument('--backlash', type=float, help='Headless: backlash factor b.')
@@ -713,7 +723,7 @@ def main(argv: Optional[list[str]] = None) -> None:
     if args.headless and args.bevel:
         sys.exit(run_bevel_headless(args))
     if (args.bevel or args.shaft_angle is not None or args.spiral_angle is not None
-            or args.lengthwise_crowning1 is not None or args.lengthwise_crowning2 is not None):
+            or any(getattr(args, key) is not None for key in _LOCALISATION_ARGS)):
         parser.error("--bevel, --shaft-angle and --spiral-angle need --headless (and the others need --bevel).")
     if args.headless:
         overrides = {'module': args.module, 'z1': args.z1, 'z2': args.z2,
