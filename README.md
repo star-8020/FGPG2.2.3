@@ -526,11 +526,11 @@ checks that.
   path cover one helix, not the middle zone (see [Herringbone gears](docs/herringbone.md)).
 
 - Bevel gears (issue #45): straight and face-milled spiral bevel gears from the command line
-  (`--bevel`, `--spiral-angle`: report and STEP). Spiral bevels have uniform depth and line
-  contact (no contact localisation yet). Where gear 2's slot is narrower at the toe than its
+  (`--bevel`, `--spiral-angle`: report and STEP). Spiral bevels have uniform depth; contact
+  localisation so far by lengthwise crowning (`--lengthwise-crowning`, default 0: exact
+  conjugate teeth with line contact). Where gear 2's slot is narrower at the toe than its
   two edge rounds, the root fillets meet in a crease (reported; ISO 23509's slot width limits
-  are not checked). No DXF or GUI yet,
-  no flank modifications or load capacity.
+  are not checked). No DXF or GUI yet, no load capacity.
   Tapered depth, sizes at the heel and the blank's front and back faces are FGPG's conventions
   until they are checked against ISO 23509-1 (see [Bevel gears](docs/bevel.md)).
 

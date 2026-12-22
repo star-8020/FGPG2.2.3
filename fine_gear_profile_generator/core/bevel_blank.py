@@ -311,6 +311,12 @@ class SpiralBevelPair:
         cutter_radius: Cutter radius ``r_c`` (mm) at the middle of the crown gear's tooth;
             ``None`` takes the mean cone distance ``R_m`` (FGPG's default).
         edge_radius_factor: Edge radius of the cutter's blades / ``m_mn``.
+        lengthwise_crowning1, lengthwise_crowning2: Lengthwise crowning (mm) of each
+            gear's flanks for contact localisation: nominal relief, normal to the flank,
+            at both ends of the tooth (a tooth-line length ``b / (2 cos beta_m)`` from the
+            mean point).  Made as on a cutting machine: each blade circle is replaced by
+            one with another radius, tangent to it at the mean point (cutter radius
+            mismatch); 0 (the default) keeps the exact conjugate tooth.
     """
 
     teeth1: int
@@ -329,6 +335,8 @@ class SpiralBevelPair:
     profile_shift2: Optional[float] = None
     thickness_modification1: float = 0.0
     thickness_modification2: Optional[float] = None
+    lengthwise_crowning1: float = 0.0
+    lengthwise_crowning2: float = 0.0
 
     def as_straight(self) -> BevelGearPair:
         """The same pitch cones, sizes and depths as inputs of :class:`BevelGearPair`."""
@@ -369,6 +377,14 @@ class SpiralBevelPair:
             raise ValueError(f"Hand must be 'right' or 'left' (got {self.hand!r}).")
         if not self.cutter > 0.5 * self.face_width:
             raise ValueError(f"Cutter radius must be larger than half the face width (got {self.cutter:g} mm).")
+        for gear in GEARS:
+            amount = self.lengthwise_crowning(gear)
+            if not 0 <= amount < 0.05 * self.face_width:
+                raise ValueError(f"Gear {gear}: the lengthwise crowning must lie between 0 and 5 % of the "
+                                 f"face width (got {amount:g} mm).")
+
+    def lengthwise_crowning(self, gear: int) -> float:
+        return self.lengthwise_crowning1 if gear == 1 else self.lengthwise_crowning2
 
     def tooth_thickness(self, gear: int) -> float:
         """``s_mn = m_mn (pi/2 + 2 x tan(alpha_n) + x_s)`` (FGPG's definition, see above)."""
@@ -397,4 +413,8 @@ class SpiralBevelPair:
                          f"s_mn = {self.tooth_thickness(gear):.4f} mm")
         lines.append(f"  R_e = {self.outer_cone_distance:.4f} mm, R_m = {self.mean_cone_distance:.4f} mm, "
                      f"b = {self.face_width:.4f} mm")
+        crowned = [g for g in GEARS if self.lengthwise_crowning(g)]
+        if crowned:
+            lines.append("  Lengthwise crowning (nominal, at toe and heel): " + ", ".join(
+                f"gear {g} {self.lengthwise_crowning(g) * 1000:.1f} um" for g in crowned))
         return "\n".join(lines)
