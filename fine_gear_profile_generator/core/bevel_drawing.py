@@ -1,0 +1,552 @@
+"""2D views of a bevel gear pair for drawings (DXF) and the preview image (issue #45).
+
+A bevel tooth has no flat transverse section, so a drawing shows it on surfaces
+that can be laid flat without stretching, and the blank in the plane of the axes:
+
+* **Axial section** (plane through both axes, gears in mesh): the blank outlines,
+  i.e. the face (tip), root, front and back cones, the front and back faces and the
+  bore.  All are straight lines in this plane, so the view is exact.  The cut through
+  a single tooth is not drawn (it is not a straight line for a spiral bevel gear).
+* **Back cone, developed**: the tooth outline where the generated tooth surfaces meet
+  a cone square to the pitch cone (the back cone at the heel, and for spiral bevel
+  gears also at the mean point and the toe), developed (rolled out flat).  A cone
+  develops without stretching, so lengths and angles on it are kept: the outline is
+  exact, not the Tredgold (virtual spur gear) approximation.  The development's
+  centre is the back cone's apex on the gear axis; its pitch circle has the virtual
+  radius ``R tan(delta)``.  Seen from outside the back cone (from the heel), tooth
+  tip up.
+* **Pitch cone, developed**: where the flanks cross the pitch cone, from the toe to
+  the heel (the tooth traces: straight lines through the apex for a straight bevel
+  gear, curves for a spiral bevel gear), developed about the apex.  Seen from outside
+  the pitch cone (from the tooth tips), heel up.
+
+For a straight bevel gear every tooth surface is a cone through the apex, so the
+back cone at any cone distance shows the heel outline scaled by ``R / R_e``; only
+the heel is drawn.  For a spiral bevel gear the intersection with a back cone is
+found point by point: each point of a blade's meridian generates a curve of gear
+points over the spheres about the apex, and the one on the back cone is found by
+a fixed-point iteration on the sphere radius (the trims where a fillet cuts an
+undercut flank, or two fillets meet, are solved on the back cone as well).
+
+Curves are returned as points (fit points of splines); lands on the back cone and
+the cone outlines of the pitch cone development are circular arcs, returned as arcs.
+"""
+
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass, field
+from typing import List, Optional, Sequence, Tuple, Union
+
+import numpy as np
+from scipy.interpolate import CubicSpline
+from scipy.optimize import brentq
+
+from . import bevel, spiral_bevel
+from .bevel import polar_azimuth, rot_z
+from .bevel_blank import GEARS, BevelGearPair, SpiralBevelPair
+
+# The blank below the root cone, as in the solids (cad.bevel_solid / cad.spiral_bevel_solid):
+# straight bevel gears in dedendum angles, spiral bevel gears in dedendums (both 0.5).
+BELOW_ROOT = 0.5
+
+# Points per part of a tooth outline (fit points of the splines).
+FILLET_POINTS = 40
+FLANK_POINTS = 80
+# Cone distances at which the tooth traces are found on the pitch cone (spiral bevel).
+TRACE_POINTS = 25
+# Teeth drawn on each development (tooth 0 in the middle): the gear repeats them.
+TEETH_SHOWN = 3
+
+
+@dataclass
+class Arc:
+    """Circular arc, angles in radians counter-clockwise from +x, ``start`` to ``end``."""
+
+    centre: Tuple[float, float]
+    radius: float
+    start: float
+    end: float
+
+    def points(self, count: int = 24) -> np.ndarray:
+        a = np.linspace(self.start, self.end, count)
+        return np.stack([self.centre[0] + self.radius * np.cos(a), self.centre[1] + self.radius * np.sin(a)], -1)
+
+
+@dataclass
+class Curve:
+    """Smooth curve through ``points`` (N x 2); a spline in the DXF."""
+
+    points: np.ndarray
+
+
+@dataclass
+class Line:
+    start: Tuple[float, float]
+    end: Tuple[float, float]
+
+    def points(self) -> np.ndarray:
+        return np.array([self.start, self.end], dtype=float)
+
+
+Entity = Union[Arc, Curve, Line]
+
+
+@dataclass
+class View:
+    """One view: entities on named layers, with a title that says what it shows."""
+
+    title: str
+    layers: dict = field(default_factory=dict)  # layer name -> list of entities
+
+    def add(self, layer: str, *entities: Entity) -> None:
+        self.layers.setdefault(layer, []).extend(entities)
+
+    def bounds(self) -> Tuple[float, float, float, float]:
+        pts = [_entity_points(e) for group in self.layers.values() for e in group]
+        allp = np.concatenate(pts)
+        return float(allp[:, 0].min()), float(allp[:, 1].min()), float(allp[:, 0].max()), float(allp[:, 1].max())
+
+
+def _entity_points(entity: Entity) -> np.ndarray:
+    if isinstance(entity, Curve):
+        return np.asarray(entity.points, dtype=float)
+    return entity.points()
+
+
+# ---------------------------------------------------------------------------------------
+# One gear of a pair, straight or spiral, as the views need it.
+# ---------------------------------------------------------------------------------------
+class DrawingGear:
+    """Gear 1 or 2 of a straight (:class:`BevelGearPair`) or spiral (:class:`SpiralBevelPair`) pair."""
+
+    def __init__(self, pair: Union[BevelGearPair, SpiralBevelPair], gear: int):
+        if gear not in GEARS:
+            raise ValueError(f"gear must be 1 or 2 (got {gear!r}).")
+        self.pair, self.gear = pair, gear
+        self.spiral = isinstance(pair, SpiralBevelPair)
+        if self.spiral:
+            self.model = spiral_bevel.SpiralBevelGear(pair, gear)
+            self.teeth, self.delta = self.model.teeth, self.model.delta
+            self.outer = pair.outer_cone_distance
+            self.addendum, self.dedendum = self.model.addendum, self.model.dedendum
+        else:
+            self.section = bevel.tooth_section(pair, gear)
+            b = self.section.blank
+            self.teeth, self.delta, self.outer = b.teeth, b.pitch_angle, b.outer_cone_distance
+            self.blank = b
+        self.inner = self.outer - pair.face_width
+        self.mean = self.outer - 0.5 * pair.face_width
+
+    # Offsets from the pitch cone (outwards positive) along a cone square to it -----------
+    def tip_offset(self, cone_distance: float) -> float:
+        if self.spiral:
+            return self.addendum
+        return cone_distance * math.tan(self.blank.face_angle - self.delta)
+
+    def root_offset(self, cone_distance: float) -> float:
+        if self.spiral:
+            return -self.dedendum
+        return cone_distance * math.tan(self.blank.root_angle - self.delta)
+
+    def low_offset(self, cone_distance: float) -> float:
+        """Where the front and back cones of the blank end, below the root cone."""
+
+        if self.spiral:
+            return -(1 + BELOW_ROOT) * self.dedendum
+        polar = self.blank.root_angle - BELOW_ROOT * self.blank.dedendum_angle
+        return cone_distance * math.tan(polar - self.delta)
+
+    def axial(self, cone_distance: float, offset: float) -> Tuple[float, float]:
+        """``(r, z)`` (radius, axial distance from the apex) of the point ``offset`` off the
+        pitch cone on the cone square to it at ``cone_distance``."""
+
+        d = self.delta
+        return (cone_distance * math.sin(d) + offset * math.cos(d),
+                cone_distance * math.cos(d) - offset * math.sin(d))
+
+    def blank_outline(self, bore: float = 0.0) -> List[Tuple[float, float]]:
+        """Axial half section of the gear: bore at the front face, front face, front cone,
+        face cone, back cone, back face, bore at the back face (``(r, z)``)."""
+
+        r_i, r_e = self.inner, self.outer
+        front_low, back_low = self.axial(r_i, self.low_offset(r_i)), self.axial(r_e, self.low_offset(r_e))
+        if not bore / 2 < front_low[0]:
+            raise ValueError(f"Gear {self.gear}: the bore ({bore:g} mm) must be smaller than the front face "
+                             f"(diameter {2 * front_low[0]:.4f} mm).")
+        return [(bore / 2, front_low[1]), front_low, self.axial(r_i, self.tip_offset(r_i)),
+                self.axial(r_e, self.tip_offset(r_e)), back_low, (bore / 2, back_low[1])]
+
+    def root_line(self) -> Tuple[Tuple[float, float], Tuple[float, float]]:
+        return (self.axial(self.inner, self.root_offset(self.inner)),
+                self.axial(self.outer, self.root_offset(self.outer)))
+
+    def pitch_line(self) -> Tuple[Tuple[float, float], Tuple[float, float]]:
+        """The pitch cone's generator from the apex to the back cone."""
+
+        return (0.0, 0.0), self.axial(self.outer, 0.0)
+
+    # Back cone ----------------------------------------------------------------------------
+    def back_cone_tooth(self, cone_distance: float) -> "BackConeTooth":
+        if self.spiral:
+            return _spiral_back_cone(self, cone_distance)
+        return _straight_back_cone(self, cone_distance)
+
+    # Pitch cone ---------------------------------------------------------------------------
+    def tooth_traces(self, count: int = TRACE_POINTS) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """Cone distances and the azimuths of tooth 0's lower and upper flank on the pitch cone."""
+
+        radii = np.linspace(self.inner, self.outer, count)
+        if not self.spiral:
+            half = self.section.half_thickness(self.delta)
+            return radii, np.full(count, -half), np.full(count, half)
+        low, high = [], []
+        for radius in radii:
+            lo, hi = self.model.section(float(radius)).half_widths(self.delta)
+            low.append(lo)
+            high.append(hi)
+        return radii, np.array(low), np.array(high)
+
+
+# ---------------------------------------------------------------------------------------
+# The tooth on a back cone
+# ---------------------------------------------------------------------------------------
+@dataclass
+class BackConeTooth:
+    """Tooth 0 on the cone square to the pitch cone at ``cone_distance``, developed.
+
+    ``parts``: ``[(role, side, points)]`` from the middle of the space below to the
+    middle of the space above (rising azimuth), each ``points`` an array of
+    ``(phi, t)``: azimuth about the gear axis and offset from the pitch cone along the
+    back cone's generator (outwards positive).  ``virtual_radius`` ``= R tan(delta)``
+    is the slant distance from the back cone's apex to the pitch circle.
+    """
+
+    gear: int
+    teeth: int
+    delta: float
+    cone_distance: float
+    parts: List[Tuple[str, Optional[str], np.ndarray]]
+
+    @property
+    def virtual_radius(self) -> float:
+        return self.cone_distance * math.tan(self.delta)
+
+    @property
+    def developed_pitch(self) -> float:
+        """Angle between neighbouring teeth on the development."""
+
+        return 2 * math.pi * math.cos(self.delta) / self.teeth
+
+    def _flanks_at_pitch(self) -> List[float]:
+        """Azimuths where the two flanks of tooth 0 cross the pitch circle (``t = 0``)."""
+
+        out = []
+        for role, _, p in self.parts:
+            if role == "flank":
+                p = p[np.argsort(p[:, 1])]
+                out.append(float(CubicSpline(p[:, 1], p[:, 0])(0.0)))
+        return out
+
+    @property
+    def centre_azimuth(self) -> float:
+        """Azimuth of the middle of tooth 0 on the pitch circle (``t = 0``) of this back cone."""
+
+        return 0.5 * sum(self._flanks_at_pitch())
+
+    @property
+    def pitch_thickness(self) -> float:
+        """Tooth thickness on the developed pitch circle, as an angle (times ``virtual_radius``: mm)."""
+
+        low, high = self._flanks_at_pitch()
+        return abs(high - low) * math.cos(self.delta)
+
+    def developed(self, phi_t: np.ndarray, turn: float = 0.0) -> np.ndarray:
+        """Development of ``(phi, t)`` points, the back cone's apex at the origin, tooth 0 up,
+        seen from outside the back cone (positive azimuth to the left); ``turn`` adds a
+        turn about the apex (developed angle)."""
+
+        s = self.virtual_radius + phi_t[:, 1]
+        psi = phi_t[:, 0] * math.cos(self.delta) + turn
+        return np.stack([-s * np.sin(psi), s * np.cos(psi)], -1)
+
+    def point_3d(self, phi_t: np.ndarray) -> np.ndarray:
+        """Gear-frame points (apex at the origin, axis +z) of ``(phi, t)`` points."""
+
+        r = np.hypot(self.cone_distance, phi_t[:, 1])
+        theta = self.delta + np.arctan2(phi_t[:, 1], self.cone_distance)
+        phi = phi_t[:, 0]
+        return r[:, None] * np.stack([np.sin(theta) * np.cos(phi), np.sin(theta) * np.sin(phi),
+                                      np.cos(theta)], -1)
+
+
+def _phi_t(points: np.ndarray, delta: float, cone_distance: float) -> np.ndarray:
+    """``(phi, t)`` of gear points that lie on the back cone at ``cone_distance``."""
+
+    theta, phi = polar_azimuth(points / np.linalg.norm(points, axis=-1)[..., None])
+    r = np.linalg.norm(points, axis=-1)
+    return np.stack([phi, r * np.sin(theta - delta)], -1)
+
+
+def _straight_back_cone(gear: DrawingGear, cone_distance: float) -> BackConeTooth:
+    # The tooth surfaces are cones through the apex: a unit-sphere point at polar angle
+    # theta lies on the back cone at the distance R / cos(theta - delta) from the apex.
+    out = []
+    for role, side, units in gear.section.outline(land_count=2, fillet_count=FILLET_POINTS,
+                                                  flank_count=FLANK_POINTS):
+        theta, _ = polar_azimuth(units)
+        points = units * (cone_distance / np.cos(theta - gear.delta))[:, None]
+        out.append((role, side, _phi_t(points, gear.delta, cone_distance)))
+    return BackConeTooth(gear.gear, gear.teeth, gear.delta, cone_distance, out)
+
+
+def _on_back_cone(model: spiral_bevel.SpiralBevelGear, blade, meridian, offset: float,
+                  cone_distance: float) -> np.ndarray:
+    """Gear points generated by ``meridian`` points of ``blade`` that lie on the back cone.
+
+    Each meridian point generates one gear point per sphere radius ``R``; the back cone
+    holds the one with ``R cos(theta - delta) = R_c``.  ``theta`` changes slowly with
+    ``R``, so ``R <- R_c / cos(theta(R) - delta)`` converges in a few steps.
+    """
+
+    count = np.atleast_1d(meridian[0]).size
+    radius = np.full(count, float(cone_distance))
+    for _ in range(60):
+        points = model.generate(blade, meridian, radius)
+        theta, _ = polar_azimuth(points / radius[:, None])
+        new = cone_distance / np.cos(theta - model.delta)
+        done = np.max(np.abs(new - radius)) < 1e-13 * cone_distance
+        radius = new
+        if done:
+            break
+    else:  # pragma: no cover - the step contracts by about (h/R)^2
+        raise RuntimeError("the back cone point did not converge.")
+    points = model.generate(blade, meridian, radius)
+    return np.einsum("ij,...j->...i", rot_z(offset), points)
+
+
+def _solve_on_back_cone(gear: DrawingGear, cone_distance: float, polar_of) -> float:
+    """Sphere radius ``R`` where a point that ``polar_of(section)`` locates on each sphere
+    lies on the back cone: ``R cos(theta(R) - delta) = R_c``."""
+
+    model = gear.model
+    reach = max(model.addendum, model.dedendum)
+    top = math.hypot(cone_distance, 1.5 * reach)
+
+    def gap(radius: float) -> float:
+        return radius * math.cos(polar_of(model.section(radius)) - gear.delta) - cone_distance
+
+    return brentq(gap, cone_distance, top, xtol=1e-12 * cone_distance)
+
+
+def _spiral_back_cone(gear: DrawingGear, cone_distance: float) -> BackConeTooth:
+    model, delta = gear.model, gear.delta
+    tip_r = math.hypot(cone_distance, model.addendum)
+    root_r = math.hypot(cone_distance, model.dedendum)
+    at_tip = model.section(tip_r)
+    probes = [model.section(r) for r in (cone_distance, root_r, tip_r)]
+
+    def ranges(name: str):
+        """Fillet and flank parameter ranges of side ``name`` on the back cone, and its offset."""
+
+        tip_side = getattr(at_tip, name)
+        fillet, flank_start = (0.0, 1.0), tip_side.blade.flank_start
+        if any(getattr(s, name).undercut for s in probes):
+            # The crossing of fillet and flank, solved on the back cone.
+            def crossing(section):
+                side = getattr(section, name)
+                return float(polar_azimuth(section.flank_points(side, side.flank[0]))[0][0])
+
+            radius = _solve_on_back_cone(gear, cone_distance, crossing)
+            side = getattr(model.section(radius), name)
+            fillet, flank_start = (fillet[0], side.fillet[1]), side.flank[0]
+        return tip_side, fillet, (flank_start, tip_side.flank[1])
+
+    lower, low_fillet, low_flank = ranges("lower")
+    upper, up_fillet, up_flank = ranges("upper")
+    meet = any(s.fillets_meet for s in probes)
+    if meet:
+        # The two fillets of a space cross above the root cone: solve the crease on the back cone.
+        def crease(section):
+            if not section.fillets_meet:
+                return section.root
+            return float(polar_azimuth(section.fillet_points(section.lower, section.lower.fillet[0]))[0][0])
+
+        radius = _solve_on_back_cone(gear, cone_distance, crease)
+        section = model.section(radius)
+        if section.fillets_meet:
+            low_fillet = (section.lower.fillet[0], low_fillet[1])
+            up_fillet = (section.upper.fillet[0], up_fillet[1])
+        else:
+            meet = False
+
+    def side_points(side, fillet, flank) -> List[Tuple[str, np.ndarray]]:
+        blade = side.blade
+        out = []
+        if fillet[1] > fillet[0]:
+            meridian = blade.round_meridian(np.linspace(fillet[0], fillet[1], FILLET_POINTS))
+            out.append(("root_fillet", _on_back_cone(model, blade, meridian, side.offset, cone_distance)))
+        meridian = blade.flank_meridian(np.linspace(flank[0], flank[1], FLANK_POINTS))
+        out.append(("flank", _on_back_cone(model, blade, meridian, side.offset, cone_distance)))
+        return [(role, _phi_t(points, delta, cone_distance)) for role, points in out]
+
+    low_parts = side_points(lower, low_fillet, low_flank)
+    up_parts = side_points(upper, up_fillet, up_flank)
+    name_low = spiral_bevel.SpiralBevelGear.side(lower.blade)
+    name_up = spiral_bevel.SpiralBevelGear.side(upper.blade)
+    z = gear.teeth
+    pitch = 2 * math.pi / z
+    low_root, up_root = float(low_parts[0][1][0, 0]), float(up_parts[0][1][0, 0])
+    t_root = float(low_parts[0][1][0, 1])
+    t_tip = model.addendum
+    out: List[Tuple[str, Optional[str], np.ndarray]] = []
+    if not meet:
+        middle = 0.5 * (low_root + up_root - pitch)
+        out.append(("bottom_land", name_low, np.array([[middle, t_root], [low_root, t_root]])))
+    out += [(role, name_low, pts) for role, pts in low_parts]
+    out.append(("top_land", None, np.array([[low_parts[-1][1][-1, 0], t_tip], [up_parts[-1][1][-1, 0], t_tip]])))
+    out += [(role, name_up, pts[::-1]) for role, pts in reversed(up_parts)]
+    if not meet:
+        out.append(("bottom_land", name_up, np.array([[up_root, t_root], [middle + pitch, t_root]])))
+    return BackConeTooth(gear.gear, z, delta, cone_distance, out)
+
+
+# ---------------------------------------------------------------------------------------
+# Views
+# ---------------------------------------------------------------------------------------
+GEAR_LAYER = "BEVEL_{}"           # outlines of gear n
+ROOT_LAYER = "BEVEL_ROOT_{}"      # root cone lines in the axial section
+REFERENCE_LAYER = "REFERENCE"     # axes, pitch cones, pitch circles of the developments
+TEXT_LAYER = "TEXT"
+
+
+def _rotate(points: np.ndarray, angle: float) -> np.ndarray:
+    c, s = math.cos(angle), math.sin(angle)
+    return points @ np.array([[c, s], [-s, c]])
+
+
+def axial_view(gears: Sequence[DrawingGear], bores: Sequence[float] = (0.0, 0.0)) -> View:
+    """Both gears in mesh in the plane of their axes, apex at the origin: gear 1's axis along
+    +x (its body to the right of the apex), gear 2's at the shaft angle from it."""
+
+    g1, g2 = gears
+    sigma = g1.delta + g2.delta
+    a1, n1 = np.array([1.0, 0.0]), np.array([0.0, 1.0])
+    a2 = np.array([math.cos(sigma), math.sin(sigma)])
+    n2 = np.array([math.sin(sigma), -math.cos(sigma)])
+    view = View("Axial section through both axes, gears in mesh: blank outlines (face, root, front "
+                "and back cones, faces, bore) - exact")
+    for gear, axis, normal, bore in ((g1, a1, n1, bores[0]), (g2, a2, n2, bores[1])):
+        outline = gear.blank_outline(bore)
+        layer, root_layer = GEAR_LAYER.format(gear.gear), ROOT_LAYER.format(gear.gear)
+        for sign in (1.0, -1.0):
+            def place(rz, sign=sign, axis=axis, normal=normal):
+                return tuple(rz[1] * axis + sign * rz[0] * normal)
+
+            pts = [place(p) for p in outline]
+            segments = list(zip(pts[:-1], pts[1:], strict=True))
+            if bore > 0:
+                segments.append((pts[-1], pts[0]))
+            view.add(layer, *(Line(p, q) for p, q in segments))
+            root = gear.root_line()
+            view.add(root_layer, Line(place(root[0]), place(root[1])))
+            pitch = gear.pitch_line()
+            view.add(REFERENCE_LAYER, Line(place(pitch[0]), place(pitch[1])))
+        far = max(p[1] for p in outline) * 1.1
+        view.add(REFERENCE_LAYER, Line((0.0, 0.0), tuple(far * axis)))
+    return view
+
+
+def back_cone_view(gear: DrawingGear, cone_distance: float, name: str, teeth: int = TEETH_SHOWN) -> View:
+    """``teeth`` teeth of ``gear`` (tooth 0 in the middle) on the back cone at ``cone_distance``,
+    developed (see the module's description)."""
+
+    tooth = gear.back_cone_tooth(cone_distance)
+    layer = GEAR_LAYER.format(gear.gear)
+    view = View(f"Gear {gear.gear}, {name}: tooth outline on the back cone at R = {cone_distance:.4f} mm "
+                f"(square to the pitch cone), developed - exact; virtual pitch radius "
+                f"{tooth.virtual_radius:.4f} mm, seen from outside, tip up")
+    step = tooth.developed_pitch
+    shown = [k - (teeth - 1) // 2 for k in range(min(teeth, gear.teeth))]
+    # Tooth 0's middle up: on a spiral bevel gear it lies off azimuth 0 away from the mean point.
+    centre = -tooth.centre_azimuth * math.cos(gear.delta)
+    for k in shown:
+        turn = centre + k * step
+        for role, _side, phi_t in tooth.parts:
+            if role in ("bottom_land", "top_land"):
+                # A developed angle psi lies at pi/2 + psi counter-clockwise from +x.
+                angles = 0.5 * math.pi + phi_t[:, 0] * math.cos(gear.delta) + turn
+                s = tooth.virtual_radius + float(phi_t[0, 1])
+                view.add(layer, Arc((0.0, 0.0), s, float(angles.min()), float(angles.max())))
+            else:
+                view.add(layer, Curve(tooth.developed(phi_t, turn)))
+    r_v = tooth.virtual_radius
+    first = 0.5 * math.pi + (shown[0] - 0.5) * step
+    view.add(REFERENCE_LAYER, Arc((0.0, 0.0), r_v, first, first + len(shown) * step),
+             # Centre line of tooth 0 (towards the back cone's apex, which lies far below).
+             Line((0.0, r_v + 1.2 * min(p[:, 1].min() for _, _, p in tooth.parts)),
+                  (0.0, r_v + 1.2 * max(p[:, 1].max() for _, _, p in tooth.parts))))
+    return view
+
+
+def pitch_cone_view(gear: DrawingGear, count: int = TRACE_POINTS, teeth: int = TEETH_SHOWN) -> View:
+    """The tooth traces of ``teeth`` teeth on the pitch cone (toe to heel), developed about the apex."""
+
+    radii, low, high = gear.tooth_traces(count)
+    sd = math.sin(gear.delta)
+    layer = GEAR_LAYER.format(gear.gear)
+    view = View(f"Gear {gear.gear}: tooth traces on the pitch cone from the toe (R = {gear.inner:.4f} mm) "
+                f"to the heel (R = {gear.outer:.4f} mm), developed about the apex - exact; seen from "
+                f"outside, heel up")
+    step = 2 * math.pi * sd / gear.teeth
+
+    def developed(r, phi, turn):
+        psi = phi * sd + turn
+        return np.stack([r * np.sin(psi), r * np.cos(psi)], -1)
+
+    psi_all = []
+    for k in range(min(teeth, gear.teeth)):
+        turn = -(k - (teeth - 1) // 2) * step
+        for phi in (low, high):
+            pts = developed(radii, phi, turn)
+            view.add(layer, Curve(pts) if gear.spiral else Line(tuple(pts[0]), tuple(pts[-1])))
+            psi_all.append(phi * sd + turn)
+    psi_all = np.concatenate(psi_all)
+    # Counter-clockwise from +x, the development's angle psi sits at pi/2 + psi (x = r sin psi).
+    start, end = 0.5 * math.pi - float(psi_all.max()), 0.5 * math.pi - float(psi_all.min())
+    view.add(REFERENCE_LAYER, Arc((0.0, 0.0), gear.inner, start, end), Arc((0.0, 0.0), gear.outer, start, end))
+    return view
+
+
+def views(pair: Union[BevelGearPair, SpiralBevelPair], bores: Sequence[float] = (0.0, 0.0)
+          ) -> List[List[View]]:
+    """The views of a pair in rows: axial section; back cones (heel; for spiral bevel gears
+    also mean point and toe) of gear 1 and 2; pitch cones of gear 1 and 2."""
+
+    gears = [DrawingGear(pair, g) for g in GEARS]
+    rows = [[axial_view(gears, bores)]]
+    places = [("heel", lambda g: g.outer)]
+    if isinstance(pair, SpiralBevelPair):
+        places += [("mean point", lambda g: g.mean), ("toe", lambda g: g.inner)]
+    for name, where in places:
+        rows.append([back_cone_view(g, where(g), name) for g in gears])
+    rows.append([pitch_cone_view(g) for g in gears])
+    return rows
+
+
+def layout(rows: List[List[View]], gap_factor: float = 0.08) -> List[Tuple[View, Tuple[float, float]]]:
+    """Offsets that put the views in rows (first row on top) without overlap."""
+
+    placed = []
+    sizes = [[v.bounds() for v in row] for row in rows]
+    widest = max(b[2] - b[0] for row in sizes for b in row)
+    gap = gap_factor * widest
+    y_top = 0.0
+    for row, bounds in zip(rows, sizes, strict=True):
+        height = max(b[3] - b[1] for b in bounds)
+        x = 0.0
+        for view, b in zip(row, bounds, strict=True):
+            placed.append((view, (x - b[0], y_top - b[3])))
+            x += (b[2] - b[0]) + gap
+        y_top -= height + 2 * gap
+    return placed
