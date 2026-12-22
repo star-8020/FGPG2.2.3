@@ -83,13 +83,13 @@ class BevelGearPair:
     def profile_shift(self, gear: int) -> float:
         if gear == 1:
             return self.profile_shift1
-        return -self.profile_shift1 if self.profile_shift2 is None else self.profile_shift2
+        return -self.profile_shift1 + 0.0 if self.profile_shift2 is None else self.profile_shift2
 
     def thickness_modification(self, gear: int) -> float:
         if gear == 1:
             return self.thickness_modification1
         if self.thickness_modification2 is None:
-            return -self.thickness_modification1
+            return -self.thickness_modification1 + 0.0
         return self.thickness_modification2
 
     @property

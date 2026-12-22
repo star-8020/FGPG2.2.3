@@ -1,7 +1,8 @@
 # Bevel gears (issue #45)
 
-Status: **straight bevel gears, tooth geometry only** (`core/bevel_blank.py`, `core/bevel.py`).
-Not yet: solids and STEP files, command line and GUI, spiral bevel gears, load capacity.
+Status: **straight bevel gears**: tooth geometry (`core/bevel_blank.py`, `core/bevel.py`),
+solids and STEP files (`cad/bevel_solid.py`), command line `--headless --bevel`.
+Not yet: DXF, GUI, spiral bevel gears, flank modifications, load capacity.
 ISO 23509-1 (bevel gear geometry) was not at hand; every convention it may define differently
 is kept in `core/bevel_blank.py` and listed below, so the two can be aligned later.
 
@@ -66,7 +67,32 @@ line through the apex) and a constant ratio. `gear_to_mesh` places both gears fo
   tip up, the flank at negative azimuth is the right flank.
 - Mesh frame: gear 1's generating frame; gear 2 above the pitch plane.
 
-## Checks (`tests/test_bevel.py`)
+## Solids and STEP (`cad/bevel_solid.py`)
+
+Any plane square to the gear axis cuts the cone-shaped teeth in the central projection of the
+unit-sphere outline, and a farther plane in the same curve scaled about the apex. The teeth of
+the whole gear are one ruled loft between two such planes (before the toe and beyond the heel),
+whose ruling lines run through the apex: the lofted faces are the exact cones, up to the
+interpolation of the outline (80 points per fillet, 120 per flank: within about 0.001 µm). The
+toothed cone is then cut (one boolean) to the blank, a solid of revolution:
+
+- front cone at the toe and back cone at the heel, square to the pitch cone at R_i and R_e, from
+  beyond the tip to half the dedendum angle below the root cone;
+- front and back faces square to the axis from there inwards, and the bore;
+- an outer cone 3° beyond the tip cone (the top lands bound the gear there).
+
+The blank is FGPG's: a real gear's drawing sets its hub, faces and mounting distance.
+
+```
+python -m fine_gear_profile_generator.main --headless --bevel --z1 20 --z2 40 --module 3 --face-width 22 --bore 10 --step
+```
+
+writes `<name>.txt` (blank data, undercut note), `<name>.step` (both gears in mesh: the common
+pitch plane is z = 0 with the pitch line along +x, gear 1 below, gear 2 above),
+`<name>_gear1.step` and `<name>_gear2.step` (apex at the origin, axis +z). A gear takes a few
+seconds to some tens of seconds, mostly in the boolean.
+
+## Checks (`tests/test_bevel.py`, `tests/test_bevel_solid.py`)
 
 - Tooth thickness on the pitch cone equals s_e to 1e-11 mm, with profile shift and thickness
   modification and at a shaft angle of 75°.
@@ -80,11 +106,14 @@ line through the apex) and a constant ratio. `gear_to_mesh` places both gears fo
   rad) and nowhere cut into it.
 - Spur limit: with many teeth the tooth on the back cone approaches the involute tooth of the
   virtual cylindrical gear (Tredgold), the difference falling as 1/z².
+- Solid: valid, one solid, 7 faces per tooth plus front and back cones and faces and bore; widest
+  at d_ae, nearest the apex at the tips of the toe. Points of the exact tooth at the toe, the
+  mean point and the heel lie on the solid's surface within 0.01 nm, and a step of 0.02 µm into
+  the tooth is inside, out of it outside. STEP files round-trip in millimetres.
 
 ## Next steps
 
-1. Solids and STEP: tooth surfaces as B-spline surfaces trimmed by the blank (face cone, back
-   cone at the heel, front cone at the toe, bore), command line and GUI.
+1. GUI and DXF (the tooth on the back cone, developed) for bevel pairs.
 2. Spiral bevel gears: the crown gear's flanks become the cones of a face-mill cutter's blades;
    the same envelope approach, without the reduction to one sphere.
 3. Machining-centre mode (issue #41) on bevel teeth.
