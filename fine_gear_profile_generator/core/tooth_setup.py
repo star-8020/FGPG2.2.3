@@ -8,8 +8,10 @@ shaper-cutter fillets that :mod:`.geometry_generator` draws.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
-from typing import List, Optional, Tuple
+from contextlib import contextmanager
+from contextvars import ContextVar
+from dataclasses import dataclass, fields, replace
+from typing import Dict, Iterator, List, Optional, Tuple
 
 import numpy as np
 
@@ -419,9 +421,45 @@ def _centre_distance(params: GearPairParameters) -> float:
     return abs(float(centre_distance))
 
 
+# While :func:`reuse_mating_fillets` is active: the mating-optimised fillets found,
+# by the inputs they depend on.  Their search does not depend on the numbers of
+# points drawn, so a tooth drawn again with other counts reuses them.
+_MATING_CACHE: ContextVar[Optional[Dict[tuple, object]]] = ContextVar("mating_fillets", default=None)
+
+
+@contextmanager
+def reuse_mating_fillets() -> Iterator[None]:
+    """Find each mating-optimised fillet once while the same pair is drawn with
+    several point counts (see :mod:`.segmentation`)."""
+    token = _MATING_CACHE.set({})
+    try:
+        yield
+    finally:
+        _MATING_CACHE.reset(token)
+
+
+def _cached(kind: str, params: GearPairParameters, gear_type: str, args: tuple, find):
+    cache = _MATING_CACHE.get()
+    if cache is None:
+        return find()
+    # Everything but the point counts of the flank and the fillet (the ring's
+    # outline for the pinion's fillet is drawn with max(edge, 100) points).
+    key = (kind, gear_type, repr(args), params.segmentation.edge) + tuple(
+        repr(getattr(params, f.name)) for f in fields(params) if f.name != "segmentation")
+    if key not in cache:
+        cache[key] = find()
+    return cache[key]
+
+
 def _mating_fillet(params: GearPairParameters, gear_type: str, tooth: ResolvedTooth,
                    root_radius: float) -> mating_fillet_generator.MatingFilletResult:
     """Largest root fillet of the external gear ``gear_type`` that clears the other gear (issue #21)."""
+    return _cached("pinion", params, gear_type, (tooth, root_radius),
+                   lambda: _find_mating_fillet(params, gear_type, tooth, root_radius))
+
+
+def _find_mating_fillet(params: GearPairParameters, gear_type: str, tooth: ResolvedTooth,
+                        root_radius: float) -> mating_fillet_generator.MatingFilletResult:
     other = 'driven' if gear_type == 'driver' else 'driver'
     work_tip = _tooth_tip(params, tooth)
     work = mating_fillet_generator.WorkGear(
@@ -472,6 +510,12 @@ def _ring_tooth(params: GearPairParameters, gear_type: str,
 def _ring_mating_fillet(params: GearPairParameters, gear_type: str, tooth: ResolvedTooth,
                         ring_tip_form_radius: float) -> mating_fillet_generator.MatingFilletResult:
     """Largest root fillet of the ring ``gear_type`` that clears the pinion (complement frame)."""
+    return _cached("ring", params, gear_type, (tooth, ring_tip_form_radius),
+                   lambda: _find_ring_mating_fillet(params, gear_type, tooth, ring_tip_form_radius))
+
+
+def _find_ring_mating_fillet(params: GearPairParameters, gear_type: str, tooth: ResolvedTooth,
+                             ring_tip_form_radius: float) -> mating_fillet_generator.MatingFilletResult:
     other = 'driven' if gear_type == 'driver' else 'driver'
     m, z = params.module, tooth.teeth
     work = internal_mating_generator.RingWork(

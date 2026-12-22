@@ -91,7 +91,7 @@ override the file: `--module`, `--z1`, `--z2`, `--x1`, `--x2`, `--center-distanc
 `--backlash`, `--addendum`, `--dedendum`, `--hob-edge`, `--tooth-edge`, `--mating-allowance`, `--tool-radius`, `--tool-neck`, `--tool-scallop`, `--tool-machine`, `--tool-entry`, `--tool-holder`, `--tool-length`,
 `--fillet-method-2`, `--cutter-tip-radius`, `--cutter-protuberance`, `--cutter-protuberance-angle`, `--cutter-shift`, `--fillet-method`,
 `--cutter-teeth`, `--tip-shortening`, `--pin-diameter`, `--pin-diameter-2`, `--dxf-reference`,
-`--dxf-sections`, `--step`, `--speed`, `--torque`, `--elastic-modulus`, `--poisson` (and `-2`), the ISO 6336 inputs (`--ka`, `--kv`, `--khb`, `--fby`, `--kha`, `--fpb`, `--ya`, `--sigma-hlim`, `--sigma-flim`, `--znt`, `--ynt` (and `-2`), `--z-other`, `--y-other`, `--sh-min`, `--sf-min`), `--profile-slope`, `--profile-crowning`, `--profile-crowning-diameter` (and `-2`),
+`--dxf-sections`, `--step`, `--shape-tolerance`, `--speed`, `--torque`, `--elastic-modulus`, `--poisson` (and `-2`), the ISO 6336 inputs (`--ka`, `--kv`, `--khb`, `--fby`, `--kha`, `--fpb`, `--ya`, `--sigma-hlim`, `--sigma-flim`, `--znt`, `--ynt` (and `-2`), `--z-other`, `--y-other`, `--sh-min`, `--sf-min`), `--profile-slope`, `--profile-crowning`, `--profile-crowning-diameter` (and `-2`),
 `--face-width-2`, `--axial-offset`, `--bore`, `--bore-2`, `--rim-diameter`. A pin diameter
 saved in the file is used unless `--pin-diameter`/`--pin-diameter-2` is given, and headless
 run records now store the pin diameters too.
@@ -138,6 +138,29 @@ file was written. A helical pair takes a few seconds more.
 ```
 python -m fine_gear_profile_generator.main --headless --face-width 10 --helix-angle 15 --step
 ```
+
+### Shape tolerance
+
+The flank, the root fillet and a tip chamfer are written as splines through a number of points of
+the exact curve; the tip round, the root circle and a mating-optimised fillet are exact arcs. With
+the segment counts (`seg_involute`, `seg_root_r`, `seg_edge_r`; **Seg, involute** and **Seg,
+root_r** in the GUI) a curve gets the same number of points whatever the size of the gear, so a
+large gear is drawn less closely than a small one. Give the largest shape error allowed instead,
+for example `0.001` mm (`shape_tolerance` in `config.json`, **Shape Tolerance** in the GUI,
+`--shape-tolerance 0.001` headless), and the number of points of each curve is chosen for each
+gear, from its module, teeth and the curvature of the flank and the fillet, so that every spline
+stays within it of the exact curve. The DXF splines then also carry their exact end tangents.
+
+The report gives, for each gear, the largest shape error by curve and the points used, with or
+without a tolerance (`Shape (Gear n)` lines headless, `gear1_shape` / `gear2_shape` in the run
+record). The error is the largest distance between the spline and the exact curve, the spline read
+as CAD builds it from the DXF fit points (`ezdxf.math.fit_points_to_cad_cv`) and as the STEP model
+interpolates it (with exact end tangents), the exact curve being the same curve drawn with 1000
+points (see `core/segmentation.py`). Without end tangents in the DXF, CAD estimates them from the
+points, which is most of the error with the segment counts: the default 15 points give about
+0.0006 mm at m = 1 and ten times that at m = 10. With a tolerance of 0.001 mm a gear of m = 1 needs
+about 8 to 12 points per curve, one of m = 10 about 15 to 30. The 3D model's flank line
+modifications and the machining-centre tool paths keep their own point counts.
 
 For a helical pair, headless `--dxf-sections` also writes `<name>_sections.dxf` with the
 transverse, normal and axial sections of one tooth space of each gear (ISO 21771-1, Annex E):
@@ -222,6 +245,8 @@ stops the run with a message that names the field):
 - backlash `b`, hob edge radius `c` and tip edge radius `e` ≥ 0 (0 means no backlash or a sharp corner);
 - teeth: a whole number with |z| ≥ 3 (negative for an internal gear);
 - segment counts ≥ 2 (15 or more is recommended);
+- shape tolerance `shape_tolerance` ≥ 0.00001 mm, or blank (`null`) or 0 to draw with the segment
+  counts (see [Shape tolerance](#shape-tolerance));
 - helix angle 0° ≤ β < 45° (`helix_angle_beta`, 0 = spur gear), hand `right` or `left`
   (`helix_hand`, the hand of gear 1; gear 2 has the opposite hand) and face width ≥ 0
   (`face_width` in mm, used for the overlap ratio and the contact lines; 0 = not given);

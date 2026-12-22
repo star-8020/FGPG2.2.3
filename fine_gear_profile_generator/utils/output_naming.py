@@ -114,6 +114,10 @@ def write_run_record(
             "overlap_ratio": result.analysis.overlap_ratio,
             "total_contact_ratio": result.analysis.total_contact_ratio,
         }
+    for key, gear in (("gear1_shape", result.gear1), ("gear2_shape", result.gear2)):
+        # Shape error of the drawn splines and their point counts (core.segmentation).
+        if gear.shape_accuracy is not None:
+            record["results"][key] = gear.shape_accuracy.to_dict()
     for key, gear in (("gear1_fillet", result.gear1), ("gear2_fillet", result.gear2)):
         info = gear.fillet_info
         if info is not None:
@@ -231,6 +235,7 @@ def inputs_from_parameters(params: GearPairParameters) -> Dict[str, object]:
         'seg_involute': params.segmentation.involute,
         'seg_edge_r': params.segmentation.edge,
         'seg_root_r': params.segmentation.root_round,
+        'shape_tolerance': _blank(params.segmentation.tolerance),
     }
     if params.shaper_cutter is not None:
         cutter = params.shaper_cutter
