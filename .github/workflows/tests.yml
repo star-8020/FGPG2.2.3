@@ -13,6 +13,10 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: true
 
+# The solid and STEP tests (marked `step`) have jobs of their own (`-3d`), which run beside
+# the others: every test still runs on every platform, on pull requests as on main.
+# --dist worksteal: a worker that is done takes tests over from the others, so that the
+# few long tests don't keep one worker busy at the end.
 jobs:
   linux:
     runs-on: ubuntu-latest
@@ -32,20 +36,32 @@ jobs:
       - run: ruff check .
       # The tests run in parallel (pytest-xdist), except the Tkinter GUI tests,
       # which run on their own under xvfb (a virtual display).
-      - run: python -m pytest -n auto -q -rs --ignore=fine_gear_profile_generator/tests/test_gui.py
+      - run: python -m pytest -n auto --dist worksteal -q -rs --ignore=fine_gear_profile_generator/tests/test_gui.py
       - run: xvfb-run -a python -m pytest -q -rs fine_gear_profile_generator/tests/test_gui.py
       - run: fgpg --headless --fillet-method shaper_trochoid --output-dir out
       - run: python -m fine_gear_profile_generator.main --headless --fillet-method mating_optimized --output-dir out
-      # The suite above ran without the optional CAD layer; now install it (OCP has
-      # wheels up to Python 3.14) and run the solid and STEP tests, which must not skip.
-      - name: CAD layer (OCP) and STEP tests
-        if: matrix.python-version != '3.15'
+
+  # The job above runs without the optional CAD layer; this one installs it (OCP has wheels
+  # up to Python 3.14) and runs the solid and STEP tests, which must not skip.
+  linux-3d:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.12", "3.14"]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - run: pip install -e ".[dev,cad]"
+      - run: python -c "import fine_gear_profile_generator.cad as c; assert c.available(), c.INSTALL_HINT"
+      - name: Solid and STEP tests
         env:
           FGPG_REQUIRE_CAD: "1"
-        run: |
-          pip install -e ".[dev,cad]"
-          python -c "import fine_gear_profile_generator.cad as c; assert c.available(), c.INSTALL_HINT"
-          python -m pytest -n auto -q -rs -m step
+        run: python -m pytest -n auto --dist worksteal -q -rs -m step
 
   windows-installer:
     runs-on: windows-latest
@@ -83,16 +99,39 @@ jobs:
       - name: Test tools in the installed environment
         shell: cmd
         run: .venv\Scripts\python.exe -m pip install pytest pytest-xdist
-      # Without the solid and STEP tests: on 3.14 they run once, in their own step below.
+      # Without the solid and STEP tests: on 3.14 they run in the job windows-3d.
       - name: Tests in the installed environment (parallel, without the GUI and STEP tests)
         shell: cmd
-        run: .venv\Scripts\python.exe -m pytest -n auto -q -rs -m "not step" --ignore=fine_gear_profile_generator/tests/test_gui.py
+        run: .venv\Scripts\python.exe -m pytest -n auto --dist worksteal -q -rs -m "not step" --ignore=fine_gear_profile_generator/tests/test_gui.py
       - name: GUI tests in the installed environment
         shell: cmd
         run: .venv\Scripts\python.exe -m pytest -q -rs fine_gear_profile_generator/tests/test_gui.py
+
+  # The solid and STEP tests in the environment install_windows.bat makes on 3.14.
+  windows-3d:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        id: py
+        with:
+          python-version: "3.14"
+          cache: pip
+          cache-dependency-path: |
+            fine_gear_profile_generator/requirements.txt
+            fine_gear_profile_generator/requirements-cad.txt
+      - name: Run install_windows.bat (with FGPG_CAD=1)
+        shell: cmd
+        env:
+          FGPG_NONINTERACTIVE: "1"
+          FGPG_CAD: "1"
+          FGPG_PYTHON: ${{ steps.py.outputs.python-path }}
+        run: call install_windows.bat
+      - name: Test tools in the installed environment
+        shell: cmd
+        run: .venv\Scripts\python.exe -m pip install pytest pytest-xdist
       - name: Solid and STEP tests in the installed environment
-        if: matrix.python-version == '3.14'
         shell: cmd
         env:
           FGPG_REQUIRE_CAD: "1"
-        run: .venv\Scripts\python.exe -m pytest -n auto -q -rs -m step
+        run: .venv\Scripts\python.exe -m pytest -n auto --dist worksteal -q -rs -m step

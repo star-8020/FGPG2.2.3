@@ -1,4 +1,4 @@
-# Fine Gear Profile Generator (FGPG) 2.3.0
+# Fine Gear Profile Generator (FGPG) 2.4.0
 
 FGPG generates precise 2D tooth profiles of spur and helical gear pairs, external and internal
 (helical gears are drawn in the transverse section, see [Helical gears](docs/gear-data.md#helical-gears)), and exports

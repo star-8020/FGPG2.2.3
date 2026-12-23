@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import os
 import tempfile
-from dataclasses import dataclass
+from functools import cached_property
 from typing import Tuple
 
 from . import require
@@ -25,24 +25,51 @@ from OCP.TopExp import TopExp_Explorer  # noqa: E402
 from OCP.TopoDS import TopoDS_Shape  # noqa: E402
 
 
-@dataclass
-class ShapeReport:
-    """What :func:`check_shape` found."""
-
-    valid: bool
-    solids: int
-    faces: int
-    volume: float
-    area: float
-    bounds: Tuple[float, float, float, float, float, float]  # xmin, ymin, zmin, xmax, ymax, zmax
-
-
 def _count(shape: TopoDS_Shape, kind) -> int:
     explorer, n = TopExp_Explorer(shape, kind), 0
     while explorer.More():
         n += 1
         explorer.Next()
     return n
+
+
+class ShapeReport:
+    """What :func:`check_shape` found.  Each value is computed when first read: on a gear
+    solid the area and the bounds take several seconds each."""
+
+    def __init__(self, shape: TopoDS_Shape):
+        self._shape = shape
+
+    @cached_property
+    def valid(self) -> bool:
+        return BRepCheck_Analyzer(self._shape).IsValid()
+
+    @cached_property
+    def solids(self) -> int:
+        return _count(self._shape, TopAbs_SOLID)
+
+    @cached_property
+    def faces(self) -> int:
+        return _count(self._shape, TopAbs_FACE)
+
+    @cached_property
+    def volume(self) -> float:
+        properties = GProp_GProps()
+        BRepGProp.VolumeProperties_s(self._shape, properties)
+        return float(properties.Mass())
+
+    @cached_property
+    def area(self) -> float:
+        properties = GProp_GProps()
+        BRepGProp.SurfaceProperties_s(self._shape, properties)
+        return float(properties.Mass())
+
+    @cached_property
+    def bounds(self) -> Tuple[float, float, float, float, float, float]:
+        """``(xmin, ymin, zmin, xmax, ymax, zmax)``."""
+        box = Bnd_Box()
+        BRepBndLib.AddOptimal_s(self._shape, box, False, False)
+        return (0.0,) * 6 if box.IsVoid() else tuple(float(v) for v in box.Get())
 
 
 def check_shape(shape: TopoDS_Shape) -> ShapeReport:
@@ -53,15 +80,7 @@ def check_shape(shape: TopoDS_Shape) -> ShapeReport:
     about 1e-5 (relative) on lofted and swept B-spline faces.
     """
 
-    volume, area = GProp_GProps(), GProp_GProps()
-    BRepGProp.VolumeProperties_s(shape, volume)
-    BRepGProp.SurfaceProperties_s(shape, area)
-    box = Bnd_Box()
-    BRepBndLib.AddOptimal_s(shape, box, False, False)
-    bounds = (0.0,) * 6 if box.IsVoid() else tuple(float(v) for v in box.Get())
-    return ShapeReport(valid=BRepCheck_Analyzer(shape).IsValid(), solids=_count(shape, TopAbs_SOLID),
-                       faces=_count(shape, TopAbs_FACE), volume=float(volume.Mass()),
-                       area=float(area.Mass()), bounds=bounds)
+    return ShapeReport(shape)
 
 
 def quiet() -> None:
