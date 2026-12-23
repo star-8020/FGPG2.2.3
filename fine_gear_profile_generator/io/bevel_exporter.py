@@ -2,11 +2,13 @@
 
 The DXF holds, in rows from the top: the axial section of the pair in mesh; the
 developed back cone of each gear at the heel (spiral bevel gears also at the mean
-point and the toe); the developed pitch cone of each gear with its tooth traces.  A
-text above each view says what it shows.  Layers: ``BEVEL_1`` / ``BEVEL_2`` (the
-gears, blue and red), ``BEVEL_ROOT_1`` / ``BEVEL_ROOT_2`` (root cone lines of the
-axial section), ``TEXT`` and, on request, ``REFERENCE`` (axes, pitch cones, pitch
-circles of the developments).  Units: mm.
+point and the toe); the normal section of each gear at the mean point, with its
+chordal thickness and addendum dimensioned; the developed pitch cone of each gear with
+its tooth traces.  A text above each view says what it shows.  Layers: ``BEVEL_1`` /
+``BEVEL_2`` (the gears, blue and red), ``BEVEL_ROOT_1`` / ``BEVEL_ROOT_2`` (root cone
+lines of the axial section), ``DIMENSION`` (green), ``TEXT`` and, on request,
+``REFERENCE`` (axes, pitch cones, pitch circles of the developments, the chord and
+centre line of the normal sections).  Units: mm.
 """
 
 from __future__ import annotations
@@ -24,10 +26,11 @@ from scipy.interpolate import CubicSpline
 
 from ..core import bevel_drawing
 from ..core.bevel_blank import BevelGearPair, SpiralBevelPair
-from ..core.bevel_drawing import Arc, Curve, Line, View
+from ..core.bevel_drawing import Arc, Curve, Dimension, Line, View
 
 LAYER_COLOURS = {"BEVEL_1": 5, "BEVEL_2": 1, "BEVEL_ROOT_1": 5, "BEVEL_ROOT_2": 1,
-                 bevel_drawing.REFERENCE_LAYER: 8, bevel_drawing.TEXT_LAYER: 7}
+                 bevel_drawing.REFERENCE_LAYER: 8, bevel_drawing.TEXT_LAYER: 7,
+                 bevel_drawing.DIMENSION_LAYER: 3}
 ROOT_LINETYPE = "DASHED"
 
 Pair = Union[BevelGearPair, SpiralBevelPair]
@@ -83,6 +86,13 @@ def export_bevel_pair_to_dxf(working_dir: str, pair: Pair, filename: str, bores:
                 elif isinstance(entity, Line):
                     msp.add_line((entity.start[0] + dx, entity.start[1] + dy),
                                  (entity.end[0] + dx, entity.end[1] + dy), dxfattribs=attribs)
+                elif isinstance(entity, Dimension):
+                    dim = msp.add_aligned_dim(p1=(entity.start[0] + dx, entity.start[1] + dy),
+                                              p2=(entity.end[0] + dx, entity.end[1] + dy),
+                                              distance=entity.offset, text=entity.text,
+                                              override={"dimtxt": height, "dimasz": height},
+                                              dxfattribs=attribs)
+                    dim.render()
         x0, _, _, y1 = view.bounds()
         text = msp.add_text(view.title, height=height, dxfattribs={"layer": bevel_drawing.TEXT_LAYER})
         text.set_placement((x0 + dx, y1 + dy + height))
@@ -97,7 +107,7 @@ def export_bevel_pair_to_image(working_dir: str, pair: Pair, filename: str, bore
 
     rows = rows if rows is not None else bevel_drawing.views(pair, bores)
     colours = {"BEVEL_1": "tab:blue", "BEVEL_2": "tab:red", "BEVEL_ROOT_1": "tab:blue",
-               "BEVEL_ROOT_2": "tab:red"}
+               "BEVEL_ROOT_2": "tab:red", bevel_drawing.DIMENSION_LAYER: "tab:green"}
     fig = Figure(figsize=(8, 8))  # standalone: no GUI backend or display needed
     ax = fig.add_subplot()
     for view, (dx, dy) in bevel_drawing.layout(rows):
@@ -108,6 +118,14 @@ def export_bevel_pair_to_image(working_dir: str, pair: Pair, filename: str, bore
             if layer.startswith("BEVEL_ROOT"):
                 style["linestyle"] = "--"
             for entity in entities:
+                if isinstance(entity, Dimension):
+                    # The dimension line (the offset copy of the measured segment) and its value.
+                    line = entity.points()[2:]
+                    ax.plot(line[:, 0] + dx, line[:, 1] + dy, **dict(style, linewidth=0.5))
+                    mid = line.mean(axis=0)
+                    ax.text(mid[0] + dx, mid[1] + dy, entity.text, fontsize=5, color=style["color"],
+                            ha="center", va="center")
+                    continue
                 pts = bevel_drawing._entity_points(entity) if not isinstance(entity, Arc) else entity.points(64)
                 ax.plot(pts[:, 0] + dx, pts[:, 1] + dy, **style)
     ax.set_aspect("equal")

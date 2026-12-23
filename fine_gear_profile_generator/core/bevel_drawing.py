@@ -15,6 +15,13 @@ that can be laid flat without stretching, and the blank in the plane of the axes
   centre is the back cone's apex on the gear axis; its pitch circle has the virtual
   radius ``R tan(delta)``.  Seen from outside the back cone (from the heel), tooth
   tip up.
+* **Normal section at the mean point**: the tooth where the generated tooth surfaces
+  meet the plane through the middle of the tooth at the mean cone distance, square to
+  the tooth's middle line there (the line halfway between the flanks on the pitch cone;
+  for a straight bevel gear the pitch cone's generator).  Drawn in the plane itself, so
+  it is exact, with the chordal tooth thickness on the pitch cone and the chordal
+  addendum as dimensions (for a gear tooth caliper; FGPG's definitions, ISO 23509-1 not
+  checked).
 * **Pitch cone, developed**: where the flanks cross the pitch cone, from the toe to
   the heel (the tooth traces: straight lines through the apex for a straight bevel
   gear, curves for a spiral bevel gear), developed about the apex.  Seen from outside
@@ -89,7 +96,24 @@ class Line:
         return np.array([self.start, self.end], dtype=float)
 
 
-Entity = Union[Arc, Curve, Line]
+@dataclass
+class Dimension:
+    """Aligned dimension between ``start`` and ``end``, its line ``offset`` to the left of the
+    direction start -> end; ``text`` is the measurement as written."""
+
+    start: Tuple[float, float]
+    end: Tuple[float, float]
+    offset: float
+    text: str
+
+    def points(self) -> np.ndarray:
+        a, b = np.array(self.start, dtype=float), np.array(self.end, dtype=float)
+        d = (b - a) / np.linalg.norm(b - a)
+        left = np.array([-d[1], d[0]]) * self.offset
+        return np.array([a, b, a + left, b + left])
+
+
+Entity = Union[Arc, Curve, Line, Dimension]
 
 
 @dataclass
@@ -191,6 +215,12 @@ class DrawingGear:
         if self.spiral:
             return _spiral_back_cone(self, cone_distance)
         return _straight_back_cone(self, cone_distance)
+
+    # Normal section -----------------------------------------------------------------------
+    def normal_section(self) -> "NormalSection":
+        """Tooth 0 in the plane square to its middle line at the mean point (see :class:`NormalSection`)."""
+
+        return _spiral_normal_section(self) if self.spiral else _straight_normal_section(self)
 
     # Pitch cone ---------------------------------------------------------------------------
     def tooth_traces(self, count: int = TRACE_POINTS) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
@@ -448,6 +478,375 @@ def _spiral_back_cone(gear: DrawingGear, cone_distance: float) -> BackConeTooth:
 
 
 # ---------------------------------------------------------------------------------------
+# The normal section at the mean point
+# ---------------------------------------------------------------------------------------
+@dataclass
+class NormalSection:
+    """Tooth 0 in the plane through its middle at the mean cone distance, square to its middle line.
+
+    ``origin`` is the middle of the tooth on the pitch cone at ``cone_distance`` (gear frame),
+    ``along`` the unit tangent of the tooth's middle line there (the plane's normal),
+    ``height`` the outward normal of the pitch cone and ``across`` ``along x height``
+    (towards rising azimuth).  ``parts`` as for :class:`BackConeTooth`, with points
+    ``(w, h)``: ``w`` along ``across``, ``h`` along ``height`` from ``origin``.  ``chord``
+    holds the two points where the flanks cross the pitch cone, ``tip`` the point of the top
+    land on the perpendicular to the chord through its middle.
+    """
+
+    gear: int
+    teeth: int
+    cone_distance: float
+    spiral_angle: float
+    origin: np.ndarray
+    along: np.ndarray
+    across: np.ndarray
+    height: np.ndarray
+    parts: List[Tuple[str, Optional[str], np.ndarray]]
+    chord: Tuple[np.ndarray, np.ndarray]
+    tip: np.ndarray
+
+    @property
+    def chordal_thickness(self) -> float:
+        """Chord between the two flanks on the pitch cone (mm)."""
+
+        return float(np.linalg.norm(self.chord[1] - self.chord[0]))
+
+    @property
+    def chord_middle(self) -> np.ndarray:
+        return 0.5 * (self.chord[0] + self.chord[1])
+
+    @property
+    def chordal_addendum(self) -> float:
+        """From the middle of the chord to the top land, square to the chord (mm): the depth at
+        which a gear tooth caliper measures :attr:`chordal_thickness`."""
+
+        return float(np.linalg.norm(self.tip - self.chord_middle))
+
+    @property
+    def top_land(self) -> float:
+        """Width of the top land in this plane (chord between its ends, mm)."""
+
+        land = next(p for role, _, p in self.parts if role == "top_land")
+        return float(np.linalg.norm(land[-1] - land[0]))
+
+    def to_plane(self, points: np.ndarray) -> np.ndarray:
+        d = np.asarray(points, dtype=float) - self.origin
+        return np.stack([d @ self.across, d @ self.height], -1)
+
+    def point_3d(self, wh: np.ndarray) -> np.ndarray:
+        wh = np.atleast_2d(wh)
+        return self.origin + wh[:, :1] * self.across + wh[:, 1:2] * self.height
+
+
+def _normal_frame(gear: DrawingGear):
+    """Origin, middle-line tangent, across and height directions and the spiral angle there."""
+
+    r_m, d = gear.mean, gear.delta
+    origin = r_m * np.array([math.sin(d), 0.0, math.cos(d)])
+    generator = origin / r_m
+    height = np.array([math.cos(d), 0.0, -math.sin(d)])
+    if gear.spiral:
+        eps = 1e-4 * r_m
+        ends = spiral_bevel.tooth_line(gear.model, [r_m - eps, r_m + eps])
+        along = ends[1] - ends[0]
+        along = along - (along @ height) * height  # in the tangent plane (to rounding)
+        along /= np.linalg.norm(along)
+    else:
+        along = generator
+    across = np.cross(along, height)
+    across /= np.linalg.norm(across)
+    return origin, along, across, height, math.acos(min(1.0, abs(float(along @ generator))))
+
+
+def _cone_point(origin, across, height, w: float, polar_of, start: float) -> np.ndarray:
+    """The point ``origin + w across + h height`` on the cone ``polar = polar_of(|X|)`` (``h``
+    near ``start``)."""
+
+    def gap(h: float) -> float:
+        x = origin + w * across + h * height
+        r = float(np.linalg.norm(x))
+        return float(polar_azimuth(x / r)[0]) - polar_of(r)
+
+    step = 0.05 * max(abs(start), 1.0)
+    lo, hi = start - step, start + step
+    for _ in range(60):
+        if gap(lo) * gap(hi) <= 0:
+            break
+        lo, hi = lo - step, hi + step
+    else:  # pragma: no cover - the cone always crosses the plane near the tooth
+        raise RuntimeError("no point of the cone in the normal section.")
+    h = brentq(gap, lo, hi, xtol=1e-14)
+    return origin + w * across + h * height
+
+
+def _straight_normal_section(gear: DrawingGear) -> NormalSection:
+    origin, along, across, height, beta = _normal_frame(gear)
+    level = float(origin @ along)
+    parts = []
+    for role, side, units in gear.section.outline(land_count=24, fillet_count=FILLET_POINTS,
+                                                  flank_count=FLANK_POINTS):
+        points = units * (level / (units @ along))[:, None]  # every tooth surface is a cone through the apex
+        parts.append((role, side, np.stack([(points - origin) @ across, (points - origin) @ height], -1)))
+    half = gear.section.half_thickness(gear.delta)
+    chord = []
+    for phi in (-half, half):
+        unit = np.array([math.sin(gear.delta) * math.cos(phi), math.sin(gear.delta) * math.sin(phi),
+                         math.cos(gear.delta)])
+        point = unit * level / (unit @ along)
+        chord.append(np.array([(point - origin) @ across, (point - origin) @ height]))
+    section = NormalSection(gear.gear, gear.teeth, gear.mean, beta, origin, along, across, height, parts,
+                            (chord[0], chord[1]), np.zeros(2))
+    section.tip = _tip_on_centre_line(section, lambda r: gear.blank.face_angle)
+    return section
+
+
+def _tip_on_centre_line(section: NormalSection, face_polar) -> np.ndarray:
+    """The top land's point on the perpendicular to the chord through its middle (2D)."""
+
+    a, b = section.chord
+    d = (b - a) / np.linalg.norm(b - a)
+    up = np.array([-d[1], d[0]])
+    if up[1] < 0:
+        up = -up
+    middle = section.chord_middle
+
+    def gap(lam: float) -> float:
+        x = section.point_3d(middle + lam * up)[0]
+        r = float(np.linalg.norm(x))
+        return float(polar_azimuth(x / r)[0]) - face_polar(r)
+
+    hi = 0.1
+    while gap(hi) < 0:
+        hi *= 2
+    return middle + brentq(gap, 0.0, hi, xtol=1e-14) * up
+
+
+def _crossing_2d(fa, span_a, fb, span_b, skip: int = 0, count: int = 80, junction: bool = True,
+                 guess: Optional[Tuple[float, float]] = None) -> Optional[Tuple[float, float]]:
+    """First crossing of two plane curves (``f(params) -> points``), as parameters ``(u_a, u_b)``,
+    or ``None``.  ``span_a`` runs towards a junction of the curves and ``span_b`` away from it;
+    ``skip`` segments next to it are left out (the curves meet there by construction)."""
+
+    ua, ub = np.linspace(*span_a, count), np.linspace(*span_b, count)
+    a, b = fa(ua), fb(ub)
+    hit = None
+    for i in range(len(a) - 1 - skip):
+        p, r = a[i], a[i + 1] - a[i]
+        q, d = b[skip:-1], b[skip + 1:] - b[skip:-1]
+        denom = r[0] * d[:, 1] - r[1] * d[:, 0]
+        with np.errstate(divide="ignore", invalid="ignore"):
+            t = ((q[:, 0] - p[0]) * d[:, 1] - (q[:, 1] - p[1]) * d[:, 0]) / denom
+            u = ((q[:, 0] - p[0]) * r[1] - (q[:, 1] - p[1]) * r[0]) / denom
+        ok = (t >= 0) & (t <= 1) & (u >= 0) & (u <= 1)
+        if skip == 0 and junction and i == len(a) - 2:
+            # The shared end itself is no crossing.
+            ok[0] &= ~((t[0] > 1 - 1e-6) & (u[0] < 1e-6))
+        hits = np.nonzero(ok)[0]
+        if len(hits):
+            j = int(hits[0])
+            hit = (ua[i] + t[j] * (ua[i + 1] - ua[i]), ub[skip + j] + u[j] * (ub[skip + j + 1] - ub[skip + j]))
+            break
+    if hit is None:
+        if guess is None:
+            return None
+        hit = guess  # a crossing too near the junction for the polylines: start from a nearby one
+    # Newton steps on both parameters (the curves are smooth).
+    x = np.array(hit, dtype=float)
+    h = 1e-7
+    for _ in range(30):
+        g = fa(x[0])[0] - fb(x[1])[0]
+        jac = np.column_stack([(fa(x[0] + h)[0] - fa(x[0] - h)[0]) / (2 * h),
+                               -(fb(x[1] + h)[0] - fb(x[1] - h)[0]) / (2 * h)])
+        step = np.linalg.solve(jac, g)
+        x -= step
+        if np.max(np.abs(step)) < 1e-14:
+            break
+    return float(x[0]), float(x[1])
+
+
+def _on_plane(model: spiral_bevel.SpiralBevelGear, blade, meridian, offset: float, origin: np.ndarray,
+              along: np.ndarray, start: float) -> np.ndarray:
+    """Gear points generated by ``meridian`` points of ``blade`` that lie on the plane through
+    ``origin`` square to ``along``: each meridian point generates one gear point per sphere
+    radius ``R``; the secant method finds the ``R`` on the plane.  ``meridian`` may be a
+    function of the blade (tapered depth), as for :func:`_on_back_cone`."""
+
+    turn = rot_z(offset)
+
+    def points_at(radius, k=None):
+        if callable(meridian):
+            index = [b.material for b in model.blades].index(blade.material)
+            here = model.blades_at(float(radius))[index]
+            m = tuple(np.atleast_1d(v)[k:k + 1] for v in meridian(here))
+            return np.einsum("ij,...j->...i", turn, model.generate(here, m, float(radius)))[0]
+        return np.einsum("ij,...j->...i", turn, model.generate(blade, meridian, radius))
+
+    def solve(level_of, r0):
+        r1 = r0 + 0.01 * start
+        f0, f1 = level_of(r0), level_of(r1)
+        for _ in range(100):
+            with np.errstate(divide="ignore", invalid="ignore"):
+                step = np.where(f1 != f0, f1 * (r1 - r0) / (f1 - f0), 0.0)
+            r0, f0 = r1, f1
+            r1 = r1 - step
+            f1 = level_of(r1)
+            if np.max(np.abs(step)) < 1e-13 * start:
+                return r1
+        raise RuntimeError("the normal section point did not converge.")  # pragma: no cover
+
+    if callable(meridian):
+        count = np.atleast_1d(meridian(blade)[0]).size
+        out = []
+        for k in range(count):
+            radius = solve(lambda r, k=k: float((points_at(r, k) - origin) @ along), float(start))
+            out.append(points_at(radius, k))
+        return np.array(out)
+    count = np.atleast_1d(meridian[0]).size
+    radius = solve(lambda r: (points_at(r) - origin) @ along, np.full(count, float(start)))
+    return points_at(radius)
+
+
+def _spiral_normal_section(gear: DrawingGear) -> NormalSection:
+    model, delta, r_m = gear.model, gear.delta, gear.mean
+    origin, along, across, height, beta = _normal_frame(gear)
+    reach = 0.45 * gear.pair.face_width
+
+    def plane_radius(point_of) -> float:
+        """Sphere radius where a point that ``point_of(section)`` locates (unit vector) lies on the plane."""
+
+        def gap(radius: float) -> float:
+            return float((radius * point_of(model.section(radius)) - origin) @ along)
+
+        return brentq(gap, r_m - reach, r_m + reach, xtol=1e-12 * r_m)
+
+    def to_plane(points):
+        d = points - origin
+        return np.stack([d @ across, d @ height], -1)
+
+    pitch = 2 * math.pi / gear.teeth
+    index_of = {b.material: k for k, b in enumerate(model.blades)}
+
+    def fillet_curve(side, offset):
+        """``t -> plane points`` of the side's edge round (tapered depth: each sphere's round)."""
+
+        blade = side.blade
+
+        def f(t):
+            t = np.atleast_1d(np.asarray(t, dtype=float))
+            meridian = (lambda b, t=t: b.round_meridian(t)) if model.tapered else blade.round_meridian(t)
+            return to_plane(_on_plane(model, blade, meridian, offset, origin, along, r_m))
+        return f
+
+    def flank_curve(side):
+        blade = side.blade
+
+        def f(z):
+            z = np.atleast_1d(np.asarray(z, dtype=float))
+            return to_plane(_on_plane(model, blade, blade.flank_meridian(z), side.offset, origin, along, r_m))
+        return f
+
+    def flank_start(side):
+        """Where the flank starts in the plane if nothing trims it: the end of the round."""
+
+        if not model.tapered:
+            return side.blade.flank_start
+        end = fillet_curve(side, side.offset)(1.0)[0]
+        radius = float(np.linalg.norm(origin + end[0] * across + end[1] * height))
+        return model.blades_at(radius)[index_of[side.blade.material]].flank_start
+
+    def ranges(name: str):
+        def tip_point(section):
+            side = getattr(section, name)
+            return section.flank_points(side, side.flank[1])[0]
+
+        side = getattr(model.section(plane_radius(tip_point)), name)
+        top, start = side.flank[1], flank_start(side)
+        # An undercut flank: the round's surface cuts the flank's, so their curves in the plane
+        # cross.  Near the junction the polylines cannot show it: the sphere through the
+        # junction's point tells, and its crossing starts the Newton steps.
+        end = flank_curve(side)(start)[0]
+        near = getattr(model.section(float(np.linalg.norm(origin + end[0] * across + end[1] * height))), name)
+        guess = (near.fillet[1], near.flank[0]) if near.undercut else None
+        hit = _crossing_2d(fillet_curve(side, side.offset), (0.0, 1.0), flank_curve(side), (start, top), guess=guess)
+        if hit is not None:
+            return side, (0.0, hit[0]), (hit[1], top)
+        return side, (0.0, 1.0), (start, top)
+
+    lower, low_fillet, low_flank = ranges("lower")
+    upper, up_fillet, up_flank = ranges("upper")
+    # The space's two fillets may cross above the root cone (no bottom land): the crease.
+    below = fillet_curve(upper, upper.offset - pitch)
+    hit = _crossing_2d(fillet_curve(lower, lower.offset), (0.0, low_fillet[1]), below, (0.0, up_fillet[1]),
+                       junction=False)
+    meet = hit is not None
+    if meet:
+        low_fillet, up_fillet = (hit[0], low_fillet[1]), (hit[1], up_fillet[1])
+
+    def side_points(side, fillet, flank):
+        out = []
+        if fillet[1] > fillet[0]:
+            out.append(("root_fillet", fillet_curve(side, side.offset)(np.linspace(fillet[0], fillet[1], FILLET_POINTS))))
+        out.append(("flank", flank_curve(side)(np.linspace(flank[0], flank[1], FLANK_POINTS))))
+        return [(role, origin + pts[:, :1] * across + pts[:, 1:2] * height) for role, pts in out]
+
+    low_parts, up_parts = side_points(lower, low_fillet, low_flank), side_points(upper, up_fillet, up_flank)
+    name_low = spiral_bevel.SpiralBevelGear.side(lower.blade)
+    name_up = spiral_bevel.SpiralBevelGear.side(upper.blade)
+
+    def land(a3, b3, polar_of, count=24):
+        wa, wb = (float((p - origin) @ across) for p in (a3, b3))
+        ha = float((a3 - origin) @ height)
+        pts = [a3]
+        for w in np.linspace(wa, wb, count)[1:-1]:
+            pts.append(_cone_point(origin, across, height, float(w), polar_of, ha))
+        pts.append(b3)
+        return np.array(pts)
+
+    def bottom(fillet_start, toward):
+        """The bottom land from the fillet's start to the middle of the space (as on the sphere
+        through the fillet's start)."""
+
+        radius = float(np.linalg.norm(fillet_start))
+        section = model.section(radius)
+        low_root, up_root = section._root_azimuths()
+        middle = 0.5 * (low_root + up_root) + (0.0 if toward < 0 else pitch)
+        w0 = float((fillet_start - origin) @ across)
+        h0 = float((fillet_start - origin) @ height)
+
+        def azimuth_gap(w: float) -> float:
+            x = _cone_point(origin, across, height, w, model.root_polar, h0)
+            return float(polar_azimuth(x / np.linalg.norm(x))[1]) - middle
+
+        w1 = w0 + toward * 0.5 * radius * math.sin(delta) * pitch
+        w_end = brentq(azimuth_gap, w0, w1, xtol=1e-13) if azimuth_gap(w0) * azimuth_gap(w1) < 0 else w1
+        w_end = float(w_end)
+        return land(_cone_point(origin, across, height, w_end, model.root_polar, h0), fillet_start, model.root_polar)
+
+    parts: List[Tuple[str, Optional[str], np.ndarray]] = []
+    if not meet:
+        parts.append(("bottom_land", name_low, to_plane(bottom(low_parts[0][1][0], -1.0))))
+    parts += [(role, name_low, to_plane(pts)) for role, pts in low_parts]
+    parts.append(("top_land", None, to_plane(land(low_parts[-1][1][-1], up_parts[-1][1][-1], model.face_polar))))
+    parts += [(role, name_up, to_plane(pts)[::-1]) for role, pts in reversed(up_parts)]
+    if not meet:
+        parts.append(("bottom_land", name_up, to_plane(bottom(up_parts[0][1][0], 1.0))[::-1]))
+
+    chord = []
+    for name in ("lower", "upper"):
+        def on_pitch(section, name=name):
+            phi = section.azimuth(getattr(section, name), delta)
+            return np.array([math.sin(delta) * math.cos(phi), math.sin(delta) * math.sin(phi), math.cos(delta)])
+
+        radius = plane_radius(on_pitch)
+        point = radius * on_pitch(model.section(radius))
+        chord.append(to_plane(point))
+    section = NormalSection(gear.gear, gear.teeth, r_m, beta, origin, along, across, height, parts,
+                            (chord[0], chord[1]), np.zeros(2))
+    section.tip = _tip_on_centre_line(section, model.face_polar)
+    return section
+
+
+# ---------------------------------------------------------------------------------------
 # Views
 # ---------------------------------------------------------------------------------------
 GEAR_LAYER = "BEVEL_{}"           # outlines of gear n
@@ -525,6 +924,30 @@ def back_cone_view(gear: DrawingGear, cone_distance: float, name: str, teeth: in
     return view
 
 
+DIMENSION_LAYER = "DIMENSION"     # dimensions of the normal sections
+
+
+def normal_section_view(gear: DrawingGear, section: Optional[NormalSection] = None) -> View:
+    """Tooth 0 in its normal section at the mean point, with the chordal thickness and addendum."""
+
+    section = section or gear.normal_section()
+    layer = GEAR_LAYER.format(gear.gear)
+    s_c, h_c = section.chordal_thickness, section.chordal_addendum
+    view = View(f"Gear {gear.gear}: normal section at the mean point R = {section.cone_distance:.4f} mm, square "
+                f"to the tooth's middle line (at {math.degrees(section.spiral_angle):.4f} deg to the pitch cone's "
+                f"generator) - exact; chordal thickness on the pitch cone {s_c:.4f} mm at chordal addendum "
+                f"{h_c:.4f} mm, tip up")
+    for _role, _side, pts in section.parts:
+        view.add(layer, Curve(pts))
+    a, b = section.chord
+    middle, tip = section.chord_middle, section.tip
+    size = s_c
+    view.add(DIMENSION_LAYER, Dimension(tuple(a), tuple(b), -0.9 * size, f"{s_c:.4f}"),
+             Dimension(tuple(middle), tuple(tip), -0.9 * size, f"{h_c:.4f}"))
+    view.add(REFERENCE_LAYER, Line(tuple(a), tuple(b)), Line(tuple(middle), tuple(tip)))
+    return view
+
+
 def pitch_cone_view(gear: DrawingGear, count: int = TRACE_POINTS, teeth: int = TEETH_SHOWN) -> View:
     """The tooth traces of ``teeth`` teeth on the pitch cone (toe to heel), developed about the apex."""
 
@@ -557,7 +980,8 @@ def pitch_cone_view(gear: DrawingGear, count: int = TRACE_POINTS, teeth: int = T
 def views(pair: Union[BevelGearPair, SpiralBevelPair], bores: Sequence[float] = (0.0, 0.0)
           ) -> List[List[View]]:
     """The views of a pair in rows: axial section; back cones (heel; for spiral bevel gears
-    also mean point and toe) of gear 1 and 2; pitch cones of gear 1 and 2."""
+    also mean point and toe) of gear 1 and 2; normal sections at the mean point of gear 1
+    and 2; pitch cones of gear 1 and 2."""
 
     gears = [DrawingGear(pair, g) for g in GEARS]
     rows = [[axial_view(gears, bores)]]
@@ -566,6 +990,7 @@ def views(pair: Union[BevelGearPair, SpiralBevelPair], bores: Sequence[float] = 
         places += [("mean point", lambda g: g.mean), ("toe", lambda g: g.inner)]
     for name, where in places:
         rows.append([back_cone_view(g, where(g), name) for g in gears])
+    rows.append([normal_section_view(g) for g in gears])
     rows.append([pitch_cone_view(g) for g in gears])
     return rows
 
