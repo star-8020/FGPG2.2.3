@@ -343,6 +343,15 @@ class SpiralBevelPair:
             root (positive) or the tip.  Made by turning both blades of the gear's crown tooth
             about their points on the pitch plane (a change of blade angle, as with a blade
             angle mismatch between the members' cutters); 0 (the default) keeps the blades.
+        cutting: ``'face_milling'`` (the default: single indexing, the tooth line on the
+            crown gear's pitch plane is a circle of radius ``r_c``) or ``'face_hobbing'``
+            (continuous indexing: cutter and crown gear turn together, one crown pitch per
+            blade group, and the tooth line is an extended epicycloid through the mean point
+            at ``beta_m``, ``r_c`` from the cutter centre; inner and outer blades equally
+            spaced, as in Stadtfeld's worked example).  See :meth:`cutter_centre` and
+            :mod:`.spiral_bevel`.
+        blade_groups: Number of blade groups (starts) ``z_0`` of the face-hobbing cutter
+            (FGPG's default 5; not used for face milling).
     """
 
     teeth1: int

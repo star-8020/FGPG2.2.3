@@ -416,26 +416,42 @@ class SpiralBevelGear:
         # dedendum angle, which a sphere of radius R meets at R sin(theta_f) (blades_at).
         depth = self._tip_depth(p.mean_cone_distance)
         if p.cutting == "face_hobbing":
-            # Both blades of the cutter cut the slot at the mean point on the tooth line's
-            # normal there (through the rolling point), half the slot width either side of
-            # the mean point: the face-milling layout of concentric blades, with the rolling
-            # point in place of the cutter centre (FGPG's convention).
+            # Inner and outer blades equally spaced on the cutter, as in Stadtfeld's worked
+            # example (Gear Technology, Sep/Oct 2015): both cut on the circle r_c, the outer
+            # blades a cutter phase of 180 deg / z_0 after the inner ones.  A cutter phase phi
+            # moves the swept surface about the apex by -k phi, so the two flanks are the same
+            # surface turned by half a crown pitch, and the crown tooth takes half the pitch at
+            # every radius: the tooth thickness of zero profile shift, thickness modification
+            # and backlash.  For those, both blades move along the blade plane, normal to the
+            # tooth line at the mean point, by half the change of the slot width each (the
+            # point radii +/- SPLF/4 of the article's blade data; FGPG's reading).  Each blade's
+            # plane holds the tooth line's normal n at its mean-point cut, the cutter radius
+            # r_c from the cutter centre.
             n = np.array([math.sin(beta), -hand * math.cos(beta)])
             base = np.array([r_m, 0.0]) - centre - r_c * n
+            # The crown tooth lies on the +n side of the inner blade, the -n side of the outer.
+            quarter = 0.25 * self.crown_pitch * hand
+            change = (width_1 - 0.5 * math.pi * m_mn) / 2  # half the slot width change, per blade
 
             def make(rho, sign, material, tip, turn=0.0):
+                turn += quarter if (material > 0) == (self.gear == 1) else -quarter
+                rho += change if (material < 0) == (self.gear == 1) else -change
                 q = rot_z(turn)[:2, :2]
                 return HobbedBlade(q @ centre, rho, sign * slope, material, tip, edge, turn,
                                    ratio=p.hob_ratio, normal=tuple(q @ n), base=tuple(q @ base))
+
+            rho_inner = rho_outer = r_c
         else:
             def make(rho, sign, material, tip, turn=0.0):
                 return Blade(rot_z(turn)[:2, :2] @ centre, rho, sign * slope, material, tip, edge, turn)
+
+            rho_inner, rho_outer = r_c - width_1 / 2, r_c + width_1 / 2
         if self.gear == 1:
-            blades = [make(r_c - width_1 / 2, -1.0, 1, -depth), make(r_c + width_1 / 2, 1.0, -1, -depth)]
+            blades = [make(rho_inner, -1.0, 1, -depth), make(rho_outer, 1.0, -1, -depth)]
         else:
             narrow = (p.tooth_thickness(1) + p.tooth_thickness(2) - math.pi * m_mn) / 2
-            blades = [make(r_c + width_1 / 2 + narrow, 1.0, 1, depth),
-                      make(r_c - width_1 / 2 - narrow, -1.0, -1, depth, neighbour)]
+            blades = [make(rho_outer + narrow, 1.0, 1, depth),
+                      make(rho_inner - narrow, -1.0, -1, depth, neighbour)]
         return [self._crowned(blade) for blade in blades]
 
     def _tip_depth(self, radius: float) -> float:

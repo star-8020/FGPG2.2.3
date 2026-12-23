@@ -417,6 +417,18 @@ def _crown_crossing(blade, radius):
     return point, tangent / np.linalg.norm(tangent)
 
 
+def _middle_blade(pair):
+    """The blade point of the cutter that cuts the mean point at roll 0 (no slot offset)."""
+
+    hand = -1.0 if pair.hand == 'right' else 1.0
+    beta = pair.spiral_angle
+    n = np.array([math.sin(beta), -hand * math.cos(beta)])
+    centre = np.array(pair.cutter_centre())
+    base = np.array([pair.mean_cone_distance, 0.0]) - centre - pair.cutter * n
+    return sb.HobbedBlade(centre, pair.cutter, 0.0, 1, -1.0, 0.1, 0.0, ratio=pair.hob_ratio, normal=tuple(n),
+                          base=tuple(base))
+
+
 class FaceHobbingTests(unittest.TestCase):
     """Continuous indexing: the crown flank is the blade profile swept by cutter and crown gear."""
 
@@ -446,10 +458,11 @@ class FaceHobbingTests(unittest.TestCase):
                                                                    (1 if pair.hand == 'right' else -1)
                                                                    * math.cos(pair.spiral_angle)]), atol=1e-12)
             gear = self.gear(pair, 1)
-            np.testing.assert_allclose(gear.blades[0].tooth_line(0.0)[0] + gear.blades[1].tooth_line(0.0)[0],
-                                       2 * m, atol=1e-12)
-            self.assertAlmostEqual(1.0 / gear.blades[0].rephased(0.0).curvature(), 1.0 / gear.blades[0].curvature(),
-                                   places=9)
+            for blade in gear.blades:
+                # Every blade cuts on the circle r_c (zero shift: no slot offset).
+                start = blade.tooth_line(0.0, rho=pair.cutter)[0]
+                self.assertAlmostEqual(np.linalg.norm(start - blade.centre[:2]), pair.cutter, places=10)
+                self.assertAlmostEqual(1.0 / blade.rephased(0.0).curvature(), 1.0 / blade.curvature(), places=9)
         self.assertIn('face-hobbed', HOBBED.report())
         self.assertIn('z_0 = 5 blade groups', HOBBED.report())
 
@@ -459,7 +472,7 @@ class FaceHobbingTests(unittest.TestCase):
         pair = HOBBED
         blade = self.gear(pair, 1).blades[0]
         k = pair.hob_ratio
-        c0 = np.array(pair.cutter_centre())
+        c0 = blade.centre[:2]
         e = np.linalg.norm(c0)
         start = blade.tooth_line(0.0)[0]
         for tau in (-0.3, -0.1, 0.2, 0.4):
@@ -475,9 +488,7 @@ class FaceHobbingTests(unittest.TestCase):
             _, tangent = _crown_crossing(blade, float(np.linalg.norm(point)))
             self.assertAlmostEqual(abs(tangent @ (point - rolling)) / np.linalg.norm(point - rolling), 0.0,
                                    delta=1e-8)
-        middle = sb.HobbedBlade(blade.centre[:2], pair.cutter, 0.0, 1, -1.0, 0.1, 0.0, ratio=k,
-                                normal=tuple(blade.normal), base=tuple(blade.base))
-        self.assertAlmostEqual(1.0 / middle.curvature(), pair.tooth_line_curvature_radius(), places=9)
+        self.assertAlmostEqual(1.0 / _middle_blade(pair).curvature(), pair.tooth_line_curvature_radius(), places=9)
 
     def test_milling_blade_is_ratio_zero(self):
         # With no indexing (k = 0) the swept surface is the blade cone of a face-milling cutter.
@@ -531,12 +542,43 @@ class FaceHobbingTests(unittest.TestCase):
                             self.assertAlmostEqual(angle, crown, delta=1e-7)
                 if g == 1:
                     # The middle of gear 1's crown tooth passes the mean point at beta_m.
-                    point, line = _crown_crossing(
-                        sb.HobbedBlade(gear.blades[0].centre[:2], pair.cutter, 0.0, 1, -1.0, 0.1, 0.0,
-                                       ratio=pair.hob_ratio, normal=tuple(gear.blades[0].normal),
-                                       base=tuple(gear.blades[0].base)), pair.mean_cone_distance)
+                    point, line = _crown_crossing(_middle_blade(pair), pair.mean_cone_distance)
                     np.testing.assert_allclose(point, [pair.mean_cone_distance, 0.0], atol=1e-11)
                     self.assertAlmostEqual(math.acos(abs(line[0])), pair.spiral_angle, delta=1e-9)
+
+    def test_equally_spaced_blades(self):
+        # Inner and outer blades a cutter phase of 180 deg / z_0 apart: the outer blade's path is
+        # the inner blade's path with that phase, and with zero profile shift, thickness
+        # modification and backlash the tooth takes half the pitch at every cone distance.
+        pair = HOBBED
+        k = pair.hob_ratio
+        inner, outer = self.gear(pair, 1).blades
+        for phi in (math.pi / pair.blade_groups, -math.pi / pair.blade_groups):
+            turn = rot_z(phi)[:2, :2]
+            phased = sb.HobbedBlade(inner.centre[:2], inner.radius, inner.slope, inner.material, inner.tip,
+                                    inner.edge, inner.near, ratio=k, normal=tuple(turn @ inner.normal),
+                                    base=tuple(turn @ inner.base))
+            taus = np.linspace(-0.3, 0.3, 7)
+            if np.allclose(phased.tooth_line(taus), outer.tooth_line(taus + phi), atol=1e-11):
+                break
+        else:
+            self.fail("the outer blade is not the inner one a phase of 180 deg / z_0 later")
+        for g in (1, 2):
+            gear = self.gear(pair, g)
+            for radius in _radii(pair, 4):
+                with self.subTest(gear=g, R=radius):
+                    lo, hi = gear.section(radius).half_widths(gear.delta)
+                    self.assertAlmostEqual((hi - lo) * gear.teeth, math.pi, delta=1e-11)
+        # With profile shift and thickness modification both blades move along the tooth line's
+        # normal by half the slot width change: the mean-point thickness changes by that much.
+        other = self.gear(HOBBED_OTHER, 1)
+        plain = sb.SpiralBevelGear(replace(HOBBED_OTHER, profile_shift1=0.0, thickness_modification1=0.0), 1)
+        change = HOBBED_OTHER.tooth_thickness(1) - replace(HOBBED_OTHER, profile_shift1=0.0,
+                                                           thickness_modification1=0.0).tooth_thickness(1)
+        r_m = HOBBED_OTHER.mean_cone_distance
+        normal = math.cos(HOBBED_OTHER.as_straight().pressure_angle)  # thickness on the pitch plane -> flank normal
+        for name in ('lower', 'upper'):
+            self.assertAlmostEqual(-_flank_shift(plain, other, r_m, other.delta, name), change / 2 * normal, delta=1e-6)
 
     def test_agrees_with_a_brute_force_sweep(self):
         # The swept crown tooth (tested by where each point lies in its blade plane, no normals)
