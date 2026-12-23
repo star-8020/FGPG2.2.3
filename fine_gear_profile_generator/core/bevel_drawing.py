@@ -555,7 +555,9 @@ def _normal_frame(gear: DrawingGear):
         along = generator
     across = np.cross(along, height)
     across /= np.linalg.norm(across)
-    return origin, along, across, height, math.acos(min(1.0, abs(float(along @ generator))))
+    # atan2 rather than acos: exact for a straight tooth (0) and accurate for small angles.
+    angle = math.atan2(float(np.linalg.norm(np.cross(along, generator))), abs(float(along @ generator)))
+    return origin, along, across, height, angle
 
 
 def _cone_point(origin, across, height, w: float, polar_of, start: float) -> np.ndarray:
