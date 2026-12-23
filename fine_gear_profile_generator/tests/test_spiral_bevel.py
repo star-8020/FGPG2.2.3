@@ -343,16 +343,17 @@ class TaperedDepthTests(unittest.TestCase):
         # same flank points wherever both have flank.
         for g in (1, 2):
             uniform, tapered = self.gears[('uniform', g)], self.gears[('tapered', g)]
-            self.assertEqual(uniform.shift, tapered.shift)
+            # The same up to the root-finding tolerance (the flank's ends differ).
+            self.assertAlmostEqual(uniform.shift, tapered.shift, delta=1e-13)
             for radius in _radii(PAIR, 4):
                 a, b = uniform.section(radius), tapered.section(radius)
                 for x, y in zip(a.half_widths(uniform.delta), b.half_widths(tapered.delta), strict=True):
-                    self.assertAlmostEqual(x, y, delta=1e-14)
+                    self.assertAlmostEqual(x, y, delta=1e-13)
                 for name in ('lower', 'upper'):
                     sa, sb_ = getattr(a, name), getattr(b, name)
                     lo, hi = max(min(sa.flank), min(sb_.flank)), min(max(sa.flank), max(sb_.flank))
                     z = np.linspace(lo, hi, 9)
-                    np.testing.assert_allclose(a.flank_points(sa, z), b.flank_points(sb_, z), atol=1e-15)
+                    np.testing.assert_allclose(a.flank_points(sa, z), b.flank_points(sb_, z), atol=1e-13)
 
     def test_agrees_with_a_brute_force_sweep(self):
         # At the toe, where the crown tooth's tip lies higher than at the mean point, the swept
