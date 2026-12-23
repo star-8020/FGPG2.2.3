@@ -461,12 +461,60 @@ cylindrical outputs and inputs are unchanged.
 ISO 23509-1 not at hand: the names (back cone, heel, toe) and the blank are FGPG's conventions,
 as above.
 
+## Comparison with published worked examples (`tests/test_external_references.py`)
+
+ISO 23509-1 was not at hand, but some worked examples can be read openly. Sources (see
+[REFERENCES.md](REFERENCES.md)): KHK, *Gear Technical Reference* (tables 4.16, 4.17, 4.20, 5.5,
+5.7), and H. J. Stadtfeld's two articles in *Gear Technology* (August and September 2015) that work
+a face-milled and a face-hobbed pair through by hand. Agreement "to print" means every printed digit.
+
+| Example | Compared | Result |
+|---|---|---|
+| KHK 4.17, standard straight, m 3, 20/40, b 22 | cone distance, pitch, tip and root angles, d_ae, apex to crown, axial face width, inner tip diameter | to print (1e-5°, 1e-4 mm) with FGPG's defaults |
+| KHK 4.16, Gleason straight, same pair | h_a, h_f, root angles, d_ae, apex to crown | to print with h_f* = 1.188, x1 = 0.345 |
+| same | tip angles, inner tip diameter | **differ by convention**, see 1 below |
+| KHK 5.5, Gleason straight, m 4, 16/40 | tooth thickness on the generated tooth, 7.5119 / 5.0545 mm | to print: s_e = m (π/2 + 2 x tan α + x_s) is KHK's formula with x_s1 = −x_s2 = K |
+| KHK 4.20 and 5.7, Gleason spiral, m 3, 20/40, β_m 35° | root angles; thickness 5.6722 / 3.7526 mm | to print after converting heel, transverse to mean, normal (R_m/R_e, cos β_m); tapered depth |
+| Stadtfeld, face-milled, 13/35, β_m 30°, r_c 76.2 | R_m 86.34, m_n 4.00, depths, pitch angles, face and root apexes, ring gear diameter 192.78, cutter centre (48.24, 65.99), blade tip radii 74.80 / 77.59 / 71.31 / 81.09 | within the rounding of the article (it goes on with m_n = 4.00, exactly 4.0054): 0.01 mm, face and root apexes 0.03 mm |
+| Stadtfeld, face-hobbed, r_c 88, 17 blade groups | cutter centre (75.20, 87.29), radial distance 115.22 | 0.05 mm, the same rounding; the article's offset angle asin(m_n z_0 / (2 r_c)) and FGPG's rolling-point construction are the same formula |
+| same | blade layout | **differs by convention**, see 2 below |
+
+So confirmed by an independent source: the pitch cones, uniform depth with face and root cones
+parallel to the pitch cone, the sizes at the heel (straight) and at the mean point (spiral), the
+definition of the thickness, β_m set on the crown gear's tooth line at R_m, and the cutter centre
+of both cutting methods. The examples say nothing about the slot width limits at the toe or the
+root fillets.
+
+Two conventions differ. Both FGPG shapes are exactly conjugate; the published ones would be too.
+
+1. **Tip cone of tapered teeth.** Gleason's (KHK 4.16 and 4.20) runs parallel to the mate's root
+   cone, δ_a1 = δ_1 + θ_f2, so the clearance is the same along the face. FGPG's runs through the
+   apex, as in KHK's standard straight pair (4.17), so the clearance shrinks toward the toe. For KHK
+   4.16: δ_a 30.487° and 65.594° against FGPG's 30.007° and 65.113° (0.48° each); at the toe FGPG's
+   tips are 0.17 mm (pinion) and 0.08 mm (gear) higher and the clearance is 0.38 mm instead of
+   0.56 mm. No difference at the heel, and none on the flanks or in the root.
+2. **Blades of a face-hobbing cutter.** In the article the inner and outer blades have the same
+   radius at the pitch plane and follow one another at half a blade group (180°/z_0). Their two
+   paths are then the same epicycloid turned by half a crown pitch, so slot and tooth are equally
+   wide in angle at every cone distance: the tooth grows in proportion to R. FGPG places the two
+   blades at one point of the cutter, half the slot width either side of the mean point, as in
+   face milling. The tooth is the same at the mean point and differs toward the ends. Thickness on
+   the pitch cone for the article's pair:
+
+   | mm | toe | mean | heel |
+   |---|---:|---:|---:|
+   | equally spaced blades, both gears | 6.003 | 7.265 | 8.527 |
+   | FGPG, pinion | 5.378 | 7.264 | 8.923 |
+   | FGPG, ring gear | 6.628 | 7.266 | 8.131 |
+
 ## Next steps
 
 1. Load capacity of bevel gears (ISO 10300), once the texts are available.
 2. A normal section and dimensions in the drawing.
 2a. Hypoid gears (offset axes); face hobbing with blades whose cutting plane is set otherwise
     (blade offset angle as an input).
-3. Align with ISO 23509-1 once its text is available (depth types, β_m, slot width).
+3. Align with ISO 23509-1 once its text is available (depth types, β_m, slot width). Possible before
+   that, from the published examples above: a tip cone parallel to the mate's root cone, and
+   equally spaced blades for face hobbing.
 4. Machining-centre mode (issue #41) on bevel teeth: postponed (an exact model can go to
    commercial CAM).

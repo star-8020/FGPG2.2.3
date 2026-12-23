@@ -118,7 +118,16 @@ FGPG_m2_z21x0.2_z36x0_rack_20261109-153012.json   inputs + results of this run
 
 Pattern: `FGPG_m<module>_z<z1>x<x1>_z<z2>x<x2>_<rack | shaper-n<n0>>_<date-time>`. Earlier
 results are never overwritten. If two runs fall in the same second, `_2`, `_3` … is
-appended. Headless runs can choose the name with `--name`.
+appended, also when several runs start together (each headless run holds its name from the
+start) and when only one file of an earlier run is left. The same holds for bevel pairs.
+Headless runs can choose the name with `--name`; files of that name are replaced.
+
+An option that would have no effect stops a headless run with an error before anything is
+written, instead of being ignored: a spiral bevel option without `--spiral-angle`, a
+cylindrical gear's option with `--bevel` (or the other way round), or an option without the
+one it depends on (`--helix-hand` without a helix angle, `--cutter-teeth` without a shaper
+fillet, `--herringbone-gap` without `--herringbone` ...). Values in `config.json` or a parameter
+file may stay unused.
 
 The DXF holds each gear on its own layer, so either can be hidden, locked or recoloured in CAD:
 `GEAR_1` (blue) and `GEAR_2` (red); the entities take the layer colour. Each gear is one closed
@@ -156,7 +165,7 @@ drawing: the axial section and the teeth on the developed back and pitch cones, 
 (edge radius of the crown gear's tooth), `--x1`, `--x2`, `--bore`, `--bore-2` apply. Each gear's
 apex is at the origin, its axis +z; in `<name>.step` the common pitch plane is z = 0. The bevel
 teeth use their own point counts (80 per fillet, 120 per flank, well within 0.001 µm);
-`--shape-tolerance` does not apply to them. See [Bevel gears](docs/bevel.md).
+`--shape-tolerance` does not apply to them and is refused. See [Bevel gears](docs/bevel.md).
 
 ```
 python -m fine_gear_profile_generator.main --headless --bevel --z1 20 --z2 40 --module 3 --face-width 22 --bore 10 --step

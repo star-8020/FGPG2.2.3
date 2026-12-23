@@ -211,6 +211,45 @@ class TestOutputNaming(unittest.TestCase):
             open(os.path.join(tmp, first + '.dxf'), 'w').close()
             self.assertEqual(output_naming.unique_basename(tmp, params, now), first + '_2')
 
+    def test_any_left_over_file_keeps_its_name(self):
+        for extension in output_naming.RESULT_EXTENSIONS:
+            with self.subTest(extension=extension), tempfile.TemporaryDirectory() as tmp:
+                open(os.path.join(tmp, 'pair' + extension), 'w').close()
+                self.assertEqual(output_naming.free_basename(tmp, 'pair'), 'pair_2')
+
+    def test_reserved_names(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            names = [output_naming.reserve_basename(tmp, 'pair', '.txt') for _ in range(3)]
+            self.assertEqual(names, ['pair', 'pair_2', 'pair_3'])
+            with open(os.path.join(tmp, 'pair.txt'), 'w') as handle:
+                handle.write('report')
+            output_naming.release_basename(tmp, 'pair', '.txt')  # written: stays
+            output_naming.release_basename(tmp, 'pair_2', '.txt')
+            self.assertEqual(sorted(os.listdir(tmp)), ['pair.txt', 'pair_3.txt'])
+
+    def test_name_taken_while_choosing(self):
+        """Two runs that both find the name free do not both get it."""
+        with tempfile.TemporaryDirectory() as tmp:
+            original = output_naming.free_basename
+            seen = []
+
+            def other_run_first(working_dir, base, *args):
+                name = original(working_dir, base, *args)
+                if not seen:
+                    open(os.path.join(working_dir, name + '.json'), 'w').close()
+                seen.append(name)
+                return name
+
+            with mock.patch.object(output_naming, 'free_basename', side_effect=other_run_first):
+                self.assertEqual(output_naming.reserve_basename(tmp, 'pair'), 'pair_2')
+
+    def test_failed_run_leaves_no_file(self):
+        with tempfile.TemporaryDirectory() as tmp, mock.patch('sys.stdout'), mock.patch('sys.stderr'), \
+                mock.patch.object(fgpg_main.image_exporter, 'export_gear_pair_to_image',
+                                  side_effect=OSError("disk full")):
+            self.assertEqual(fgpg_main.run_headless_mode(tmp), 1)
+            self.assertEqual(os.listdir(tmp), [])
+
 
 if __name__ == '__main__':
     unittest.main()

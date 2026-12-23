@@ -18,6 +18,13 @@ Sources:
 * AGMA 918-A93, Table 2B (example 3.1.1, accurate spur gears) and Table 8B
   (example 3.1.7, spur planet and ring gear).  The examples use a diametral
   pitch of 1, so their lengths equal FGPG values at module 1.
+* KHK, *Gear Technical Reference*, Tables 4.16, 4.17 and 4.20 (blanks of a
+  Gleason straight, a standard straight and a Gleason spiral bevel pair) and
+  Tables 5.5 and 5.7 (tooth thickness of the Gleason pairs).
+* H. J. Stadtfeld, *Development of a Face-Milled Spiral Bevel Gearset* and
+  *Development of a Face-Hobbed Spiral Bevel Gearset*, Gear Technology, August
+  and September 2015: pairs of uniform depth worked through by hand.
+  docs/bevel.md compares the conventions.
 
 Sign convention: KHK and AGMA give the profile shift of an internal gear with
 the opposite sign to FGPG.  FGPG follows ISO 21771 (negative tooth number for
@@ -29,11 +36,13 @@ line of action, i.e. by ``b*m/cos(alpha)`` on the reference circle.  An AGMA
 thinning ``delta_sn`` therefore corresponds to ``b = delta_sn * cos(alpha)``.
 """
 
+import math
 import unittest
 
 import numpy as np
 
 from fine_gear_profile_generator.core import gear_core, gear_math, geometry_generator
+from fine_gear_profile_generator.core import bevel, bevel_blank, spiral_bevel
 from fine_gear_profile_generator.core.models import (
     Arc,
     GearPairParameters,
@@ -291,6 +300,144 @@ class TestTrimmingInterferenceTables(unittest.TestCase):
     def test_table_5_3b_shifted_cutter(self):
         for zc, ring in self.TABLE_B.items():
             self.check(zc, 0.0075 * zc + 0.05, ring)
+
+
+def _bevel_blank_sizes(b):
+    """Tip diameter, apex to crown, axial face width and inner tip diameter of a bevel blank."""
+
+    tip_line = b.face_width / math.cos(b.addendum_angle)  # along the tip cone through the apex
+    crown = b.outer_cone_distance * math.cos(b.pitch_angle) - b.addendum * math.sin(b.pitch_angle)
+    return (b.outer_tip_diameter, crown, tip_line * math.cos(b.face_angle),
+            b.outer_tip_diameter - 2 * tip_line * math.sin(b.face_angle))
+
+
+class TestKHKStraightBevelPairs(unittest.TestCase):
+    """KHK Tables 4.16 and 4.17: m = 3, alpha = 20 deg, z = 20 / 40, b = 22, shafts at 90 deg."""
+
+    def test_standard_pair(self):
+        # Table 4.17: h_a = 1.00 m, h_f = 1.25 m, all cones through the apex, as in FGPG.
+        pair = bevel_blank.BevelGearPair(20, 40, 3, 22)
+        for gear, delta, delta_a, delta_f, sizes in (
+                (1, 26.56505, 29.12569, 23.36545, (65.3666, 58.6584, 19.2374, 43.9292)),
+                (2, 63.43495, 65.99559, 60.23535, (122.6833, 27.3167, 8.9587, 82.4485))):
+            b = bevel_blank.blank(pair, gear)
+            self.assertAlmostEqual(b.outer_cone_distance, 67.08204, places=5)
+            for angle, expected in ((b.pitch_angle, delta), (b.face_angle, delta_a), (b.root_angle, delta_f),
+                                    (b.addendum_angle, 2.56064), (b.dedendum_angle, 3.19960)):
+                self.assertAlmostEqual(math.degrees(angle), expected, places=5)
+            for value, expected in zip(_bevel_blank_sizes(b), sizes, strict=True):
+                self.assertAlmostEqual(value, expected, places=4)
+
+    def test_gleason_pair(self):
+        # Table 4.16: whole depth 2.188 m, h_a1 = 4.035, h_a2 = 1.965, i.e. x1 = 0.345.
+        pair = bevel_blank.BevelGearPair(20, 40, 3, 22, dedendum_factor=1.188, profile_shift1=0.345)
+        khk_tip_angles = (30.48699, 65.59398)
+        for gear, h_a, h_f, theta_f, delta_f, d_a, crown in (
+                (1, 4.035, 2.529, 2.15903, 24.40602, 67.2180, 58.1955),
+                (2, 1.965, 4.599, 3.92194, 59.51301, 121.7575, 28.2425)):
+            b = bevel_blank.blank(pair, gear)
+            self.assertAlmostEqual(b.addendum, h_a, places=9)
+            self.assertAlmostEqual(b.dedendum, h_f, places=9)
+            self.assertAlmostEqual(math.degrees(b.dedendum_angle), theta_f, places=5)
+            self.assertAlmostEqual(math.degrees(b.root_angle), delta_f, places=5)
+            self.assertAlmostEqual(_bevel_blank_sizes(b)[0], d_a, places=4)
+            self.assertAlmostEqual(_bevel_blank_sizes(b)[1], crown, delta=1e-4)
+            # Difference in convention: Gleason's tip cone is parallel to the mate's root cone
+            # (the same clearance along the face); FGPG's runs through the apex.
+            mate = bevel_blank.blank(pair, 3 - gear)
+            khk = khk_tip_angles[gear - 1]
+            self.assertAlmostEqual(math.degrees(b.pitch_angle + mate.dedendum_angle), khk, places=5)
+            self.assertAlmostEqual(khk - math.degrees(b.face_angle), (0.47973, 0.48117)[gear - 1], places=4)
+
+    def test_gleason_tooth_thickness(self):
+        # Table 5.5: m = 4, z = 16 / 40, h_a1 = 5.5456, h_a2 = 2.4544, K = 0.0259.  FGPG's
+        # s_e = m (pi/2 + 2 x tan(alpha) + x_s) is KHK's formula with x_s1 = -x_s2 = K.
+        pair = bevel_blank.BevelGearPair(16, 40, 4, 20, dedendum_factor=1.188, profile_shift1=0.3864,
+                                         thickness_modification1=0.0259)
+        for gear, expected in ((1, 7.5119), (2, 5.0545)):
+            section = bevel.tooth_section(pair, gear)
+            b = bevel_blank.blank(pair, gear)
+            measured = 2 * section.half_thickness(b.pitch_angle) * b.outer_pitch_diameter / 2
+            self.assertAlmostEqual(measured, expected, places=4)
+
+
+class TestKHKSpiralBevelPair(unittest.TestCase):
+    """KHK Tables 4.20 and 5.7 (Gleason): m = 3, z = 20 / 40, beta_m = 35 deg, b = 20.
+
+    KHK gives the sizes at the heel in the transverse plane, FGPG at the mean point in the
+    normal section; ``R_m / R_e`` (and ``cos(beta_m)`` for the thickness) lies between them.
+    """
+
+    def test_root_cones_and_thickness(self):
+        ratio = (67.08204 - 10) / 67.08204
+        h_a, h_f = (3.4275, 1.6725), (2.2365, 3.9915)
+        m_mn = bevel_blank.SpiralBevelPair(20, 40, 3, 20).mean_normal_module
+        # Root cones run through the apex; mean dedenda give x1 = -x2 and h_f*.
+        mean_dedendum = [value * ratio / m_mn for value in h_f]
+        shift = (h_a[0] - h_a[1]) / 2 * ratio / m_mn
+        self.assertAlmostEqual(shift, (mean_dedendum[1] - mean_dedendum[0]) / 2, places=9)
+        pair = bevel_blank.SpiralBevelPair(20, 40, 3, 20, spiral_angle_deg=35, depth='tapered',
+                                           dedendum_factor=sum(mean_dedendum) / 2, profile_shift1=shift,
+                                           thickness_modification1=0.060)
+        for gear, delta_f, s_t in ((1, 24.65553, 5.6722), (2, 60.02976, 3.7526)):
+            model = spiral_bevel.SpiralBevelGear(pair, gear)
+            for radius in (pair.mean_cone_distance - 10, pair.mean_cone_distance + 10):
+                self.assertAlmostEqual(math.degrees(model.root_polar(radius)), delta_f, places=4)
+            normal = s_t * ratio * math.cos(math.radians(35))
+            self.assertAlmostEqual(pair.tooth_thickness(gear), normal, places=4)
+
+
+class TestStadtfeldSpiralBevelPairs(unittest.TestCase):
+    """z = 13 / 35, d_e2 = 190, b = 30, beta_m = 30 deg, left-hand pinion, uniform depth
+    (h_a = m_n, h_f = 1.2 m_n).  The articles print two decimals and go on with rounded values."""
+
+    def _pair(self, **extra):
+        return bevel_blank.SpiralBevelPair(13, 35, 190 / 35, 30, spiral_angle_deg=30, hand='left',
+                                           dedendum_factor=1.2, **extra)
+
+    def test_blank(self):
+        pair = self._pair()
+        self.assertAlmostEqual(pair.mean_cone_distance, 86.34, places=2)
+        self.assertAlmostEqual(pair.mean_normal_module, 4.00, delta=0.006)
+        self.assertAlmostEqual(pair.depths(2)[0], 4.00, delta=0.006)
+        self.assertAlmostEqual(pair.depths(2)[1], 4.80, delta=0.007)
+        for gear, delta, face_apex, root_apex, roll in ((1, 20.38, 11.49, 13.78, 0.348245),
+                                                        (2, 69.62, 4.27, 5.12, 0.937404)):
+            model = spiral_bevel.SpiralBevelGear(pair, gear)
+            self.assertAlmostEqual(math.degrees(model.delta), delta, places=2)
+            # Face and root cones parallel to the pitch cone: their apexes on the axis.
+            self.assertAlmostEqual(model.addendum / math.sin(model.delta), face_apex, delta=0.02)
+            self.assertAlmostEqual(model.dedendum / math.sin(model.delta), root_apex, delta=0.03)
+            self.assertAlmostEqual(math.sin(model.delta), roll, delta=1e-4)
+        tip = 190 + 2 * pair.depths(2)[0] * math.cos(math.radians(69.62))
+        self.assertAlmostEqual(tip, 192.78, delta=0.015)
+
+    def test_face_milling_cutter(self):
+        pair = self._pair(cutter_radius=76.2)
+        x, y = pair.cutter_centre()
+        self.assertAlmostEqual(x, 48.24, places=2)
+        self.assertAlmostEqual(y, 65.99, places=2)
+        self.assertAlmostEqual(math.hypot(x, y), 81.74, places=2)
+        # Blade radii at the tips of the pinion's and the ring gear's blades.
+        for gear, radii in ((1, (74.80, 77.59)), (2, (71.31, 81.09))):
+            blades = spiral_bevel.SpiralBevelGear(pair, gear).blades
+            depth = pair.depths(gear)[1] * (-1 if gear == 1 else 1)
+            tips = sorted(blade.radius + blade.slope * depth for blade in blades)
+            for value, expected in zip(tips, radii, strict=True):
+                self.assertAlmostEqual(value, expected, delta=0.01)
+
+    def test_face_hobbing_cutter_setting(self):
+        # 17 blade groups, r_c = 88.  The article's offset angle asin(m_n z_0 / (2 r_c)) with
+        # m_n = 4.00 is FGPG's construction through the rolling point (m_n = 4.0054).
+        pair = self._pair(cutting='face_hobbing', cutter_radius=88.0, blade_groups=17)
+        x, y = pair.cutter_centre()
+        self.assertAlmostEqual(x, 75.20, delta=0.06)
+        self.assertAlmostEqual(y, 87.29, delta=0.06)
+        self.assertAlmostEqual(math.hypot(x, y), 115.22, delta=0.05)
+        offset = math.asin(pair.mean_normal_module * 17 / (2 * 88.0))
+        angle = pair.spiral_angle - offset
+        self.assertAlmostEqual(x, pair.mean_cone_distance - 88.0 * math.sin(angle), places=9)
+        self.assertAlmostEqual(y, 88.0 * math.cos(angle), places=9)
 
 
 if __name__ == '__main__':

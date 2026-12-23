@@ -737,6 +737,9 @@ class GearApp(tk.Tk):
             if any(localisation.values()):
                 raise ValueError("contact localisation (crowning, bias) is for spiral bevel gears: "
                                  "give a spiral angle.")
+            if text('bevel_cutter_radius') or groups:
+                raise ValueError("the cutter radius and the blade groups are for spiral bevel gears: "
+                                 "give a spiral angle, or leave them blank for a straight bevel pair.")
             # Straight bevel gears always have tapered depth; the choice is for spiral ones.
             return BevelGearPair(**values)
         extra = {'blade_groups': int(groups)} if groups and cutting == 'face_hobbing' else {}
@@ -748,8 +751,6 @@ class GearApp(tk.Tk):
     def _run_bevel(self) -> None:
         """Run with the bevel pair on: report, drawing, preview and (on request) STEP."""
 
-        from datetime import datetime
-
         from ..core.bevel_blank import SpiralBevelPair
         from ..io import bevel_exporter
 
@@ -760,17 +761,18 @@ class GearApp(tk.Tk):
             messagebox.showerror("Input Error", f"Invalid or missing input value: {error}")
             return
         working_dir = self._working_dir()
-        kind = "spiral_bevel" if isinstance(pair, SpiralBevelPair) else "bevel"
-        stem = f"FGPG_{kind}_m{pair.module:g}_z{pair.teeth1}_z{pair.teeth2}"
-        if isinstance(pair, SpiralBevelPair):
-            stem += f"_beta{pair.spiral_angle_deg:g}"
-        base = f"{stem}_{datetime.now().strftime('%Y%m%d-%H%M%S')}"
-        suffix = 1
-        while os.path.exists(os.path.join(working_dir, base + '.txt')):
-            suffix += 1
-            base = f"{stem}_{datetime.now().strftime('%Y%m%d-%H%M%S')}_{suffix}"
+        spiral = isinstance(pair, SpiralBevelPair)
+        base = output_naming.free_basename(
+            working_dir, output_naming.timed_stem(output_naming.describe_bevel_pair(pair)))
         step = parse_flag(self.vars['step_output'].get())
         notes = []
+        if not spiral:
+            unused = [label for key, label, default in (
+                ('bevel_spiral_hand', "spiral hand", 'right'), ('bevel_depth', "tooth depth", 'uniform'),
+                ('bevel_cutting', "cutting", 'face_milling')) if (self.vars[key].get() or default) != default]
+            if unused:
+                notes.append(f"No spiral angle is given, so this is a straight bevel pair; not used: "
+                             f"{', '.join(unused)}.")
         if step and not step_exporter.available():
             step = False
             notes.append(f"STEP: no STEP file was written. {cad.INSTALL_HINT}")
@@ -795,7 +797,7 @@ class GearApp(tk.Tk):
         for key in INSPECTION_RESULTS:
             self.vars[key].set("--")
         saved = " ".join(f".{k}" for k in ('txt', 'dxf', 'png') if k in paths) + (" .step" if 'step' in paths else "")
-        self.status_var.set(f"Run: OK ({'spiral' if kind == 'spiral_bevel' else 'straight'} bevel pair). "
+        self.status_var.set(f"Run: OK ({'spiral' if spiral else 'straight'} bevel pair). "
                             f"Saved {base} ({saved} .json)")
         lines = [(f"\u26a0 {line.strip()}" if line.strip().startswith("Note:") else f"\u2139 {line}")
                  for line in report.splitlines()]

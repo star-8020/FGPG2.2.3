@@ -22,7 +22,7 @@ from .core import gear_core, inspection, model3d, segmentation
 from .core.models import (FILLET_METHODS, HELIX_HANDS, RATING_FIELDS, TOOL_ENTRIES, TOOL_MACHINES,
                           ShaperCutterParameters)
 from .io import dxf_exporter, image_exporter, step_exporter, toolpath_exporter
-from .utils import config_manager, output_naming
+from .utils import config_manager, option_checks, output_naming
 
 
 def _apply_overrides(params, overrides: dict):
@@ -195,6 +195,7 @@ def run_headless_mode(
 
     print("Running in headless mode...")
 
+    reserved = None  # (folder, base name) held by output_naming.reserve_basename
     config_data = config_manager.load_app_config()
     if step and not step_exporter.available():
         print(f"An error occurred during the headless run: {cad.INSTALL_HINT}", file=sys.stderr)
@@ -227,6 +228,7 @@ def run_headless_mode(
             base = params.shaper_cutter or ShaperCutterParameters()
             # dataclasses.replace re-runs __post_init__, so the value is validated.
             params = replace(params, shaper_cutter=replace(base, teeth=cutter_teeth))
+        option_checks.check_cylindrical(params, overrides or {}, cutter_teeth)
 
         working_dir = config_manager.resolve_working_directory(
             output_dir or config_manager.get_default_working_directory(config_data)
@@ -239,7 +241,11 @@ def run_headless_mode(
         segmentation.pair_accuracy(result)  # shape error of the splines, for the report
         analysis = result.analysis
         dims = inspection.inspect_gear_pair(params, result, pin_diameters)
-        base = name or output_naming.unique_basename(working_dir, params)
+        base = name
+        if not base:
+            base = output_naming.reserve_basename(working_dir, output_naming.timed_stem(
+                output_naming.describe_parameters(params)))
+            reserved = (working_dir, base)
 
         image_path = image_exporter.export_gear_pair_to_image(
             working_dir,
@@ -291,6 +297,8 @@ def run_headless_mode(
             dims,
         )
     except Exception as exc:  # report any failure as a non-zero exit code
+        if reserved is not None:
+            output_naming.release_basename(*reserved)
         print(f"An error occurred during the headless run: {exc}", file=sys.stderr)
         return 1
 
@@ -365,7 +373,7 @@ def run_headless_mode(
     return 0
 
 
-def run_bevel_headless(args) -> int:
+def run_bevel_headless(args, given: dict) -> int:
     """A bevel gear pair without a GUI (issue #45): report, drawing and, with ``--step``, solids.
 
     Uses ``--z1``, ``--z2``, ``--module`` (outer transverse module), ``--face-width``,
@@ -378,9 +386,10 @@ def run_bevel_headless(args) -> int:
     ``--spiral-angle`` (and ``--spiral-hand``, ``--cutter-radius`` and the contact
     localisation, ``--bevel-depth``, ``--bevel-cutting``, ``--blade-groups``) a face-milled or
     face-hobbed spiral bevel pair instead of a straight one.
-    """
 
-    from datetime import datetime
+    ``given`` holds the options given on the command line
+    (:func:`.utils.option_checks.given_options`): one that this pair would not use is an error.
+    """
 
     from .core.bevel_blank import BevelGearPair, SpiralBevelPair
     from .io import bevel_exporter
@@ -390,7 +399,9 @@ def run_bevel_headless(args) -> int:
     if args.step and not step_exporter.available():
         print(f"An error occurred during the headless run: {cad.INSTALL_HINT}", file=sys.stderr)
         return 1
+    reserved = None  # (folder, base name) held by output_naming.reserve_basename
     try:
+        option_checks.check_bevel(given, args.bevel_cutting == 'face-hobbing')
         missing = [flag for flag, value in (('--z1', args.z1), ('--z2', args.z2), ('--module', args.module),
                                             ('--face-width', args.face_width)) if value is None]
         if missing:
@@ -410,27 +421,21 @@ def run_bevel_headless(args) -> int:
                      'blade_angle_relief2': args.blade_angle_relief2,
                      'cutting': args.bevel_cutting and args.bevel_cutting.replace('-', '_'),
                      'blade_groups': args.blade_groups}
-            if args.blade_groups is not None and args.bevel_cutting != 'face-hobbing':
-                raise ValueError("--blade-groups is for face hobbing (give --bevel-cutting face-hobbing).")
             pair = SpiralBevelPair(teeth1=args.z1, teeth2=args.z2, module=args.module,
                                    face_width=args.face_width, spiral_angle_deg=args.spiral_angle, **values,
                                    **{k: v for k, v in extra.items() if v is not None})
-            stem = f"FGPG_spiral_bevel_m{pair.module:g}_z{pair.teeth1}_z{pair.teeth2}_beta{pair.spiral_angle_deg:g}"
         else:
-            if any(getattr(args, key) is not None for key in _LOCALISATION_ARGS):
-                raise ValueError("contact localisation (crowning) is for spiral bevel gears (give --spiral-angle).")
-            if args.bevel_cutting is not None or args.blade_groups is not None:
-                raise ValueError("--bevel-cutting and --blade-groups are for spiral bevel gears (give --spiral-angle).")
-            if args.bevel_depth is not None:
-                raise ValueError("--bevel-depth is for spiral bevel gears (give --spiral-angle); straight bevel "
-                                 "gears have tapered depth.")
             pair = BevelGearPair(teeth1=args.z1, teeth2=args.z2, module=args.module,
                                  face_width=args.face_width, **values)
-            stem = f"FGPG_bevel_m{pair.module:g}_z{pair.teeth1}_z{pair.teeth2}"
         config_data = config_manager.load_app_config()
         working_dir = config_manager.resolve_working_directory(
             args.output_dir or config_manager.get_default_working_directory(config_data))
-        base = args.name or f"{stem}_{datetime.now().strftime('%Y%m%d-%H%M%S')}"
+        base = args.name
+        if not base:
+            pair.validate()
+            base = output_naming.reserve_basename(
+                working_dir, output_naming.timed_stem(output_naming.describe_bevel_pair(pair)), '.txt')
+            reserved = (working_dir, base, '.txt')
         bores = (args.bore or 0.0, args.bore2 or 0.0)
         report, paths = bevel_exporter.write_bevel_pair(pair, working_dir, base, bores, step=args.step,
                                                         dxf_reference=args.dxf_reference)
@@ -440,14 +445,11 @@ def run_bevel_headless(args) -> int:
         for path in paths.get('step', []):
             print(f"Wrote {path}")
     except Exception as exc:  # report any failure as a non-zero exit code
+        if reserved is not None:
+            output_naming.release_basename(*reserved)
         print(f"An error occurred during the headless run: {exc}", file=sys.stderr)
         return 1
     return 0
-
-
-_LOCALISATION_ARGS = ('lengthwise_crowning1', 'lengthwise_crowning2', 'bevel_profile_crowning1',
-                      'bevel_profile_crowning2', 'bevel_bias1', 'bevel_bias2', 'blade_angle_relief1',
-                      'blade_angle_relief2')
 
 
 def main(argv: Optional[list[str]] = None) -> None:
@@ -696,7 +698,8 @@ def main(argv: Optional[list[str]] = None) -> None:
                              'clearance stays (d - a)*m (overrides config.json).')
     parser.add_argument('--name',
                         help='Headless: base name of the output files '
-                             '(default: gear data + time stamp, never overwrites).')
+                             '(default: gear data + time stamp, which never '
+                             'overwrites earlier files; files of a given name are replaced).')
     parser.add_argument('--pin-diameter', type=float,
                         help='Headless: pin/ball diameter [mm] for gear 1 (default: ideal pin).')
     parser.add_argument('--pin-diameter-2', type=float,
@@ -704,12 +707,14 @@ def main(argv: Optional[list[str]] = None) -> None:
 
     args = parser.parse_args(argv)
 
+    given = option_checks.given_options(parser, args)
     if args.headless and args.bevel:
-        sys.exit(run_bevel_headless(args))
-    if (args.bevel or args.shaft_angle is not None or args.spiral_angle is not None
-            or args.bevel_depth is not None or args.bevel_cutting is not None or args.blade_groups is not None
-            or any(getattr(args, key) is not None for key in _LOCALISATION_ARGS)):
-        parser.error("--bevel, --shaft-angle and --spiral-angle need --headless (and the others need --bevel).")
+        sys.exit(run_bevel_headless(args, given))
+    bevel_flags = option_checks.flags(given, option_checks.BEVEL_ONLY)
+    if args.bevel:
+        parser.error("--bevel needs --headless (in the GUI, tick the bevel gear pair in frame 1.6).")
+    if bevel_flags:
+        parser.error(f"only for bevel gears: {bevel_flags} (give --headless --bevel).")
     if args.headless:
         overrides = {'module': args.module, 'z1': args.z1, 'z2': args.z2,
                      'x1': args.x1, 'x2': args.x2, 'helix_angle': args.helix_angle,

@@ -1,0 +1,110 @@
+"""Command-line options that would have no effect are errors, not silently ignored.
+
+An option given for another kind of gear pair, or without the option it depends on
+(``--spiral-hand`` without ``--spiral-angle``), used to be ignored: the run made another
+gear than the one asked for and still ended with exit code 0.  The checks here raise
+``ValueError`` before anything is generated or written.
+
+Only options given on the command line are checked.  Values from ``config.json`` or a
+parameter file may be there without being used, as in the GUI's input fields.
+"""
+
+from __future__ import annotations
+
+import argparse
+from typing import Dict, Iterable, List, Optional
+
+from ..core.models import GearPairParameters
+
+# argparse destinations that a headless bevel run reads.
+BEVEL_COMMON = frozenset((
+    'headless', 'bevel', 'output_dir', 'name', 'module', 'z1', 'z2', 'x1', 'x2', 'face_width',
+    'pressure_angle', 'a', 'd', 'c', 'bore', 'bore2', 'step', 'dxf_reference', 'shaft_angle', 'spiral_angle'))
+# Those that only a spiral bevel pair (``--spiral-angle``) reads.
+SPIRAL_ONLY = (
+    'spiral_hand', 'cutter_radius', 'bevel_depth', 'bevel_cutting', 'blade_groups',
+    'lengthwise_crowning1', 'lengthwise_crowning2', 'bevel_profile_crowning1', 'bevel_profile_crowning2',
+    'bevel_bias1', 'bevel_bias2', 'blade_angle_relief1', 'blade_angle_relief2')
+# Those that only a bevel pair (``--bevel``) reads.
+BEVEL_ONLY = ('shaft_angle', 'spiral_angle') + SPIRAL_ONLY
+
+
+def given_options(parser: argparse.ArgumentParser, args: argparse.Namespace) -> Dict[str, str]:
+    """The options given on the command line: ``{destination: '--flag'}``, in the parser's order."""
+
+    return {action.dest: action.option_strings[0] for action in parser._actions
+            if action.option_strings and hasattr(args, action.dest)
+            and getattr(args, action.dest) != action.default}
+
+
+def flags(given: Dict[str, str], names: Iterable[str]) -> str:
+    """The flags of those ``names`` that were given, as text ('' for none)."""
+
+    return ", ".join(given[name] for name in names if name in given)
+
+
+def check_bevel(given: Dict[str, str], face_hobbing: bool) -> None:
+    """Raise ``ValueError`` for options that this bevel run would ignore."""
+
+    unused = flags(given, [name for name in given if name not in BEVEL_COMMON and name not in SPIRAL_ONLY])
+    if unused:
+        raise ValueError(f"not used by a bevel gear pair: {unused}. Leave out these options (or --bevel, "
+                         f"for a cylindrical pair).")
+    if 'spiral_angle' not in given:
+        unused = flags(given, SPIRAL_ONLY)
+        if unused:
+            raise ValueError(f"only for spiral bevel gears: {unused}. Give the mean spiral angle too, for "
+                             f"example --spiral-angle 35, or leave out these options for a straight bevel pair "
+                             f"(which always has tapered depth).")
+    elif 'blade_groups' in given and not face_hobbing:
+        raise ValueError("--blade-groups is for face hobbing (give --bevel-cutting face-hobbing).")
+
+
+def check_cylindrical(params: GearPairParameters, overrides: Dict[str, object],
+                      cutter_teeth: Optional[int] = None) -> None:
+    """Raise ``ValueError`` for direct values that this cylindrical pair does not use.
+
+    ``overrides`` are the values given directly (see ``main.run_headless_mode``), ``params``
+    the complete inputs, so that an option may depend on a value from the configuration or a
+    parameter file.  A value of 0 means "none" and is always accepted.
+    """
+
+    methods = (params.fillet_method_for('driver'), params.fillet_method_for('driven'))
+    mating = 'mating_optimized' in methods
+    chamfers = [params.tip_chamfer(gear)[0] > 0 for gear in ('driver', 'driven')]
+    hobs = [params.protuberance(gear)[0] > 0 for gear in ('driver', 'driven')]
+    rules = [
+        ({'helix_hand': '--helix-hand'}, params.helix_angle_deg, "--helix-angle"),
+        ({'herringbone_gap': '--herringbone-gap', 'herringbone_round': '--herringbone-round',
+          'herringbone_groove_depth': '--herringbone-groove-depth', 'herringbone_relief': '--herringbone-relief',
+          'herringbone_relief_length': '--herringbone-relief-length'}, params.herringbone, "--herringbone"),
+        ({'cutter_teeth': '--cutter-teeth', 'cutter_tip_radius': '--cutter-tip-radius',
+          'cutter_protuberance': '--cutter-protuberance', 'cutter_shift': '--cutter-shift',
+          'cutter_protuberance_angle': '--cutter-protuberance-angle'},
+         'shaper_trochoid' in methods, "--fillet-method shaper_trochoid"),
+        ({'mating_allowance': '--mating-allowance', 'tool_radius': '--tool-radius'}, mating,
+         "--fillet-method mating_optimized"),
+        ({'tool_neck': '--tool-neck', 'tool_scallop': '--tool-scallop', 'tool_machine': '--tool-machine',
+          'tool_entry': '--tool-entry', 'tool_holder': '--tool-holder', 'tool_length': '--tool-length'},
+         mating and params.mating_tool_radius > 0, "--fillet-method mating_optimized and --tool-radius"),
+        ({'chamfer_angle': '--tip-chamfer-angle'}, any(chamfers), "--tip-chamfer"),
+        ({'chamfer_angle2': '--tip-chamfer-angle-2'}, chamfers[1], "--tip-chamfer or --tip-chamfer-2"),
+        ({'protuberance_angle': '--protuberance-angle'}, any(hobs), "--protuberance"),
+        ({'protuberance_angle2': '--protuberance-angle-2'}, hobs[1], "--protuberance or --protuberance-2"),
+        ({'tip_relief_d': '--tip-relief-diameter'}, params.tip_relief, "--tip-relief"),
+        ({'root_relief_d': '--root-relief-diameter'}, params.root_relief, "--root-relief"),
+        ({'tip_relief_d2': '--tip-relief-diameter-2'}, params.driven_tip_relief, "--tip-relief-2"),
+        ({'root_relief_d2': '--root-relief-diameter-2'}, params.driven_root_relief, "--root-relief-2"),
+        ({'profile_crowning_d': '--profile-crowning-diameter'}, params.profile_crowning, "--profile-crowning"),
+        ({'profile_crowning_d2': '--profile-crowning-diameter-2'}, params.driven_profile_crowning,
+         "--profile-crowning-2"),
+        ({'rim_diameter': '--rim-diameter'}, params.driven.teeth < 0, "an internal gear 2 (--z2 below 0)"),
+    ]
+    values = {**overrides, 'cutter_teeth': cutter_teeth}
+    problems: List[str] = []
+    for options, used, needs in rules:
+        unused = flags({name: flag for name, flag in options.items() if values.get(name)}, options)
+        if unused and not used:
+            problems.append(f"{unused} (needs {needs})")
+    if problems:
+        raise ValueError(f"these options would have no effect: {'; '.join(problems)}.")

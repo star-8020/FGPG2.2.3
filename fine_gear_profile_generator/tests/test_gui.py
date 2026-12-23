@@ -688,6 +688,26 @@ class TestGearAppGui(unittest.TestCase):
         self.assertIn('face-hobbed, uniform depth', self.app.warning_var.get())
         self.assertIn('z_0 = 3 blade groups', self.app.warning_var.get())
 
+    def test_bevel_without_spiral_angle_names_the_unused_choices(self):
+        self._bevel_inputs()
+        self.app.vars['bevel_spiral_hand'].set('left')
+        self.app.run_calculation()
+        self.assertEqual(self.errors, [])
+        self.assertIn('this is a straight bevel pair; not used: spiral hand', self.app.warning_var.get())
+
+    def test_bevel_runs_in_the_same_second(self):
+        from fine_gear_profile_generator.utils import output_naming
+        self._bevel_inputs()
+        stem = 'FGPG_bevel_m2_z10_z30_20261223-120000'
+        with open(os.path.join(self._tmp.name, stem + '_gear1.step'), 'w') as handle:
+            handle.write('earlier solid')
+        with mock.patch.object(output_naming, 'timed_stem', return_value=stem):
+            names = []
+            for _ in range(2):
+                self.app.run_calculation()
+                names.append(self.app.last_output_base)
+        self.assertEqual(names, [stem + '_2', stem + '_3'])
+
     def test_bevel_input_errors(self):
         self._bevel_inputs(face_width='0')
         self.app.run_calculation()
@@ -697,6 +717,13 @@ class TestGearAppGui(unittest.TestCase):
         self.app.run_calculation()
         self.assertEqual(len(self.errors), 2)
         self.assertIn('spiral angle', self.errors[1])
+        # A cutter radius or blade groups without a spiral angle: no straight bevel by mistake.
+        for number, key in enumerate(('bevel_cutter_radius', 'bevel_blade_groups'), 3):
+            self._bevel_inputs(bevel_profile_crowning2='', bevel_cutter_radius='', bevel_blade_groups='')
+            self.app.vars[key].set('22')
+            self.app.run_calculation()
+            self.assertEqual(len(self.errors), number)
+            self.assertIn('spiral angle', self.errors[-1])
         self.assertFalse(self.app.run_button.instate(['disabled']))
 
     def test_input_panel_scrolls(self):
