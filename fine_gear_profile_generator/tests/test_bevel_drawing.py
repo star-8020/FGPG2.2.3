@@ -22,6 +22,8 @@ UNDERCUT = SpiralBevelPair(teeth1=8, teeth2=30, module=3, face_width=15, spiral_
 MEETING = SpiralBevelPair(teeth1=10, teeth2=40, module=3, face_width=20, spiral_angle_deg=35)
 TAPERED = SpiralBevelPair(teeth1=12, teeth2=20, module=2, face_width=6, spiral_angle_deg=35, depth="tapered",
                           lengthwise_crowning1=0.01)
+HOBBED = SpiralBevelPair(teeth1=12, teeth2=20, module=2, face_width=6, spiral_angle_deg=35, cutting="face_hobbing",
+                         blade_groups=3, lengthwise_crowning2=0.01, bias1=-0.004)
 LOCALISED = SpiralBevelPair(teeth1=12, teeth2=20, module=2, face_width=6, spiral_angle_deg=35,
                             lengthwise_crowning1=0.01, profile_crowning2=0.005, bias1=-0.004)
 
@@ -50,7 +52,7 @@ class BackConeTests(unittest.TestCase):
         # and on the back cone (R cos(theta - delta) = R_c), at heel, mean point and toe,
         # also with an undercut pinion and where gear 2's root fillets meet.
         cases = [(SPIRAL, 1), (SPIRAL, 2), (UNDERCUT, 1), (MEETING, 2), (LOCALISED, 1), (LOCALISED, 2),
-                 (TAPERED, 1), (TAPERED, 2)]
+                 (TAPERED, 1), (TAPERED, 2), (HOBBED, 1), (HOBBED, 2)]
         for pair, number in cases:
             gear = bd.DrawingGear(pair, number)
             for cone_distance in (gear.outer, gear.mean, gear.inner):

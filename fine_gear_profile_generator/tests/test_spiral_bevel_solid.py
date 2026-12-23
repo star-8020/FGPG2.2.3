@@ -204,5 +204,29 @@ class TaperedGear2SolidTests(TaperedSolidTests):
         self.assertTrue(self.gear.tapered)
 
 
+class HobbedSolidTests(SpiralBevelSolidTests):
+    """Gear 1 of a face-hobbed pair (continuous indexing, extended-epicycloid tooth lines)."""
+
+    pair, number, bore = replace(PAIR, cutting="face_hobbing", blade_groups=5), 1, BORE
+
+    def test_step_files(self):
+        self.skipTest("STEP files are tested with the plain pair.")
+
+
+class HobbedLocalisedSolidTests(SpiralBevelSolidTests):
+    """Gear 2 of a face-hobbed pair with lengthwise and profile crowning and bias."""
+
+    pair, number, bore = replace(PAIR, cutting="face_hobbing", blade_groups=3, lengthwise_crowning2=0.015,
+                                 profile_crowning2=0.01, bias2=-0.008), 2, BORE
+
+    def test_localised(self):
+        plain = sb.SpiralBevelGear(replace(self.pair, lengthwise_crowning2=0.0, profile_crowning2=0.0, bias2=0.0), 2)
+        for a, b in zip(plain.blades, self.gear.blades, strict=True):
+            self.assertGreater(np.linalg.norm(a.centre - b.centre), 1e-3)
+
+    def test_step_files(self):
+        self.skipTest("STEP files are tested with the plain pair.")
+
+
 if __name__ == '__main__':
     unittest.main()

@@ -63,6 +63,20 @@ class ContactPatternTests(unittest.TestCase):
                 self.assertAlmostEqual(contact.length_fraction, 1.0, delta=1e-9)
                 self.assertLess(max(map(abs, contact.ease_off)), 1e-9)
 
+    def test_face_hobbing(self):
+        # Exact line contact without localisation; with lengthwise crowning the pattern keeps
+        # off the ends as for face milling.
+        hobbed = replace(PAIR, cutting='face_hobbing', blade_groups=5)
+        for contact in sc.flank_contacts(hobbed, samples=SAMPLES):
+            with self.subTest(flank=contact.gear1_flank):
+                self.assertAlmostEqual(contact.length_fraction, 1.0, delta=1e-9)
+                self.assertLess(max(map(abs, contact.ease_off)), 1e-9)
+        for contact in sc.flank_contacts(replace(hobbed, lengthwise_crowning1=0.03), samples=SAMPLES):
+            with self.subTest(flank=contact.gear1_flank):
+                self.assertNotIn('toe', contact.reaches)
+                self.assertNotIn('heel', contact.reaches)
+                self.assertLess(contact.length_fraction, 0.9)
+
     def test_both_give_a_middle_pattern_and_a_motion_curve(self):
         pair = replace(PAIR, lengthwise_crowning1=0.03, profile_crowning1=0.02)
         for contact in sc.flank_contacts(pair, samples=SAMPLES):

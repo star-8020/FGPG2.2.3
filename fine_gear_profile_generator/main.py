@@ -376,7 +376,8 @@ def run_bevel_headless(args) -> int:
     cones, see ``core/bevel_drawing.py``), ``<name>.png`` and, with ``--step``,
     ``<name>.step``, ``<name>_gear1.step`` and ``<name>_gear2.step``.  With
     ``--spiral-angle`` (and ``--spiral-hand``, ``--cutter-radius`` and the contact
-    localisation) a face-milled spiral bevel pair instead of a straight one.
+    localisation, ``--bevel-depth``, ``--bevel-cutting``, ``--blade-groups``) a face-milled or
+    face-hobbed spiral bevel pair instead of a straight one.
     """
 
     from datetime import datetime
@@ -406,7 +407,11 @@ def run_bevel_headless(args) -> int:
                      'profile_crowning2': args.bevel_profile_crowning2,
                      'bias1': args.bevel_bias1, 'bias2': args.bevel_bias2, 'depth': args.bevel_depth,
                      'blade_angle_relief1': args.blade_angle_relief1,
-                     'blade_angle_relief2': args.blade_angle_relief2}
+                     'blade_angle_relief2': args.blade_angle_relief2,
+                     'cutting': args.bevel_cutting and args.bevel_cutting.replace('-', '_'),
+                     'blade_groups': args.blade_groups}
+            if args.blade_groups is not None and args.bevel_cutting != 'face-hobbing':
+                raise ValueError("--blade-groups is for face hobbing (give --bevel-cutting face-hobbing).")
             pair = SpiralBevelPair(teeth1=args.z1, teeth2=args.z2, module=args.module,
                                    face_width=args.face_width, spiral_angle_deg=args.spiral_angle, **values,
                                    **{k: v for k, v in extra.items() if v is not None})
@@ -414,6 +419,8 @@ def run_bevel_headless(args) -> int:
         else:
             if any(getattr(args, key) is not None for key in _LOCALISATION_ARGS):
                 raise ValueError("contact localisation (crowning) is for spiral bevel gears (give --spiral-angle).")
+            if args.bevel_cutting is not None or args.blade_groups is not None:
+                raise ValueError("--bevel-cutting and --blade-groups are for spiral bevel gears (give --spiral-angle).")
             if args.bevel_depth is not None:
                 raise ValueError("--bevel-depth is for spiral bevel gears (give --spiral-angle); straight bevel "
                                  "gears have tapered depth.")
@@ -586,6 +593,13 @@ def main(argv: Optional[list[str]] = None) -> None:
                         help='Headless, with --bevel --spiral-angle: tooth depth of the spiral bevel pair, uniform '
                              '(default: face and root cones parallel to the pitch cone) or tapered (through the '
                              'apex; the same flanks).')
+    parser.add_argument('--bevel-cutting', choices=('face-milling', 'face-hobbing'),
+                        help='Headless, with --bevel --spiral-angle: face milling (default: single indexing, '
+                             'circular tooth line) or face hobbing (continuous indexing, extended-epicycloid '
+                             'tooth line).')
+    parser.add_argument('--blade-groups', type=int,
+                        help='Headless, with --bevel --spiral-angle --bevel-cutting face-hobbing: number of blade '
+                             'groups z_0 of the cutter (default 5).')
     parser.add_argument('--spiral-hand', choices=('right', 'left'),
                         help='Headless, with --bevel --spiral-angle: hand of spiral of gear 1 (default right).')
     parser.add_argument('--cutter-radius', type=float,
@@ -693,7 +707,7 @@ def main(argv: Optional[list[str]] = None) -> None:
     if args.headless and args.bevel:
         sys.exit(run_bevel_headless(args))
     if (args.bevel or args.shaft_angle is not None or args.spiral_angle is not None
-            or args.bevel_depth is not None
+            or args.bevel_depth is not None or args.bevel_cutting is not None or args.blade_groups is not None
             or any(getattr(args, key) is not None for key in _LOCALISATION_ARGS)):
         parser.error("--bevel, --shaft-angle and --spiral-angle need --headless (and the others need --bevel).")
     if args.headless:
