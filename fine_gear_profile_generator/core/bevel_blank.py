@@ -300,11 +300,12 @@ def blanks(pair: BevelGearPair) -> Tuple[BevelBlank, BevelBlank]:
 
 HANDS = ("right", "left")
 DEPTHS = ("uniform", "tapered")
+CUTTINGS = ("face_milling", "face_hobbing")
 
 
 @dataclass(frozen=True)
 class SpiralBevelPair:
-    """Inputs of a face-milled spiral bevel gear pair (uniform or tapered depth).
+    """Inputs of a face-milled or face-hobbed spiral bevel gear pair (uniform or tapered depth).
 
     Attributes as :class:`BevelGearPair`, and:
         spiral_angle_deg: Mean spiral angle ``beta_m``.
@@ -369,6 +370,8 @@ class SpiralBevelPair:
     depth: str = "uniform"
     blade_angle_relief1: float = 0.0
     blade_angle_relief2: float = 0.0
+    cutting: str = "face_milling"
+    blade_groups: int = 5
 
     def as_straight(self) -> BevelGearPair:
         """The same pitch cones, sizes and depths as inputs of :class:`BevelGearPair`."""
@@ -401,6 +404,56 @@ class SpiralBevelPair:
     def cutter(self) -> float:
         return self.mean_cone_distance if self.cutter_radius is None else self.cutter_radius
 
+    @property
+    def crown_teeth(self) -> float:
+        """Number of teeth ``z_p = z_1 / sin(delta_1)`` of the generating crown gear (not a whole number)."""
+
+        return self.teeth1 / math.sin(pitch_angles(self.as_straight())[0])
+
+    @property
+    def hob_ratio(self) -> float:
+        """``k = z_0 / z_p``: turn of the crown gear per turn of the cutter in continuous
+        indexing (face hobbing); 0 for face milling."""
+
+        return self.blade_groups / self.crown_teeth if self.cutting == "face_hobbing" else 0.0
+
+    def cutter_centre(self) -> Tuple[float, float]:
+        """Cutter centre ``(x, y)`` on the crown gear's pitch plane at the mean point's cut
+        (the generating frame of :mod:`.spiral_bevel`: mean point ``M = (R_m, 0)``).
+
+        Face hobbing (FGPG's construction from the kinematics, ISO 23509-1 not checked):
+        relative to the crown gear the cutter centre turns about the apex by ``k tau`` while
+        the cutter turns by ``(1 + k) tau``, so a circle of radius ``k E / (1 + k)`` on the
+        cutter rolls on one of radius ``E / (1 + k)`` about the apex (``E`` the distance from
+        the apex to the cutter centre) and every blade point traces an extended epicycloid.
+        Its normal at the mean point passes through the rolling point ``I = C / (1 + k)``;
+        with the normal ``n`` set by ``beta_m`` and ``|C - M| = r_c``:
+        ``C = (1 + k) (M - lambda n)``, ``lambda = (k R_m sin(beta_m) + sqrt(r_c^2 -
+        (k R_m cos(beta_m))^2)) / (1 + k)``.  For ``k = 0`` (face milling) this is the centre
+        ``M - r_c n`` of the blade circle."""
+
+        k, beta, r_c, r_m = self.hob_ratio, self.spiral_angle, self.cutter, self.mean_cone_distance
+        hand = -1.0 if self.hand == "right" else 1.0
+        n = (math.sin(beta), -hand * math.cos(beta))
+        reach = r_c ** 2 - (k * r_m * math.cos(beta)) ** 2
+        if not reach > 0:
+            raise ValueError(f"Face hobbing: the cutter radius must be larger than k R_m cos(beta_m) = "
+                             f"{k * r_m * math.cos(beta):.4f} mm (got {r_c:g} mm).")
+        lam = (k * r_m * math.sin(beta) + math.sqrt(reach)) / (1 + k)
+        return (1 + k) * (r_m - lam * n[0]), (1 + k) * (-lam * n[1])
+
+    def tooth_line_curvature_radius(self) -> float:
+        """Radius of curvature of the middle of the crown gear's tooth line at the mean point:
+        ``r_c`` for face milling; for face hobbing that of the extended epicycloid traced by
+        the cutter point ``r_c`` from the centre."""
+
+        k = self.hob_ratio
+        cx, cy = self.cutter_centre()
+        yx, yy = self.mean_cone_distance - cx, -cy
+        d1 = (-k * cy - (1 + k) * yy, k * cx + (1 + k) * yx)
+        d2 = (-k ** 2 * cx - (1 + k) ** 2 * yx, -k ** 2 * cy - (1 + k) ** 2 * yy)
+        return math.hypot(*d1) ** 3 / (d1[0] * d2[1] - d1[1] * d2[0])
+
     def validate(self) -> None:
         self.as_straight().validate()
         if not 0 <= self.spiral_angle_deg < 60:
@@ -409,6 +462,12 @@ class SpiralBevelPair:
             raise ValueError(f"Hand must be 'right' or 'left' (got {self.hand!r}).")
         if self.depth not in DEPTHS:
             raise ValueError(f"Depth must be 'uniform' or 'tapered' (got {self.depth!r}).")
+        if self.cutting not in CUTTINGS:
+            raise ValueError(f"Cutting must be 'face_milling' or 'face_hobbing' (got {self.cutting!r}).")
+        if self.cutting == "face_hobbing":
+            if not (isinstance(self.blade_groups, int) and 1 <= self.blade_groups <= 50):
+                raise ValueError(f"Blade groups must be a whole number from 1 to 50 (got {self.blade_groups!r}).")
+            self.cutter_centre()
         if not self.cutter > 0.5 * self.face_width:
             raise ValueError(f"Cutter radius must be larger than half the face width (got {self.cutter:g} mm).")
         for gear in GEARS:
@@ -459,7 +518,8 @@ class SpiralBevelPair:
     def report(self) -> str:
         pair = self.as_straight()
         deg = math.degrees
-        lines = [f"Spiral bevel pair (face-milled, {self.depth} depth): beta_m = {self.spiral_angle_deg:g} deg, "
+        method = "face-hobbed" if self.cutting == "face_hobbing" else "face-milled"
+        lines = [f"Spiral bevel pair ({method}, {self.depth} depth): beta_m = {self.spiral_angle_deg:g} deg, "
                  f"gear 1 {self.hand} hand, cutter radius r_c = {self.cutter:.4f} mm, "
                  f"m_mn = {self.mean_normal_module:.4f} mm"]
         for gear, delta in zip(GEARS, pitch_angles(pair), strict=True):
@@ -469,6 +529,14 @@ class SpiralBevelPair:
                          f"s_mn = {self.tooth_thickness(gear):.4f} mm")
         lines.append(f"  R_e = {self.outer_cone_distance:.4f} mm, R_m = {self.mean_cone_distance:.4f} mm, "
                      f"b = {self.face_width:.4f} mm")
+        if self.cutting == "face_hobbing":
+            k = self.hob_ratio
+            e = math.hypot(*self.cutter_centre())
+            lines.append(f"  Face hobbing (continuous indexing, extended-epicycloid tooth line): z_0 = {self.blade_groups} "
+                         f"blade groups, crown gear z_p = {self.crown_teeth:.4f}, k = z_0/z_p = {k:.6f}, "
+                         f"cutter centre at E = {e:.4f} mm from the apex, rolling circles {e / (1 + k):.4f} mm "
+                         f"(crown gear) and {k * e / (1 + k):.4f} mm (cutter), tooth line radius of curvature "
+                         f"at the mean point {self.tooth_line_curvature_radius():.4f} mm")
         if self.depth == "tapered":
             r_m = self.mean_cone_distance
             angles = ", ".join(

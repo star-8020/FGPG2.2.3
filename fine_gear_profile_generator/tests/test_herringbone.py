@@ -524,7 +524,9 @@ class HerringboneSolidTests(unittest.TestCase):
             report = self.validation.check_shape(self.validation.read_step(paths[0]))
             self.assertTrue(report.valid)
             self.assertEqual(report.solids, 2)
-            volume = sum(self._volume(s) for s in self.solids["round"].values())
+            # Name the gears: the solids are built lazily, so .values() holds only those
+            # that earlier tests on this worker happened to build.
+            volume = sum(self._volume(self.solids["round"][g]) for g in self.solid.GEAR_TYPES)
             self.assertAlmostEqual(report.volume / volume, 1.0, delta=1e-6)
             shape = self.validation.read_step(paths[1])
             single = self.validation.check_shape(shape)

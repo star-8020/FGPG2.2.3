@@ -678,6 +678,16 @@ class TestGearAppGui(unittest.TestCase):
         self.assertIn('Gear 2 blade angles changed by:', self.app.warning_var.get())
         self.assertIn('Contact pattern (rigid, nominal positions', self.app.warning_var.get())
 
+    def test_bevel_face_hobbing(self):
+        self.assertEqual(self.app.vars['bevel_cutting'].get(), 'face_milling')
+        self._bevel_inputs(teeth_number_z='12', teeth_number_z2='20', face_width='6', bevel_spiral_angle='35',
+                           bevel_blade_groups='3')
+        self.app.vars['bevel_cutting'].set('face_hobbing')
+        self.app.run_calculation()
+        self.assertEqual(self.errors, [])
+        self.assertIn('face-hobbed, uniform depth', self.app.warning_var.get())
+        self.assertIn('z_0 = 3 blade groups', self.app.warning_var.get())
+
     def test_bevel_input_errors(self):
         self._bevel_inputs(face_width='0')
         self.app.run_calculation()
