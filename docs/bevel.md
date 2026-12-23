@@ -326,10 +326,36 @@ the swept surface, not the profile's own normal. With k = 0 it is the face-milli
 tooth line's normal at the mean point passes through the rolling point I = C / (1 + k). With the
 normal n set by β_m and |C − M| = r_c: C = (1 + k)(M − λ n),
 λ = (k R_m sin β_m + √(r_c² − (k R_m cos β_m)²)) / (1 + k); k = 0 gives the face-milling centre
-M − r_c n. Both blades cut the slot at the mean point on that normal, half the slot width either
-side of M (the face-milling layout of concentric blades, with the rolling point in place of the
-cutter centre); each blade point is a fixed point of one cutter, so one cutter holds both. The
-report gives z_0, z_p, k, E, both rolling circles and the tooth line's radius of curvature at the
+M − r_c n. This is the same cutter centre as in Stadtfeld's worked example (below), where the
+vector from the cutter centre to the mean point leans by the blade offset angle
+δ_W = asin(m_n z_0 / (2 r_c)) from the tooth line's normal (checked to 1e-12).
+
+**Blades: equally spaced, as in Stadtfeld's worked example.** The inner and outer blades have the
+same radius r_c at the pitch plane, their planes the same offset r_c sin δ_W from the cutter axis,
+and the outer blades follow the inner ones at half a blade group, a cutter phase of 180° / z_0
+(H. J. Stadtfeld, *Development of a Face-Hobbed Spiral Bevel Gearset*, Gear Technology,
+September/October 2015; see [REFERENCES.md](REFERENCES.md)). A cutter phase φ turns the swept
+surface about the apex by −k φ, so the two flanks are the same surface turned by half a crown
+pitch: crown tooth and space each take half the pitch at every radius, and so does the gear's
+tooth on the pitch cone (checked to 1e-11 rad). That is the article's "correct tooth thickness
+(except the backlash)" for zero profile shift and thickness modification. The tooth thickness
+grows in proportion to the cone distance, as on a straight bevel gear. At the mean point the
+crown tooth is then 0.1 µm wider (normal) than FGPG's s_mn = π m_mn / 2 (13/35 and 15/41).
+
+**Profile shift, thickness modification and backlash (FGPG's reading).** The article has none of
+these; its blade point radii carry a term ±SPLF/4 that its excerpt does not explain. FGPG moves
+both blades along their planes (normal to the tooth line at the mean point) by half the change of
+the slot width each: the crown tooth of gear 1 by m_mn (2 x tan α_n + x_s) in all, gear 2's
+blades, as before, by (s_mn1 + s_mn2 − π m_mn)/2 each into gear 1's crown space. The tooth then
+changes by that amount on the pitch plane at the mean point (flank shift checked to 1e-6 mm), and
+by nearly as much along the face (the planes turn with the cutter). The thickness grows with R
+also then, not uniformly.
+
+Until this change FGPG placed both blades on the tooth line's normal at the mean point, half the
+slot width either side of M; the tooth was the same at the mean point and differed toward the ends
+(table under *Comparison with published worked examples*, item 2).
+
+The report gives z_0, z_p, k, E, both rolling circles and the tooth line's radius of curvature at the
 mean point (15/41, m 4, β_m 35°, r_c = R_m = 74.82 mm, z_0 = 5: k = 0.1145, E = 75.25 mm,
 radius of curvature 68.44 mm instead of 74.82 mm).
 
@@ -343,9 +369,10 @@ brute-force sweep of the crown tooth, tested only by where each point lies in it
 at toe and heel. Each flank crosses the pitch cone at the angle the crown tooth line crosses that
 radius (1e-7 rad), and the tooth's arc on the pitch cone equals the crown gear's space (1e-12).
 
-**Effects.** The slot is no longer equally wide along the face: 15/41 gear 1's pitch-cone
-thickness 3.93 / 5.38 / 6.71 mm at toe, mean point and heel (face milling 3.86 / 5.38 / 6.78),
-and gear 2 keeps a bottom land of 0.09 mm at the toe (face milling: the fillets meet).
+**Effects.** Both members' teeth grow with the cone distance: 15/41, both gears, pitch-cone
+thickness 4.48 / 5.38 / 6.28 mm at toe, mean point and heel (face milling: gear 1 3.86 / 5.38 /
+6.78, gear 2 the reverse), and both keep a bottom land at the toe (gear 1 0.56 mm, gear 2
+0.65 mm; face milling: gear 2's fillets meet).
 
 **Contact localisation.** Profile crowning, blade angle change and bias work on the blade
 profile as for face milling (the bias offset grows with τ in place of the angle about the cutter
@@ -477,7 +504,7 @@ a face-milled and a face-hobbed pair through by hand. Agreement "to print" means
 | KHK 4.20 and 5.7, Gleason spiral, m 3, 20/40, β_m 35° | root angles; thickness 5.6722 / 3.7526 mm | to print after converting heel, transverse to mean, normal (R_m/R_e, cos β_m); tapered depth |
 | Stadtfeld, face-milled, 13/35, β_m 30°, r_c 76.2 | R_m 86.34, m_n 4.00, depths, pitch angles, face and root apexes, ring gear diameter 192.78, cutter centre (48.24, 65.99), blade tip radii 74.80 / 77.59 / 71.31 / 81.09 | within the rounding of the article (it goes on with m_n = 4.00, exactly 4.0054): 0.01 mm, face and root apexes 0.03 mm |
 | Stadtfeld, face-hobbed, r_c 88, 17 blade groups | cutter centre (75.20, 87.29), radial distance 115.22 | 0.05 mm, the same rounding; the article's offset angle asin(m_n z_0 / (2 r_c)) and FGPG's rolling-point construction are the same formula |
-| same | blade layout | **differs by convention**, see 2 below |
+| same | blades: phase 10.59° (180°/17), offset 34.00, normal radius 81.17, point radii 82.92 / 79.42 for both members | phase exact; lengths within 0.05 mm (the article's m_n = 4.00); FGPG follows this layout, see 2 below |
 
 So confirmed by an independent source: the pitch cones, uniform depth with face and root cones
 parallel to the pitch cone, the sizes at the heel (straight) and at the mean point (spiral), the
@@ -485,7 +512,7 @@ definition of the thickness, β_m set on the crown gear's tooth line at R_m, and
 of both cutting methods. The examples say nothing about the slot width limits at the toe or the
 root fillets.
 
-Two conventions differ. Both FGPG shapes are exactly conjugate; the published ones would be too.
+Two conventions differed. FGPG now follows the second; both FGPG shapes are exactly conjugate.
 
 1. **Tip cone of tapered teeth.** Gleason's (KHK 4.16 and 4.20) runs parallel to the mate's root
    cone, δ_a1 = δ_1 + θ_f2, so the clearance is the same along the face. FGPG's runs through the
@@ -493,19 +520,20 @@ Two conventions differ. Both FGPG shapes are exactly conjugate; the published on
    4.16: δ_a 30.487° and 65.594° against FGPG's 30.007° and 65.113° (0.48° each); at the toe FGPG's
    tips are 0.17 mm (pinion) and 0.08 mm (gear) higher and the clearance is 0.38 mm instead of
    0.56 mm. No difference at the heel, and none on the flanks or in the root.
-2. **Blades of a face-hobbing cutter.** In the article the inner and outer blades have the same
-   radius at the pitch plane and follow one another at half a blade group (180°/z_0). Their two
-   paths are then the same epicycloid turned by half a crown pitch, so slot and tooth are equally
-   wide in angle at every cone distance: the tooth grows in proportion to R. FGPG places the two
-   blades at one point of the cutter, half the slot width either side of the mean point, as in
-   face milling. The tooth is the same at the mean point and differs toward the ends. Thickness on
-   the pitch cone for the article's pair:
+2. **Blades of a face-hobbing cutter (now as in the article).** In the article the inner and outer
+   blades have the same radius at the pitch plane and follow one another at half a blade group
+   (180°/z_0). Their two paths are then the same epicycloid turned by half a crown pitch, so slot
+   and tooth are equally wide in angle at every cone distance: the tooth grows in proportion to R.
+   FGPG used to place the two blades at one point of the cutter, half the slot width either side of
+   the mean point, as in face milling; on the user's decision it now uses the article's layout (see
+   *Face hobbing* above). Thickness on the pitch cone for the article's pair (FGPG's calculation;
+   the article prints no thickness):
 
    | mm | toe | mean | heel |
    |---|---:|---:|---:|
-   | equally spaced blades, both gears | 6.003 | 7.265 | 8.527 |
-   | FGPG, pinion | 5.378 | 7.264 | 8.923 |
-   | FGPG, ring gear | 6.628 | 7.266 | 8.131 |
+   | equally spaced blades (FGPG now), both gears | 6.003 | 7.265 | 8.527 |
+   | FGPG before, pinion | 5.378 | 7.264 | 8.923 |
+   | FGPG before, ring gear | 6.628 | 7.266 | 8.131 |
 
 ## Next steps
 
@@ -514,7 +542,6 @@ Two conventions differ. Both FGPG shapes are exactly conjugate; the published on
 2a. Hypoid gears (offset axes); face hobbing with blades whose cutting plane is set otherwise
     (blade offset angle as an input).
 3. Align with ISO 23509-1 once its text is available (depth types, β_m, slot width). Possible before
-   that, from the published examples above: a tip cone parallel to the mate's root cone, and
-   equally spaced blades for face hobbing.
+   that, from the published examples above: a tip cone parallel to the mate's root cone.
 4. Machining-centre mode (issue #41) on bevel teeth: postponed (an exact model can go to
    commercial CAM).

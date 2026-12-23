@@ -23,8 +23,10 @@ Sources:
   Tables 5.5 and 5.7 (tooth thickness of the Gleason pairs).
 * H. J. Stadtfeld, *Development of a Face-Milled Spiral Bevel Gearset* and
   *Development of a Face-Hobbed Spiral Bevel Gearset*, Gear Technology, August
-  and September 2015: pairs of uniform depth worked through by hand.
-  docs/bevel.md compares the conventions.
+  and September/October 2015 (excerpts from chapter 2 of his book *Gleason
+  Bevel Gear Technology*): pairs of uniform depth worked through by hand.
+  FGPG's face-hobbing blades follow the second article (equally spaced inner
+  and outer blades).  docs/bevel.md compares the conventions.
 
 Sign convention: KHK and AGMA give the profile shift of an internal gear with
 the opposite sign to FGPG.  FGPG follows ISO 21771 (negative tooth number for
@@ -43,6 +45,7 @@ import numpy as np
 
 from fine_gear_profile_generator.core import gear_core, gear_math, geometry_generator
 from fine_gear_profile_generator.core import bevel, bevel_blank, spiral_bevel
+from fine_gear_profile_generator.core.bevel import rot_z
 from fine_gear_profile_generator.core.models import (
     Arc,
     GearPairParameters,
@@ -438,6 +441,46 @@ class TestStadtfeldSpiralBevelPairs(unittest.TestCase):
         angle = pair.spiral_angle - offset
         self.assertAlmostEqual(x, pair.mean_cone_distance - 88.0 * math.sin(angle), places=9)
         self.assertAlmostEqual(y, 88.0 * math.cos(angle), places=9)
+
+    def test_face_hobbing_blades(self):
+        # The article's cutter: blade offset r_c sin(delta_W) = 34.00 from the cutter centre,
+        # normal radius R_N = r_c cos(delta_W) = 81.17, blade point radii (in the blade plane,
+        # from the foot of the offset) R_N +/- h_f tan(alpha) = 82.92 (inside) and 79.42
+        # (outside) for both members, and the outside blades a phase of 180 deg / 17 = 10.59 deg
+        # after the inside ones.  The article goes on with m_n = 4.00 (FGPG 4.0054).
+        pair = self._pair(cutting='face_hobbing', cutter_radius=88.0, blade_groups=17)
+        k = pair.hob_ratio
+        for gear in (1, 2):
+            model = spiral_bevel.SpiralBevelGear(pair, gear)
+            tips = []
+            for blade in model.blades:
+                foot = -float(blade.base @ blade.normal)  # rho of the foot of the offset
+                offset = abs(float(blade.base[0] * blade.normal[1] - blade.base[1] * blade.normal[0]))
+                self.assertAlmostEqual(offset, 34.00, delta=0.05)
+                self.assertAlmostEqual(blade.radius - foot, 81.17, delta=0.03)
+                tips.append(blade.radius + blade.slope * blade.tip - foot)
+            self.assertEqual(len(tips), 2)
+            for value, expected in zip(sorted(tips), (79.42, 82.92), strict=True):
+                self.assertAlmostEqual(value, expected, delta=0.03)
+        inner, outer = spiral_bevel.SpiralBevelGear(pair, 1).blades
+        phase = math.pi / 17
+        self.assertAlmostEqual(math.degrees(phase), 10.59, places=2)
+        turned = [spiral_bevel.HobbedBlade(inner.centre[:2], inner.radius, inner.slope, inner.material, inner.tip,
+                                           inner.edge, inner.near, ratio=k,
+                                           normal=tuple(rot_z(sign * phase)[:2, :2] @ inner.normal),
+                                           base=tuple(rot_z(sign * phase)[:2, :2] @ inner.base))
+                  for sign in (1, -1)]
+        taus = np.linspace(-0.2, 0.2, 5)
+        self.assertTrue(any(np.allclose(t.tooth_line(taus), outer.tooth_line(taus + sign * phase), atol=1e-10)
+                            for t, sign in zip(turned, (1, -1), strict=True)))
+        # "The correct tooth thickness (except the backlash)" without profile shift: half the
+        # pitch at every cone distance (FGPG's calculation; the article prints no thickness).
+        for gear in (1, 2):
+            model = spiral_bevel.SpiralBevelGear(pair, gear)
+            for radius, expected in ((pair.outer_cone_distance - 30, 6.003), (pair.mean_cone_distance, 7.265),
+                                     (pair.outer_cone_distance, 8.527)):
+                lo, hi = model.section(radius).half_widths(model.delta)
+                self.assertAlmostEqual((hi - lo) * radius * math.sin(model.delta), expected, delta=5e-4)
 
 
 if __name__ == '__main__':
