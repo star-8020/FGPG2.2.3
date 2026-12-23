@@ -38,6 +38,12 @@ def spiral_report(pair: SpiralBevelPair) -> str:
         if meet:
             lines.append(f"  Note: gear {number} has no bottom land at the {', '.join(meet)}: the slot is "
                          f"narrower than the two edge rounds, and its root fillets meet above the root cone.")
+    turned = [g for g in (1, 2) if pair.blade_angle_relief(g)]
+    for number in turned:
+        gear = spiral_bevel.SpiralBevelGear(pair, number)
+        changes = ", ".join(f"{gear.side(b)} flank {d:+.4f} deg"
+                            for b, d in zip(gear.blades, gear.blade_angle_changes(), strict=True))
+        lines.append(f"  Gear {number} blade angles changed by: {changes} (blade to cutter axis)")
     if spiral_bevel_contact.localised(pair):
         lines.append(spiral_bevel_contact.report(pair))
     return "\n".join(lines)

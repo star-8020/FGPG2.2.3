@@ -44,6 +44,25 @@ class ContactPatternTests(unittest.TestCase):
                 self.assertLess(contact.height_fraction, 0.8)
                 self.assertGreater(contact.length_fraction, 0.99)
 
+    def test_blade_angle_change_moves_the_pattern_in_height(self):
+        # Relief at gear 1's tip (positive) moves the contact toward its root, at its root
+        # toward its tip.
+        for relief, toward in ((0.02, 'root'), (-0.02, 'tip')):
+            pair = replace(PAIR, blade_angle_relief1=relief, lengthwise_crowning1=0.03)
+            self.assertTrue(sc.localised(pair))
+            for contact in sc.flank_contacts(pair, samples=SAMPLES):
+                with self.subTest(relief=relief, flank=contact.gear1_flank):
+                    self.assertIn(toward, contact.reaches)
+                    self.assertGreater(contact.centre[1] * (1 if toward == 'tip' else -1), 1.0)
+
+    def test_tapered_depth_keeps_line_contact(self):
+        pair = replace(PAIR, depth='tapered')
+        self.assertFalse(sc.localised(pair))
+        for contact in sc.flank_contacts(pair, samples=SAMPLES):
+            with self.subTest(flank=contact.gear1_flank):
+                self.assertAlmostEqual(contact.length_fraction, 1.0, delta=1e-9)
+                self.assertLess(max(map(abs, contact.ease_off)), 1e-9)
+
     def test_both_give_a_middle_pattern_and_a_motion_curve(self):
         pair = replace(PAIR, lengthwise_crowning1=0.03, profile_crowning1=0.02)
         for contact in sc.flank_contacts(pair, samples=SAMPLES):

@@ -404,7 +404,9 @@ def run_bevel_headless(args) -> int:
                      'lengthwise_crowning2': args.lengthwise_crowning2,
                      'profile_crowning1': args.bevel_profile_crowning1,
                      'profile_crowning2': args.bevel_profile_crowning2,
-                     'bias1': args.bevel_bias1, 'bias2': args.bevel_bias2}
+                     'bias1': args.bevel_bias1, 'bias2': args.bevel_bias2, 'depth': args.bevel_depth,
+                     'blade_angle_relief1': args.blade_angle_relief1,
+                     'blade_angle_relief2': args.blade_angle_relief2}
             pair = SpiralBevelPair(teeth1=args.z1, teeth2=args.z2, module=args.module,
                                    face_width=args.face_width, spiral_angle_deg=args.spiral_angle, **values,
                                    **{k: v for k, v in extra.items() if v is not None})
@@ -412,6 +414,9 @@ def run_bevel_headless(args) -> int:
         else:
             if any(getattr(args, key) is not None for key in _LOCALISATION_ARGS):
                 raise ValueError("contact localisation (crowning) is for spiral bevel gears (give --spiral-angle).")
+            if args.bevel_depth is not None:
+                raise ValueError("--bevel-depth is for spiral bevel gears (give --spiral-angle); straight bevel "
+                                 "gears have tapered depth.")
             pair = BevelGearPair(teeth1=args.z1, teeth2=args.z2, module=args.module,
                                  face_width=args.face_width, **values)
             stem = f"FGPG_bevel_m{pair.module:g}_z{pair.teeth1}_z{pair.teeth2}"
@@ -434,7 +439,8 @@ def run_bevel_headless(args) -> int:
 
 
 _LOCALISATION_ARGS = ('lengthwise_crowning1', 'lengthwise_crowning2', 'bevel_profile_crowning1',
-                      'bevel_profile_crowning2', 'bevel_bias1', 'bevel_bias2')
+                      'bevel_profile_crowning2', 'bevel_bias1', 'bevel_bias2', 'blade_angle_relief1',
+                      'blade_angle_relief2')
 
 
 def main(argv: Optional[list[str]] = None) -> None:
@@ -575,7 +581,11 @@ def main(argv: Optional[list[str]] = None) -> None:
                         help='Headless, with --bevel: shaft angle Sigma [deg] (default 90).')
     parser.add_argument('--spiral-angle', type=float,
                         help='Headless, with --bevel: mean spiral angle beta_m [deg]; makes a face-milled '
-                             'spiral bevel pair (uniform depth) instead of a straight one.')
+                             'spiral bevel pair instead of a straight one.')
+    parser.add_argument('--bevel-depth', choices=('uniform', 'tapered'),
+                        help='Headless, with --bevel --spiral-angle: tooth depth of the spiral bevel pair, uniform '
+                             '(default: face and root cones parallel to the pitch cone) or tapered (through the '
+                             'apex; the same flanks).')
     parser.add_argument('--spiral-hand', choices=('right', 'left'),
                         help='Headless, with --bevel --spiral-angle: hand of spiral of gear 1 (default right).')
     parser.add_argument('--cutter-radius', type=float,
@@ -595,6 +605,12 @@ def main(argv: Optional[list[str]] = None) -> None:
         parser.add_argument(flag, dest=dest, type=float,
                             help=f'Headless, with --bevel --spiral-angle: bias (flank twist) of gear {gear} [mm], '
                                  'relief at heel tip and toe root, added at heel root and toe tip (default 0).')
+    for flag, dest, gear in (('--blade-angle-relief', 'blade_angle_relief1', 1),
+                             ('--blade-angle-relief-2', 'blade_angle_relief2', 2)):
+        parser.add_argument(flag, dest=dest, type=float,
+                            help=f'Headless, with --bevel --spiral-angle: blade angle change of gear {gear} [mm], '
+                                 'relief at its tip on the mean sphere (negative: at its root), about as much '
+                                 'added on the other side of the pitch cone (default 0).')
     parser.add_argument('--pressure-angle', type=float,
                         help='Headless: pressure angle alpha [deg] (normal for helical gears).')
     parser.add_argument('--backlash', type=float, help='Headless: backlash factor b.')
@@ -677,6 +693,7 @@ def main(argv: Optional[list[str]] = None) -> None:
     if args.headless and args.bevel:
         sys.exit(run_bevel_headless(args))
     if (args.bevel or args.shaft_angle is not None or args.spiral_angle is not None
+            or args.bevel_depth is not None
             or any(getattr(args, key) is not None for key in _LOCALISATION_ARGS)):
         parser.error("--bevel, --shaft-angle and --spiral-angle need --headless (and the others need --bevel).")
     if args.headless:

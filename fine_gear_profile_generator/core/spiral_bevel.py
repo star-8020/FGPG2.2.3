@@ -44,7 +44,7 @@ tooth line).
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Callable, List, Optional, Tuple
 
 import numpy as np
@@ -233,7 +233,13 @@ class SpiralBevelGear:
         self.pair, self.gear = pair, gear
         self.teeth = pair.teeth1 if gear == 1 else pair.teeth2
         self.delta = pitch_angles(pair.as_straight())[gear - 1]
+        # Addendum and dedendum at the mean cone distance; with tapered depth the face and
+        # root cones run through the apex at these angles (see :meth:`addendum_at`).
         self.addendum, self.dedendum = pair.depths(gear)
+        self.tapered = pair.depth == "tapered"
+        self.addendum_angle = math.atan2(self.addendum, pair.mean_cone_distance)
+        self.dedendum_angle = math.atan2(self.dedendum, pair.mean_cone_distance)
+        self._blades_by_radius = {}
         crown_teeth = pair.teeth1 / math.sin(pitch_angles(pair.as_straight())[0])
         self.crown_pitch = 2 * math.pi / crown_teeth
         sd, cd = math.sin(self.delta), math.cos(self.delta)
@@ -264,22 +270,67 @@ class SpiralBevelGear:
         m_mn = p.mean_normal_module
         edge = p.edge_radius_factor * m_mn
         width_1 = math.pi * m_mn - p.tooth_thickness(1)
+        # The crown tooth's tip cuts the root cone: a plane at the dedendum below the pitch
+        # plane (uniform depth), or, with tapered depth, the cone through the apex at the
+        # dedendum angle, which a sphere of radius R meets at R sin(theta_f) (blades_at).
+        depth = self._tip_depth(p.mean_cone_distance)
         if self.gear == 1:
-            tip = -self.dedendum
+            tip = -depth
             blades = [Blade(centre, r_c - width_1 / 2, -slope, 1, tip, edge, 0.0),
                       Blade(centre, r_c + width_1 / 2, slope, -1, tip, edge, 0.0)]
         else:
             narrow = (p.tooth_thickness(1) + p.tooth_thickness(2) - math.pi * m_mn) / 2
-            tip = self.dedendum
+            tip = depth
             blades = [Blade(centre, r_c + width_1 / 2 + narrow, slope, 1, tip, edge, 0.0),
                       Blade(next_centre, r_c - width_1 / 2 - narrow, -slope, -1, tip, edge, neighbour)]
         return [self._crowned(blade) for blade in blades]
 
+    def _tip_depth(self, radius: float) -> float:
+        """How far the crown tooth's tip lies from the pitch plane on the sphere ``radius``."""
+
+        return radius * math.sin(self.dedendum_angle) if self.tapered else self.dedendum
+
+    def blades_at(self, radius: float) -> List[Blade]:
+        """The crown tooth's blades as they cut on the sphere ``radius``.
+
+        With uniform depth these are :attr:`blades`.  With tapered depth the flanks are the
+        same, and the tip (with the edge round between flank and tip) lies at
+        ``R sin(theta_f)`` from the pitch plane: on every sphere the crown tooth is a
+        uniform-depth tooth with its tip there.  Stacked over the spheres, the tips form the
+        cone through the apex that generates the root cone, and the rounds a surface that
+        meets flank and tip tangentially (each sphere's round touches them on that sphere,
+        and the curves where they meet lie on both)."""
+
+        if not self.tapered:
+            return self.blades
+        key = float(radius)
+        blades = self._blades_by_radius.get(key)
+        if blades is None:
+            depth = self._tip_depth(key)
+            blades = [replace(b, tip=math.copysign(depth, b.tip)) for b in self.blades]
+            if len(self._blades_by_radius) > 512:
+                self._blades_by_radius.clear()
+            self._blades_by_radius[key] = blades
+        return blades
+
+    def addendum_at(self, radius: float) -> float:
+        """Addendum at the cone distance ``radius``, square to the pitch cone: ``h_a`` (uniform
+        depth) or ``R tan(theta_a)`` (tapered depth)."""
+
+        return radius * math.tan(self.addendum_angle) if self.tapered else self.addendum
+
+    def dedendum_at(self, radius: float) -> float:
+        return radius * math.tan(self.dedendum_angle) if self.tapered else self.dedendum
+
     def _crowned(self, blade: Blade) -> Blade:
-        """``blade`` with the pair's contact localisation for this gear: profile crowning,
-        lengthwise crowning and bias, in that order (0 leaves the blade as it is)."""
+        """``blade`` with the pair's contact localisation for this gear: blade angle change,
+        profile crowning, lengthwise crowning and bias, in that order (0 leaves the blade as
+        it is)."""
 
         p = self.pair
+        relief = p.blade_angle_relief(self.gear)
+        if relief:
+            blade = self._turned(blade, relief)
         profile = p.profile_crowning(self.gear)
         if profile:
             # The arc leaves the straight blade by C (normal) at the blade point that cuts the
@@ -295,6 +346,25 @@ class SpiralBevelGear:
         if bias:
             blade = self._twisted(blade, bias)
         return blade
+
+    def _turned(self, blade: Blade, relief: float) -> Blade:
+        """``blade`` turned about its point on the pitch plane (a blade angle change) so that the
+        crown tooth grows by ``relief`` (normal to the flank) at the blade point that cuts the
+        gear's tip on the mean sphere, and shrinks as much as far the other side of the pitch
+        plane: the gear's flank is relieved at the tip (``relief`` > 0) or at the root."""
+
+        height = -math.copysign(1.0, blade.tip) * self._tip_reach(blade) / math.sqrt(1 + blade.slope ** 2)
+        # Growth of the crown tooth means moving the flank away from its material.
+        offset = -blade.material * relief / math.cos(self.pair.as_straight().pressure_angle)
+        return replace(blade, slope=blade.slope + offset / height)
+
+    def blade_angle_changes(self) -> List[float]:
+        """Change of each blade's angle (deg) from the blade angle change input: the angle of
+        the blade to the cutter axis, larger when positive."""
+
+        plain = SpiralBevelGear(replace(self.pair, **{f"blade_angle_relief{self.gear}": 0.0}), self.gear)
+        return [math.degrees(math.atan(abs(b.slope)) - math.atan(abs(a.slope)))
+                for a, b in zip(plain.blades, self.blades, strict=True)]
 
     def _pitch_point(self, blade: Blade) -> np.ndarray:
         """Crown-frame point of ``blade`` on the pitch plane at the mean cone distance."""
@@ -408,11 +478,16 @@ class SpiralBevelGear:
 
     # Cones of the blank ------------------------------------------------------------------
     def root_polar(self, radius: float) -> float:
-        """Polar angle of the root cone (parallel to the pitch cone, ``h_f`` inside) at ``radius``."""
+        """Polar angle of the root cone at ``radius``: parallel to the pitch cone, ``h_f`` inside
+        (uniform depth), or through the apex at the dedendum angle (tapered depth)."""
 
+        if self.tapered:
+            return self.delta - self.dedendum_angle
         return self.delta - math.asin(self.dedendum / radius)
 
     def face_polar(self, radius: float) -> float:
+        if self.tapered:
+            return self.delta + self.addendum_angle
         return self.delta + math.asin(self.addendum / radius)
 
     def section(self, radius: float) -> "SphereSection":
@@ -446,7 +521,7 @@ class SphereSection:
         self.gear, self.radius = gear, radius
         self.root = gear.root_polar(radius)
         self.tip = gear.face_polar(radius)
-        sides = [self._side(blade) for blade in gear.blades]
+        sides = [self._side(blade) for blade in gear.blades_at(radius)]
         # Each blade bounds the tooth space cut by the crown tooth at roll 0; the one at
         # larger azimuth is the lower flank of the tooth above that space.
         at = [self.azimuth(s, gear.delta) for s in sides]
@@ -505,7 +580,8 @@ class SphereSection:
                              f"{self.radius:.4f} mm.")
         if not polar(start) < self.tip:
             raise ValueError(f"Gear {self.gear.gear}: the root fillet reaches the tip at {self.radius:.4f} mm.")
-        step = -math.copysign(1.0, blade.tip) * 0.25 * (self.gear.addendum + self.gear.dedendum)
+        step = -math.copysign(1.0, blade.tip) * 0.25 * (self.gear.addendum_at(self.radius)
+                                                          + self.gear.dedendum_at(self.radius))
         end = start + step
         for _ in range(40):
             if polar(end) >= self.tip:
