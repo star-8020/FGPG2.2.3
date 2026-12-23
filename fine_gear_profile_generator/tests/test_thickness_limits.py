@@ -171,10 +171,11 @@ class TestHeadlessOptions(unittest.TestCase):
 
     def test_gear_input_options(self):
         overrides = {'pressure_angle': 22.5, 'backlash': 0.03, 'a': 1.1, 'd': 1.3, 'c': 0.25,
-                     'e': 0.05, 'mating_allowance': 0.08, 'fillet_method_2': 'shaper_trochoid',
+                     'e': 0.05, 'mating_allowance': 0.02, 'fillet_method_2': 'shaper_trochoid',
                      'cutter_tip_radius': 0.2, 'cutter_protuberance': 0.01, 'cutter_shift': 0.1}
         with tempfile.TemporaryDirectory() as tmp:
-            code, out = run(tmp, overrides=overrides)
+            # Gear 1 uses the mating allowance, gear 2 the cutter values.
+            code, out = run(tmp, fillet_method='mating_optimized', overrides=overrides)
             self.assertEqual(code, 0, out)
             inputs = record(tmp)["inputs"]
         self.assertEqual(inputs["pressure_angle_alpha"], 22.5)
@@ -183,7 +184,7 @@ class TestHeadlessOptions(unittest.TestCase):
         self.assertEqual(inputs["dedendum_factor_d"], 1.3)
         self.assertEqual(inputs["hob_edge_radius_c"], 0.25)
         self.assertEqual(inputs["tooth_edge_radius_e"], 0.05)
-        self.assertEqual(inputs["mating_allowance"], 0.08)
+        self.assertEqual(inputs["mating_allowance"], 0.02)
         self.assertEqual(inputs["root_fillet_method_2"], "shaper_trochoid")
         self.assertEqual(inputs["shaper_tip_radius_factor"], 0.2)
         self.assertEqual(inputs["shaper_protuberance_factor"], 0.01)

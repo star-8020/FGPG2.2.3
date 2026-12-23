@@ -11,12 +11,15 @@ import json
 import os
 import re
 from datetime import datetime
-from typing import Dict, Iterable, Optional, Sequence
+from typing import Dict, Iterable, Optional, Sequence, Union
 
+from ..core.bevel_blank import BevelGearPair, SpiralBevelPair
 from ..core.inspection import InspectionDimensions
 from ..core.models import RATING_FIELDS, GearPairParameters, GearPairResult
 
-RESULT_EXTENSIONS = ('.png', '.dxf', '.json', '.step')
+# Every file a run may write is <base name> + one of these.
+RESULT_EXTENSIONS = ('.png', '.dxf', '.json', '.txt', '.step', '_gear1.step', '_gear2.step', '_sections.dxf',
+                     '_gear1_toolpath.csv', '_gear2_toolpath.csv')
 
 
 def _num(value: float) -> str:
@@ -58,13 +61,59 @@ def unique_basename(
 ) -> str:
     """Return a base name (without extension) that no existing result file uses."""
 
-    stamp = (now or datetime.now()).strftime('%Y%m%d-%H%M%S')
-    base = f"FGPG_{describe_parameters(params)}_{stamp}"
+    return free_basename(working_dir, timed_stem(describe_parameters(params), now), extensions)
+
+
+def describe_bevel_pair(pair: Union[BevelGearPair, SpiralBevelPair]) -> str:
+    """Short description of a bevel pair, e.g. ``bevel_m2_z12_z20`` or ``spiral_bevel_m2_z12_z20_beta35``."""
+
+    text = f"bevel_m{pair.module:g}_z{pair.teeth1}_z{pair.teeth2}"
+    if isinstance(pair, SpiralBevelPair):
+        text = f"spiral_{text}_beta{pair.spiral_angle_deg:g}"
+    return text
+
+
+def timed_stem(description: str, now: Optional[datetime] = None) -> str:
+    """``FGPG_<description>_<date-time>``."""
+
+    return f"FGPG_{description}_{(now or datetime.now()).strftime('%Y%m%d-%H%M%S')}"
+
+
+def free_basename(working_dir: str, base: str, extensions: Iterable[str] = RESULT_EXTENSIONS) -> str:
+    """``base``, or ``base_2``, ``base_3`` ...: the first that no existing result file uses."""
+
+    extensions = tuple(extensions)
     candidate, counter = base, 2
     while any(os.path.exists(os.path.join(working_dir, candidate + ext)) for ext in extensions):
         candidate = f"{base}_{counter}"
         counter += 1
     return candidate
+
+
+def reserve_basename(working_dir: str, base: str, marker: str = '.json') -> str:
+    """As :func:`free_basename`, and hold the name with an empty ``<name><marker>`` file.
+
+    Runs started together (a batch in the same second) would otherwise all find the same name
+    free and overwrite each other.  ``marker`` is a file the run writes anyway, which replaces
+    the empty one; :func:`release_basename` removes it when the run fails.
+    """
+
+    os.makedirs(working_dir, exist_ok=True)
+    while True:
+        candidate = free_basename(working_dir, base)
+        try:
+            with open(os.path.join(working_dir, candidate + marker), 'x', encoding='utf-8'):
+                return candidate
+        except FileExistsError:
+            continue  # another run took the name in the meantime
+
+
+def release_basename(working_dir: str, base: str, marker: str = '.json') -> None:
+    """Remove the empty file of :func:`reserve_basename` after a failed run (never a written one)."""
+
+    path = os.path.join(working_dir, base + marker)
+    if os.path.exists(path) and os.path.getsize(path) == 0:
+        os.remove(path)
 
 
 def write_run_record(
