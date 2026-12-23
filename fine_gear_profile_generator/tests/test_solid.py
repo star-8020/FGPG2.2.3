@@ -14,7 +14,8 @@ import pytest
 from scipy.spatial import cKDTree
 
 from fine_gear_profile_generator import cad
-from fine_gear_profile_generator.core import gear_core, model3d
+from fine_gear_profile_generator.core import model3d
+from fine_gear_profile_generator.tests.helpers import LazyResults, LazySolids, for_cases, split_cases
 from fine_gear_profile_generator.utils.config_manager import get_default_gear_pair_parameters
 
 BASE = replace(get_default_gear_pair_parameters(), face_width=10.0)
@@ -50,6 +51,7 @@ CASES = {"spur": SPUR, "helical": HELICAL, "offset": HELICAL_OFFSET, "ring": RIN
 @pytest.mark.step
 # CI sets FGPG_REQUIRE_CAD where the layer is installed, so these fail there instead of skipping.
 @unittest.skipUnless(cad.available() or os.environ.get("FGPG_REQUIRE_CAD"), cad.INSTALL_HINT)
+@split_cases
 class SolidTests(unittest.TestCase):
 
     @classmethod
@@ -62,25 +64,15 @@ class SolidTests(unittest.TestCase):
         cls.solid, cls.occ, cls.validation = solid, occ_outline, validation
         cls.Common, cls.Section, cls.Dist = BRepAlgoAPI_Common, BRepAlgoAPI_Section, BRepExtrema_DistShapeShape
         cls.Pln, cls.Pnt, cls.Dir = gp_Pln, gp_Pnt, gp_Dir
-        cls.results = {}
-        cls.solids = {}
-        for name, params in CASES.items():
-            result = gear_core.generate_gear_pair(params)
-            cls.results[name] = result
-            cls.solids[name] = {g: solid.gear_solid(params, g, result) for g in solid.GEAR_TYPES}
+        cls.results = LazyResults(CASES)
+        cls.solids = LazySolids(CASES, cls.results, solid.gear_solid)
 
     @staticmethod
     def _params(name):
         return CASES[name]
 
-    @staticmethod
-    def _volume(shape):
-        from OCP.BRepGProp import BRepGProp
-        from OCP.GProp import GProp_GProps
-
-        props = GProp_GProps()
-        BRepGProp.VolumeProperties_s(shape, props)
-        return props.Mass()
+    def _volume(self, shape):
+        return self.validation.check_shape(shape).volume
 
     def _edge_points(self, seg, count=400):
         from OCP.BRepAdaptor import BRepAdaptor_Curve
@@ -94,25 +86,29 @@ class SolidTests(unittest.TestCase):
         geometry = result.gear2 if gear_type == "driven" else result.gear1
         return self.occ.outline_face(model3d.section_outline(params, gear_type, geometry))
 
-    def test_one_valid_solid_of_the_section_times_the_face_width(self):
+    @for_cases(*CASES)
+    def test_one_valid_solid_of_the_section_times_the_face_width(self, case):
         # A helical gear's sections are the same curve turned, so its volume is
         # the section area times the face width, as for a spur gear.
-        for name, solids in self.solids.items():
-            params = self._params(name)
-            for gear_type, shape in solids.items():
-                with self.subTest(name, gear=gear_type):
-                    report = self.validation.check_shape(shape)
-                    self.assertTrue(report.valid)
-                    self.assertEqual(report.solids, 1)
-                    if model3d.has_flank_line_modifications(params, gear_type):
-                        continue
-                    width = params.gear_face_width(gear_type)
-                    area = self.validation.check_shape(self._section_face(name, gear_type)).area
-                    self.assertAlmostEqual(report.volume / (area * width), 1.0, delta=5e-5)
-                    self.assertAlmostEqual(report.bounds[2], -width, delta=1e-6)
-                    self.assertAlmostEqual(report.bounds[5], 0.0, delta=1e-6)
+        name, params, solids = case, self._params(case), self.solids[case]
+        for gear_type in self.solid.GEAR_TYPES:
+            shape = solids[gear_type]
+            with self.subTest(name, gear=gear_type):
+                report = self.validation.check_shape(shape)
+                self.assertTrue(report.valid)
+                self.assertEqual(report.solids, 1)
+                if model3d.has_flank_line_modifications(params, gear_type):
+                    continue
+                width = params.gear_face_width(gear_type)
+                area = self.validation.check_shape(self._section_face(name, gear_type)).area
+                self.assertAlmostEqual(report.volume / (area * width), 1.0, delta=5e-5)
+                self.assertAlmostEqual(report.bounds[2], -width, delta=1e-6)
+                self.assertAlmostEqual(report.bounds[5], 0.0, delta=1e-6)
 
-    def test_sections_follow_the_helix_and_the_modifications(self):
+    @for_cases(("helical", "driver"), ("ring", "driven"), ("offset", "driver"), ("crowned", "driver"),
+               ("crowned", "driven"), ("crowned spur", "driver"), ("crowned ring", "driven"),
+               ("triangular", "driver"))
+    def test_sections_follow_the_helix_and_the_modifications(self, case):
         # Between the lofted sections, the solid's section is the face I section with
         # the flank line modifications of its depth, turned by section_turn: within 0.01 um.
         from OCP.BRepAdaptor import BRepAdaptor_Curve
@@ -122,45 +118,43 @@ class SolidTests(unittest.TestCase):
         from OCP.TopoDS import TopoDS
 
         # (Slicing and measuring take a few seconds per section: one or two each.)
-        for name, gear_type, count in (("helical", "driver", 1), ("ring", "driven", 1), ("offset", "driver", 1),
-                                       ("crowned", "driver", 2), ("crowned", "driven", 1),
-                                       ("crowned spur", "driver", 1), ("crowned ring", "driven", 1),
-                                       ("triangular", "driver", 1)):
-            params, result = self._params(name), self.results[name]
-            geometry = result.gear2 if gear_type == "driven" else result.gear1
-            depths = self.solid.section_depths(params, gear_type)
-            for depth in (float(0.37 * depths[1] + 0.63 * depths[2]),  # between two sections
-                          float(0.5 * depths[-1] + 0.03))[:count]:
-                cut = self.Section(self.solids[name][gear_type],
-                                   self.Pln(self.Pnt(0, 0, -depth), self.Dir(0, 0, 1))).Shape()
-                section = model3d.modified_section(params, gear_type, geometry, depth)
-                expected = self.solid._moved(self.occ.outline_face(section),
-                                             float(model3d.section_turn(params, gear_type, depth)), -depth)
-                explorer, worst, points = TopExp_Explorer(cut, TopAbs_EDGE), 0.0, 0
-                while explorer.More():
-                    curve = BRepAdaptor_Curve(TopoDS.Edge_s(explorer.Current()))
-                    middle = 0.5 * (curve.FirstParameter() + curve.LastParameter())
-                    vertex = BRepBuilderAPI_MakeVertex(curve.Value(middle)).Vertex()
-                    worst = max(worst, self.Dist(vertex, expected).Value())
-                    points += 1
-                    explorer.Next()
-                with self.subTest(name, gear=gear_type, depth=depth):
-                    self.assertGreater(points, 100)
-                    # Lofting smooths the kink of a triangular end relief, which runs
-                    # slanted across the sections: within 0.3 um there.
-                    self.assertLess(worst, 4e-4 if name == "triangular" else 1e-5)
+        name, gear_type = case
+        count = 2 if case == ("crowned", "driver") else 1
+        params, result = self._params(name), self.results[name]
+        geometry = result.gear2 if gear_type == "driven" else result.gear1
+        depths = self.solid.section_depths(params, gear_type)
+        for depth in (float(0.37 * depths[1] + 0.63 * depths[2]),  # between two sections
+                      float(0.5 * depths[-1] + 0.03))[:count]:
+            cut = self.Section(self.solids[name][gear_type],
+                               self.Pln(self.Pnt(0, 0, -depth), self.Dir(0, 0, 1))).Shape()
+            section = model3d.modified_section(params, gear_type, geometry, depth)
+            expected = self.solid._moved(self.occ.outline_face(section),
+                                         float(model3d.section_turn(params, gear_type, depth)), -depth)
+            explorer, worst, points = TopExp_Explorer(cut, TopAbs_EDGE), 0.0, 0
+            while explorer.More():
+                curve = BRepAdaptor_Curve(TopoDS.Edge_s(explorer.Current()))
+                middle = 0.5 * (curve.FirstParameter() + curve.LastParameter())
+                vertex = BRepBuilderAPI_MakeVertex(curve.Value(middle)).Vertex()
+                worst = max(worst, self.Dist(vertex, expected).Value())
+                points += 1
+                explorer.Next()
+            with self.subTest(name, gear=gear_type, depth=depth):
+                self.assertGreater(points, 100)
+                # Lofting smooths the kink of a triangular end relief, which runs
+                # slanted across the sections: within 0.3 um there.
+                self.assertLess(worst, 4e-4 if name == "triangular" else 1e-5)
 
-    def test_modifications_take_material_off(self):
+    @for_cases(("crowned", "helical"), ("crowned spur", "spur"), ("crowned ring", "ring"), ("triangular", "helical"))
+    def test_modifications_take_material_off(self, case):
         # Every modification here takes material off: the solid is smaller than the
         # unmodified one (the sections test checks where).
-        for name, plain in (("crowned", "helical"), ("crowned spur", "spur"), ("crowned ring", "ring"),
-                            ("triangular", "helical")):
-            for gear_type in self.solid.GEAR_TYPES:
-                if not model3d.has_flank_line_modifications(self._params(name), gear_type):
-                    continue
-                with self.subTest(name, gear=gear_type):
-                    self.assertLess(self._volume(self.solids[name][gear_type]),
-                                    self._volume(self.solids[plain][gear_type]) - 1e-3)
+        name, plain = case
+        for gear_type in self.solid.GEAR_TYPES:
+            if not model3d.has_flank_line_modifications(self._params(name), gear_type):
+                continue
+            with self.subTest(name, gear=gear_type):
+                self.assertLess(self._volume(self.solids[name][gear_type]),
+                                self._volume(self.solids[plain][gear_type]) - 1e-3)
 
     def test_section_depths(self):
         self.assertEqual([list(p) for p in self.solid.section_pieces(SPUR, "driver")], [[0.0, 10.0]])
@@ -181,43 +175,43 @@ class SolidTests(unittest.TestCase):
         self.assertEqual([(p[0], p[-1]) for p in self.solid.section_pieces(CROWNED_SPUR, "driven")],
                          [(0.0, 4.0), (4.0, 10.0)])
 
-    def test_pair_in_mesh(self):
+    @for_cases("spur", "helical", "offset", "ring", "crowned spur")
+    def test_pair_in_mesh(self, case):
         # Placed in mesh, the gears do not overlap, and (the mesh being the same in
         # every transverse plane) they come as close as the sections drawn in mesh
         # (the normal backlash).
         # (Booleans and distances of the crowned helical gears take long: the spur ones stand for them.)
-        for name in ("spur", "helical", "offset", "ring", "crowned spur"):
-            params, result = self._params(name), self.results[name]
-            placed = {g: self.solid.placed_solid(params, g, self.solids[name][g], result)
-                      for g in self.solid.GEAR_TYPES}
-            outlines = {}
-            for g in self.solid.GEAR_TYPES:
-                geometry = result.gear2 if g == "driven" else result.gear1
-                centre, turn = model3d.placement(params, g, geometry.teeth, result.analysis.center_distance)
-                shape = model3d.section_outline(params, g, geometry)
-                teeth = shape.holes[0] if geometry.profile.internal else shape.outer
-                points = np.vstack([self._edge_points(seg) for seg in teeth])
-                c, s = np.cos(turn), np.sin(turn)
-                outlines[g] = points @ np.array([[c, s], [-s, c]]) + centre
-            # The gap of the sections drawn in mesh, from dense points on their curves;
-            # between helical flanks the shortest gap is normal to them: times cos(beta_b).
-            section_gap = float(np.min(cKDTree(outlines["driven"]).query(outlines["driver"])[0]))
-            beta_b = np.arcsin(np.sin(np.deg2rad(params.helix_angle_deg))
-                               * np.cos(np.deg2rad(params.pressure_angle_deg)))
-            section_gap *= np.cos(beta_b)
-            with self.subTest(name):
-                overlap = self.validation.check_shape(self.Common(*placed.values()).Shape()).volume
-                self.assertLess(overlap, 1e-6)
-                gap = self.Dist(*placed.values()).Value()
-                self.assertGreater(gap, 0.0)
-                if "crowned" in name:  # material off: at least the backlash
-                    self.assertGreater(gap, section_gap - 2e-4)
-                else:
-                    self.assertAlmostEqual(gap, section_gap, delta=2e-4)
-                z_one, z_two = model3d.face_range(params, "driven")
-                bounds = self.validation.check_shape(placed["driven"]).bounds
-                self.assertAlmostEqual(bounds[5], z_one, delta=1e-6)
-                self.assertAlmostEqual(bounds[2], z_two, delta=1e-6)
+        name, params, result = case, self._params(case), self.results[case]
+        placed = {g: self.solid.placed_solid(params, g, self.solids[name][g], result)
+                  for g in self.solid.GEAR_TYPES}
+        outlines = {}
+        for g in self.solid.GEAR_TYPES:
+            geometry = result.gear2 if g == "driven" else result.gear1
+            centre, turn = model3d.placement(params, g, geometry.teeth, result.analysis.center_distance)
+            shape = model3d.section_outline(params, g, geometry)
+            teeth = shape.holes[0] if geometry.profile.internal else shape.outer
+            points = np.vstack([self._edge_points(seg) for seg in teeth])
+            c, s = np.cos(turn), np.sin(turn)
+            outlines[g] = points @ np.array([[c, s], [-s, c]]) + centre
+        # The gap of the sections drawn in mesh, from dense points on their curves;
+        # between helical flanks the shortest gap is normal to them: times cos(beta_b).
+        section_gap = float(np.min(cKDTree(outlines["driven"]).query(outlines["driver"])[0]))
+        beta_b = np.arcsin(np.sin(np.deg2rad(params.helix_angle_deg))
+                           * np.cos(np.deg2rad(params.pressure_angle_deg)))
+        section_gap *= np.cos(beta_b)
+        with self.subTest(name):
+            overlap = self.validation.check_shape(self.Common(*placed.values()).Shape()).volume
+            self.assertLess(overlap, 1e-6)
+            gap = self.Dist(*placed.values()).Value()
+            self.assertGreater(gap, 0.0)
+            if "crowned" in name:  # material off: at least the backlash
+                self.assertGreater(gap, section_gap - 2e-4)
+            else:
+                self.assertAlmostEqual(gap, section_gap, delta=2e-4)
+            z_one, z_two = model3d.face_range(params, "driven")
+            bounds = self.validation.check_shape(placed["driven"]).bounds
+            self.assertAlmostEqual(bounds[5], z_one, delta=1e-6)
+            self.assertAlmostEqual(bounds[2], z_two, delta=1e-6)
 
     def test_step_files(self):
         params, result = HELICAL_OFFSET, self.results["offset"]
