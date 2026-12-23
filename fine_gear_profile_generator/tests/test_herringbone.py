@@ -17,6 +17,7 @@ from scipy.spatial import cKDTree
 from fine_gear_profile_generator import cad
 from fine_gear_profile_generator.core import gear_core, model3d
 from fine_gear_profile_generator.core.models import GearPairParameters
+from fine_gear_profile_generator.tests.helpers import LazyResults, LazySolids, for_cases, split_cases
 from fine_gear_profile_generator.utils.config_manager import get_default_gear_pair_parameters
 
 BASE = get_default_gear_pair_parameters()
@@ -309,6 +310,7 @@ class HerringboneTurnTests(unittest.TestCase):
 
 @pytest.mark.step
 @unittest.skipUnless(cad.available() or os.environ.get("FGPG_REQUIRE_CAD"), cad.INSTALL_HINT)
+@split_cases
 class HerringboneSolidTests(unittest.TestCase):
     """A herringbone gear's own frame: middle plane z = 0, face I at z = B/2."""
 
@@ -325,11 +327,8 @@ class HerringboneSolidTests(unittest.TestCase):
         cls.solid, cls.occ, cls.validation = solid, occ_outline, validation
         cls.Section, cls.Dist = BRepAlgoAPI_Section, BRepExtrema_DistShapeShape
         cls.Pln, cls.Pnt, cls.Dir = gp_Pln, gp_Pnt, gp_Dir
-        cls.results, cls.solids = {}, {}
-        for name, params in cls.CASES.items():
-            result = gear_core.generate_gear_pair(params)
-            cls.results[name] = result
-            cls.solids[name] = {g: solid.gear_solid(params, g, result) for g in solid.GEAR_TYPES}
+        cls.results = LazyResults(cls.CASES)
+        cls.solids = LazySolids(cls.CASES, cls.results, solid.gear_solid)
 
     def _cut_points(self, shape, z, per_edge=3):
         """Points along the edges of the solid's section in the plane ``z``."""
@@ -372,90 +371,91 @@ class HerringboneSolidTests(unittest.TestCase):
             shape, BRepPrimAPI_MakeBox(self.Pnt(-big, -big, z0), 2 * big, 2 * big, 0.5 * width).Shape()).Shape())
             for z0 in (-0.5 * width, 0.0)]
 
-    def test_one_valid_solid_of_the_right_volume(self):
+    @for_cases("round", "sharp", "gap", "unequal", "ring", "relief", "crowned")
+    def test_one_valid_solid_of_the_right_volume(self, case):
         from OCP.BRepAdaptor import BRepAdaptor_Surface
         from OCP.GeomAbs import GeomAbs_Plane
         from OCP.TopAbs import TopAbs_FACE
         from OCP.TopExp import TopExp_Explorer
         from OCP.TopoDS import TopoDS
 
-        for name, solids in self.solids.items():
-            params, result = self.CASES[name], self.results[name]
-            for gear_type, shape in solids.items():
-                geometry = result.gear2 if gear_type == "driven" else result.gear1
-                report = self.validation.check_shape(shape)
-                width = params.gear_face_width(gear_type)
-                section = self.occ.outline_face(model3d.section_outline(params, gear_type, geometry))
-                area = self.validation.check_shape(section).area
-                expected = area * width
-                if params.herringbone_gap:
-                    # The gap: the ring between the bore and the gap's bottom circle.
-                    radius = model3d.groove_radius(params, geometry.profile)
-                    bore = 0.5 * params.bore_diameter(gear_type)
-                    expected = area * (width - params.herringbone_gap) + np.pi * (radius ** 2 - bore ** 2) \
-                        * params.herringbone_gap
-                # No face lies in the middle plane (inside the gear: the halves are one body).
-                explorer, middle_faces = TopExp_Explorer(shape, TopAbs_FACE), 0
-                while explorer.More():
-                    surface = BRepAdaptor_Surface(TopoDS.Face_s(explorer.Current()))
-                    if surface.GetType() == GeomAbs_Plane and abs(surface.Plane().Location().Z()) < 1e-6 \
-                            and abs(abs(surface.Plane().Axis().Direction().Z()) - 1) < 1e-9:
-                        middle_faces += 1
-                    explorer.Next()
-                with self.subTest(name, gear=gear_type):
-                    self.assertTrue(report.valid)
-                    self.assertEqual(report.solids, 1)
-                    self.assertEqual(middle_faces, 0)
-                    self.assertAlmostEqual(report.bounds[2], -0.5 * width, delta=1e-6)
-                    self.assertAlmostEqual(report.bounds[5], 0.5 * width, delta=1e-6)
-                    if model3d.has_flank_line_modifications(params, gear_type):  # material off
-                        self.assertLess(report.volume, expected - 1e-4)
-                    else:
-                        self.assertAlmostEqual(report.volume / expected, 1.0, delta=5e-5)
+        name, params, result = case, self.CASES[case], self.results[case]
+        for gear_type in self.solid.GEAR_TYPES:
+            shape = self.solids[name][gear_type]
+            geometry = result.gear2 if gear_type == "driven" else result.gear1
+            report = self.validation.check_shape(shape)
+            width = params.gear_face_width(gear_type)
+            section = self.occ.outline_face(model3d.section_outline(params, gear_type, geometry))
+            area = self.validation.check_shape(section).area
+            expected = area * width
+            if params.herringbone_gap:
+                # The gap: the ring between the bore and the gap's bottom circle.
+                radius = model3d.groove_radius(params, geometry.profile)
+                bore = 0.5 * params.bore_diameter(gear_type)
+                expected = area * (width - params.herringbone_gap) + np.pi * (radius ** 2 - bore ** 2) \
+                    * params.herringbone_gap
+            # No face lies in the middle plane (inside the gear: the halves are one body).
+            explorer, middle_faces = TopExp_Explorer(shape, TopAbs_FACE), 0
+            while explorer.More():
+                surface = BRepAdaptor_Surface(TopoDS.Face_s(explorer.Current()))
+                if surface.GetType() == GeomAbs_Plane and abs(surface.Plane().Location().Z()) < 1e-6 \
+                        and abs(abs(surface.Plane().Axis().Direction().Z()) - 1) < 1e-9:
+                    middle_faces += 1
+                explorer.Next()
+            with self.subTest(name, gear=gear_type):
+                self.assertTrue(report.valid)
+                self.assertEqual(report.solids, 1)
+                self.assertEqual(middle_faces, 0)
+                self.assertAlmostEqual(report.bounds[2], -0.5 * width, delta=1e-6)
+                self.assertAlmostEqual(report.bounds[5], 0.5 * width, delta=1e-6)
+                if model3d.has_flank_line_modifications(params, gear_type):  # material off
+                    self.assertLess(report.volume, expected - 1e-4)
+                else:
+                    self.assertAlmostEqual(report.volume / expected, 1.0, delta=5e-5)
 
-    def test_sections_between_the_lofted_ones(self):
+    @for_cases("round", "crowned")
+    def test_sections_between_the_lofted_ones(self, case):
         # Inside the rounded zone, at its joins and between the lofted sections, the
         # solid's section is the exact section turned by section_turn: within 0.01 um.
         from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeVertex
         from OCP.gp import gp_Pnt
 
-        for name in ("round", "crowned"):
-            params, result = self.CASES[name], self.results[name]
-            middle, rounding = 10.0, params.herringbone_round
-            pieces = self.solid.section_pieces(params, "driver")
-            inner = pieces[1]  # from the join at middle - L to the middle plane
-            depths = [float(0.37 * inner[1] + 0.63 * inner[2]), float(0.5 * (inner[-2] + inner[-1])),
-                      middle - rounding + 1e-3, middle - rounding - 1e-3, middle + rounding + 0.03,
-                      float(0.41 * pieces[0][1] + 0.59 * pieces[0][2])]
-            for depth in depths:
-                section = model3d.modified_section(params, "driver", result.gear1, depth)
-                expected = self.solid._moved(self.occ.outline_face(section),
-                                             float(model3d.section_turn(params, "driver", depth)), middle - depth)
-                points = self._cut_points(self.solids[name]["driver"], middle - depth, per_edge=2)
-                worst = max(self.Dist(BRepBuilderAPI_MakeVertex(gp_Pnt(*p)).Vertex(), expected).Value()
-                            for p in points)
-                with self.subTest(name, depth=depth):
-                    self.assertGreater(len(points), 100)
-                    self.assertLess(worst, 1e-5)
+        name, params, result = case, self.CASES[case], self.results[case]
+        middle, rounding = 10.0, params.herringbone_round
+        pieces = self.solid.section_pieces(params, "driver")
+        inner = pieces[1]  # from the join at middle - L to the middle plane
+        depths = [float(0.37 * inner[1] + 0.63 * inner[2]), float(0.5 * (inner[-2] + inner[-1])),
+                  middle - rounding + 1e-3, middle - rounding - 1e-3, middle + rounding + 0.03,
+                  float(0.41 * pieces[0][1] + 0.59 * pieces[0][2])]
+        for depth in depths:
+            section = model3d.modified_section(params, "driver", result.gear1, depth)
+            expected = self.solid._moved(self.occ.outline_face(section),
+                                         float(model3d.section_turn(params, "driver", depth)), middle - depth)
+            points = self._cut_points(self.solids[name]["driver"], middle - depth, per_edge=2)
+            worst = max(self.Dist(BRepBuilderAPI_MakeVertex(gp_Pnt(*p)).Vertex(), expected).Value()
+                        for p in points)
+            with self.subTest(name, depth=depth):
+                self.assertGreater(len(points), 100)
+                self.assertLess(worst, 1e-5)
 
-    def test_mirror_symmetric_about_the_middle_plane(self):
+    @for_cases(("round", "driver"), ("round", "driven"), ("gap", "driver"), ("ring", "driver"),
+               ("relief", "driver"), ("crowned", "driver"))
+    def test_mirror_symmetric_about_the_middle_plane(self, case):
         # The solid's own sections at z and -z are the same curves, and its halves either
         # side of the middle plane have the same volume.
         # (Heights in the teeth: the gap's middle 4 mm holds only its bottom circle.)
-        for name, heights in (("round", (9.3, 1.6, 0.05)), ("gap", (2.7,)),
-                              ("ring", (1.1,)), ("relief", (0.4,)), ("crowned", (0.2,))):
-            params = self.CASES[name]
-            for gear_type in ("driver", "driven") if name == "round" else ("driver",):
-                shape = self.solids[name][gear_type]
-                for z in heights:
-                    with self.subTest(name, gear=gear_type, z=z):
-                        self.assertLess(self._mirror_error(shape, z), 1e-9)
-                if gear_type == "driven" or name in ("ring", "relief"):
-                    continue  # (booleans on lofted faces are slow: one gear of each kind)
-                halves = self._half_volumes(shape, params.gear_face_width(gear_type))
-                with self.subTest(name, gear=gear_type, halves=halves):
-                    self.assertAlmostEqual(halves[0] / halves[1], 1.0, delta=1e-7)
-                    self.assertAlmostEqual(sum(halves) / self._volume(shape), 1.0, delta=1e-6)
+        name, gear_type = case
+        params, shape = self.CASES[name], self.solids[name][gear_type]
+        for z in {"round": (9.3, 1.6, 0.05), "gap": (2.7,), "ring": (1.1,), "relief": (0.4,),
+                  "crowned": (0.2,)}[name]:
+            with self.subTest(name, gear=gear_type, z=z):
+                self.assertLess(self._mirror_error(shape, z), 1e-9)
+        if gear_type == "driven" or name in ("ring", "relief"):
+            return  # (booleans on lofted faces are slow: one gear of each kind)
+        halves = self._half_volumes(shape, params.gear_face_width(gear_type))
+        with self.subTest(name, gear=gear_type, halves=halves):
+            self.assertAlmostEqual(halves[0] / halves[1], 1.0, delta=1e-7)
+            self.assertAlmostEqual(sum(halves) / self._volume(shape), 1.0, delta=1e-6)
 
     def test_mirror_symmetric_surfaces(self):
         # Points of the lofted flanks mirrored about z = 0 lie on the solid's surface.
