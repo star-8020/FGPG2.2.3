@@ -93,6 +93,7 @@ BEVEL_FIELDS = [
     ("bevel_cutter_radius", "Cutter Radius, r_c", "[mm] (blank = R_m)"),
 ]
 BEVEL_HANDS = ("right", "left")
+BEVEL_DEPTHS = ("uniform", "tapered")
 # Contact localisation of a spiral bevel pair (0 or blank = none: the exact conjugate teeth).
 BEVEL_LOCALISATION_FIELDS = [
     ("bevel_lengthwise_crowning1", "Lengthwise Crowning, gear 1", "[mm] at toe and heel (0 = none)"),
@@ -101,6 +102,8 @@ BEVEL_LOCALISATION_FIELDS = [
     ("bevel_profile_crowning2", "Profile Crowning, gear 2", "[mm] at the tip (0 = none)"),
     ("bevel_bias1", "Bias (flank twist), gear 1", "[mm] (0 = none)"),
     ("bevel_bias2", "Bias (flank twist), gear 2", "[mm] (0 = none)"),
+    ("bevel_blade_angle_relief1", "Blade Angle Change, gear 1", "[mm] at the tip (- root; 0 = none)"),
+    ("bevel_blade_angle_relief2", "Blade Angle Change, gear 2", "[mm] at the tip (- root; 0 = none)"),
 ]
 
 
@@ -689,6 +692,12 @@ class GearApp(tk.Tk):
         self.vars['bevel_spiral_hand'] = tk.StringVar(value=self.defaults.get('bevel_spiral_hand') or 'right')
         ttk.Combobox(frame, textvariable=self.vars['bevel_spiral_hand'], values=list(BEVEL_HANDS),
                      state="readonly", width=15).grid(row=row, column=1, columnspan=2, padx=5, sticky="w")
+        row += 1
+        ttk.Label(frame, text="Tooth Depth (spiral) =").grid(row=row, column=0, sticky="w", pady=2)
+        self.vars['bevel_depth'] = tk.StringVar(value=self.defaults.get('bevel_depth') or 'uniform')
+        ttk.Combobox(frame, textvariable=self.vars['bevel_depth'], values=list(BEVEL_DEPTHS),
+                     state="readonly", width=15).grid(row=row, column=1, sticky="w", padx=5)
+        ttk.Label(frame, text="(tapered: cones through the apex)").grid(row=row, column=2, sticky="w")
         self._add_advanced_section(frame, row + 1, BEVEL_LOCALISATION_FIELDS,
                                    "Contact localisation (spiral bevel)")
 
@@ -713,12 +722,15 @@ class GearApp(tk.Tk):
             raise ValueError("a bevel gear pair needs a face width (frame 1).")
         spiral = optional_float(text('bevel_spiral_angle'))
         localisation = {key[len('bevel_'):]: _float_or(text(key), 0.0) for key, _, _ in BEVEL_LOCALISATION_FIELDS}
+        depth = self.vars['bevel_depth'].get() or 'uniform'
         if spiral is None:
             if any(localisation.values()):
                 raise ValueError("contact localisation (crowning, bias) is for spiral bevel gears: "
                                  "give a spiral angle.")
+            # Straight bevel gears always have tapered depth; the choice is for spiral ones.
             return BevelGearPair(**values)
         return SpiralBevelPair(spiral_angle_deg=spiral, hand=self.vars['bevel_spiral_hand'].get() or 'right',
+                               depth=depth,
                                cutter_radius=optional_float(text('bevel_cutter_radius')), **values,
                                **localisation)
 

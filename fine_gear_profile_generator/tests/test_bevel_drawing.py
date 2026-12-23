@@ -20,6 +20,8 @@ SPIRAL = SpiralBevelPair(teeth1=12, teeth2=20, module=2, face_width=6, spiral_an
 UNDERCUT = SpiralBevelPair(teeth1=8, teeth2=30, module=3, face_width=15, spiral_angle_deg=35)
 # Gear 2's root fillets meet above the root cone toward the toe (no bottom land there).
 MEETING = SpiralBevelPair(teeth1=10, teeth2=40, module=3, face_width=20, spiral_angle_deg=35)
+TAPERED = SpiralBevelPair(teeth1=12, teeth2=20, module=2, face_width=6, spiral_angle_deg=35, depth="tapered",
+                          lengthwise_crowning1=0.01)
 LOCALISED = SpiralBevelPair(teeth1=12, teeth2=20, module=2, face_width=6, spiral_angle_deg=35,
                             lengthwise_crowning1=0.01, profile_crowning2=0.005, bias1=-0.004)
 
@@ -47,7 +49,8 @@ class BackConeTests(unittest.TestCase):
         # Every point of the outline is on the generated tooth (on its sphere about the apex)
         # and on the back cone (R cos(theta - delta) = R_c), at heel, mean point and toe,
         # also with an undercut pinion and where gear 2's root fillets meet.
-        cases = [(SPIRAL, 1), (SPIRAL, 2), (UNDERCUT, 1), (MEETING, 2), (LOCALISED, 1), (LOCALISED, 2)]
+        cases = [(SPIRAL, 1), (SPIRAL, 2), (UNDERCUT, 1), (MEETING, 2), (LOCALISED, 1), (LOCALISED, 2),
+                 (TAPERED, 1), (TAPERED, 2)]
         for pair, number in cases:
             gear = bd.DrawingGear(pair, number)
             for cone_distance in (gear.outer, gear.mean, gear.inner):
@@ -83,6 +86,18 @@ class BackConeTests(unittest.TestCase):
         for tooth in (heel, toe):
             for (_, _, a), (_, _, b) in zip(tooth.parts[:-1], tooth.parts[1:], strict=True):
                 np.testing.assert_allclose(a[-1], b[0], atol=1e-12)
+
+    def test_tapered_back_cone_depths(self):
+        # Tapered depth: on each back cone the tooth reaches the face and root cones through
+        # the apex, R tan(theta_a) and R tan(theta_f) from the pitch circle.
+        for number in (1, 2):
+            gear = bd.DrawingGear(TAPERED, number)
+            for cone_distance in (gear.inner, gear.outer):
+                tooth = gear.back_cone_tooth(cone_distance)
+                t = np.concatenate([p[:, 1] for _, _, p in tooth.parts])
+                self.assertAlmostEqual(t.max(), cone_distance * math.tan(gear.model.addendum_angle), places=12)
+                self.assertAlmostEqual(t.min(), -cone_distance * math.tan(gear.model.dedendum_angle), places=12)
+                self.assertAlmostEqual(gear.tip_offset(cone_distance), t.max(), places=12)
 
     def test_straight_back_cone(self):
         # Heel: tooth thickness s_e on the virtual pitch circle (the development keeps the

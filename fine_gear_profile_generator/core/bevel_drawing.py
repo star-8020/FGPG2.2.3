@@ -141,19 +141,19 @@ class DrawingGear:
     # Offsets from the pitch cone (outwards positive) along a cone square to it -----------
     def tip_offset(self, cone_distance: float) -> float:
         if self.spiral:
-            return self.addendum
+            return self.model.addendum_at(cone_distance)
         return cone_distance * math.tan(self.blank.face_angle - self.delta)
 
     def root_offset(self, cone_distance: float) -> float:
         if self.spiral:
-            return -self.dedendum
+            return -self.model.dedendum_at(cone_distance)
         return cone_distance * math.tan(self.blank.root_angle - self.delta)
 
     def low_offset(self, cone_distance: float) -> float:
         """Where the front and back cones of the blank end, below the root cone."""
 
         if self.spiral:
-            return -(1 + BELOW_ROOT) * self.dedendum
+            return -(1 + BELOW_ROOT) * self.model.dedendum_at(cone_distance)
         polar = self.blank.root_angle - BELOW_ROOT * self.blank.dedendum_angle
         return cone_distance * math.tan(polar - self.delta)
 
@@ -307,8 +307,32 @@ def _on_back_cone(model: spiral_bevel.SpiralBevelGear, blade, meridian, offset: 
     Each meridian point generates one gear point per sphere radius ``R``; the back cone
     holds the one with ``R cos(theta - delta) = R_c``.  ``theta`` changes slowly with
     ``R``, so ``R <- R_c / cos(theta(R) - delta)`` converges in a few steps.
+    ``meridian`` is the tuple of meridian arrays, or a function of the blade on a sphere
+    (``blades_at``) that gives them, for the edge round of a tapered-depth tooth (it
+    changes from sphere to sphere).
     """
 
+    if callable(meridian):
+        # One point at a time: each sphere has its own blade.
+        index = [b.material for b in model.blades].index(blade.material)
+        count = np.atleast_1d(meridian(blade)[0]).size
+        out = []
+        for k in range(count):
+            radius = float(cone_distance)
+            for _ in range(60):
+                here = model.blades_at(radius)[index]
+                point = model.generate(here, tuple(np.atleast_1d(v)[k:k + 1] for v in meridian(here)), radius)[0]
+                theta, _ = polar_azimuth(point / radius)
+                new = float(cone_distance / math.cos(float(theta) - model.delta))
+                done = abs(new - radius) < 1e-13 * cone_distance
+                radius = new
+                if done:
+                    break
+            else:  # pragma: no cover - the step contracts by about (h/R)^2
+                raise RuntimeError("the back cone point did not converge.")
+            here = model.blades_at(radius)[index]
+            out.append(model.generate(here, tuple(np.atleast_1d(v)[k:k + 1] for v in meridian(here)), radius)[0])
+        return np.einsum("ij,...j->...i", rot_z(offset), np.array(out))
     count = np.atleast_1d(meridian[0]).size
     radius = np.full(count, float(cone_distance))
     for _ in range(60):
@@ -330,7 +354,7 @@ def _solve_on_back_cone(gear: DrawingGear, cone_distance: float, polar_of) -> fl
     lies on the back cone: ``R cos(theta(R) - delta) = R_c``."""
 
     model = gear.model
-    reach = max(model.addendum, model.dedendum)
+    reach = max(model.addendum_at(cone_distance), model.dedendum_at(cone_distance))
     top = math.hypot(cone_distance, 1.5 * reach)
 
     def gap(radius: float) -> float:
@@ -341,16 +365,17 @@ def _solve_on_back_cone(gear: DrawingGear, cone_distance: float, polar_of) -> fl
 
 def _spiral_back_cone(gear: DrawingGear, cone_distance: float) -> BackConeTooth:
     model, delta = gear.model, gear.delta
-    tip_r = math.hypot(cone_distance, model.addendum)
-    root_r = math.hypot(cone_distance, model.dedendum)
+    tip_r = math.hypot(cone_distance, model.addendum_at(cone_distance))
+    root_r = math.hypot(cone_distance, model.dedendum_at(cone_distance))
     at_tip = model.section(tip_r)
     probes = [model.section(r) for r in (cone_distance, root_r, tip_r)]
 
     def ranges(name: str):
-        """Fillet and flank parameter ranges of side ``name`` on the back cone, and its offset."""
+        """Fillet and flank parameter ranges of side ``name`` on the back cone, and its offset
+        (a flank start of ``None``: where the round ends on the back cone)."""
 
         tip_side = getattr(at_tip, name)
-        fillet, flank_start = (0.0, 1.0), tip_side.blade.flank_start
+        fillet, flank_start = (0.0, 1.0), None
         if any(getattr(s, name).undercut for s in probes):
             # The crossing of fillet and flank, solved on the back cone.
             def crossing(section):
@@ -383,10 +408,21 @@ def _spiral_back_cone(gear: DrawingGear, cone_distance: float) -> BackConeTooth:
     def side_points(side, fillet, flank) -> List[Tuple[str, np.ndarray]]:
         blade = side.blade
         out = []
+        start = flank[0]
         if fillet[1] > fillet[0]:
-            meridian = blade.round_meridian(np.linspace(fillet[0], fillet[1], FILLET_POINTS))
-            out.append(("root_fillet", _on_back_cone(model, blade, meridian, side.offset, cone_distance)))
-        meridian = blade.flank_meridian(np.linspace(flank[0], flank[1], FLANK_POINTS))
+            u = np.linspace(fillet[0], fillet[1], FILLET_POINTS)
+            meridian = (lambda b, u=u: b.round_meridian(u)) if model.tapered else blade.round_meridian(u)
+            fillet_points = _on_back_cone(model, blade, meridian, side.offset, cone_distance)
+            out.append(("root_fillet", fillet_points))
+            if start is None:
+                # The flank starts where the round ends: its blade there (tapered depth: the
+                # blade of the sphere through that point).
+                end_radius = float(np.linalg.norm(fillet_points[-1]))
+                index = [b.material for b in model.blades].index(blade.material)
+                start = model.blades_at(end_radius)[index].flank_start
+        if start is None:
+            start = blade.flank_start
+        meridian = blade.flank_meridian(np.linspace(start, flank[1], FLANK_POINTS))
         out.append(("flank", _on_back_cone(model, blade, meridian, side.offset, cone_distance)))
         return [(role, _phi_t(points, delta, cone_distance)) for role, points in out]
 
@@ -398,7 +434,7 @@ def _spiral_back_cone(gear: DrawingGear, cone_distance: float) -> BackConeTooth:
     pitch = 2 * math.pi / z
     low_root, up_root = float(low_parts[0][1][0, 0]), float(up_parts[0][1][0, 0])
     t_root = float(low_parts[0][1][0, 1])
-    t_tip = model.addendum
+    t_tip = model.addendum_at(cone_distance)
     out: List[Tuple[str, Optional[str], np.ndarray]] = []
     if not meet:
         middle = 0.5 * (low_root + up_root - pitch)

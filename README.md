@@ -163,7 +163,10 @@ python -m fine_gear_profile_generator.main --headless --bevel --z1 20 --z2 40 --
 ```
 
 With `--spiral-angle` (mean spiral angle), `--spiral-hand` (gear 1, default right) and
-`--cutter-radius` (default R_m) the pair is a face-milled spiral bevel pair (uniform depth).
+`--cutter-radius` (default R_m) the pair is a face-milled spiral bevel pair, of uniform depth or,
+with `--bevel-depth tapered`, with face and root cones through the apex (the same flanks, still
+exactly conjugate). Contact localisation: `--lengthwise-crowning`, `--bevel-profile-crowning`,
+`--bevel-bias`, `--blade-angle-relief` (each with a `-2` for gear 2; default 0).
 
 ```
 python -m fine_gear_profile_generator.main --headless --bevel --z1 12 --z2 20 --module 2 --face-width 6 --spiral-angle 35 --bore 4 --step
@@ -172,8 +175,8 @@ python -m fine_gear_profile_generator.main --headless --bevel --z1 12 --z2 20 --
 In the GUI, frame **1.6. Bevel Gear Pair**: with **Bevel gear pair** ticked, Run makes the bevel
 pair from m (outer transverse module), z1, z2, alpha, x1, a, d, the face width and the bores of
 the frames above, and the frame's shaft angle, x2 (blank = -x1), edge radius (blank = 0.2),
-spiral angle (blank = straight bevel), spiral hand, cutter radius and, folded, the contact
-localisation (0 = none). The report shows the blank data, notes and (localised pairs) the
+spiral angle (blank = straight bevel), spiral hand, cutter radius, tooth depth (uniform or
+tapered) and, folded, the contact localisation (0 = none). The report shows the blank data, notes and (localised pairs) the
 contact pattern; STEP 3D Solids and DXF Reference Layer apply.
 
 The bevel DXF shows each view with a text that says what it is (layers `BEVEL_1`, `BEVEL_2`,
@@ -546,10 +549,11 @@ checks that.
   path cover one helix, not the middle zone (see [Herringbone gears](docs/herringbone.md)).
 
 - Bevel gears (issue #45): straight and face-milled spiral bevel gears from the GUI and the
-  command line (`--bevel`, `--spiral-angle`: report, DXF drawing and STEP). Spiral bevels have uniform depth; contact
-  localisation by lengthwise and profile crowning and bias (`--lengthwise-crowning`,
-  `--bevel-profile-crowning`, `--bevel-bias`, default 0: exact conjugate teeth with line
-  contact). Where gear 2's slot is narrower at the toe than its
+  command line (`--bevel`, `--spiral-angle`: report, DXF drawing and STEP). Spiral bevels have uniform
+  or tapered depth (`--bevel-depth`; tapered: cones through the apex, FGPG's convention); contact
+  localisation by lengthwise and profile crowning, bias and blade angle change
+  (`--lengthwise-crowning`, `--bevel-profile-crowning`, `--bevel-bias`, `--blade-angle-relief`,
+  default 0: exact conjugate teeth with line contact). Where gear 2's slot is narrower at the toe than its
   two edge rounds, the root fillets meet in a crease (reported; ISO 23509's slot width limits
   are not checked). The DXF has no normal section and no dimensions; no load capacity.
   Tapered depth, sizes at the heel and the blank's front and back faces are FGPG's conventions

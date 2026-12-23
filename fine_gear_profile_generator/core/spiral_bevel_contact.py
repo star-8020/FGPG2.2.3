@@ -43,7 +43,7 @@ from .spiral_bevel import Blade, SpiralBevelGear
 
 PAINT = 0.006
 _FIELDS = ("lengthwise_crowning1", "lengthwise_crowning2", "profile_crowning1", "profile_crowning2",
-           "bias1", "bias2")
+           "bias1", "bias2", "blade_angle_relief1", "blade_angle_relief2")
 
 
 def localised(pair: SpiralBevelPair) -> bool:
@@ -104,7 +104,8 @@ def _matching(ref1: SpiralBevelGear, ref2: SpiralBevelGear) -> List[Tuple[int, i
 
 
 def _side_of(section, blade: Blade):
-    return section.lower if section.lower.blade is blade else section.upper
+    # The section's blades are the gear's blades on that sphere (tapered depth moves their tip).
+    return section.lower if section.lower.blade.material == blade.material else section.upper
 
 
 def _grid(pair: SpiralBevelPair, flank: Tuple[int, int, float], gears, samples: Tuple[int, int]) -> _Grid:

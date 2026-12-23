@@ -299,11 +299,12 @@ def blanks(pair: BevelGearPair) -> Tuple[BevelBlank, BevelBlank]:
 # * The edge radius of the cutter's blades is ``rho_a0* m_mn`` (constant, as on a real cutter).
 
 HANDS = ("right", "left")
+DEPTHS = ("uniform", "tapered")
 
 
 @dataclass(frozen=True)
 class SpiralBevelPair:
-    """Inputs of a face-milled spiral bevel gear pair (uniform depth).
+    """Inputs of a face-milled spiral bevel gear pair (uniform or tapered depth).
 
     Attributes as :class:`BevelGearPair`, and:
         spiral_angle_deg: Mean spiral angle ``beta_m``.
@@ -328,6 +329,19 @@ class SpiralBevelPair:
             changes linearly along the tooth.  Made by twisting the crown tooth's flanks
             (their offset from the blade cone grows with the distance along the tooth and
             from the pitch plane); 0 (the default) keeps the blade cones.
+        depth: ``'uniform'`` (the default: face and root cones parallel to the pitch cone,
+            ``h_a`` and ``h_f`` along the whole face) or ``'tapered'`` (face and root cones
+            through the apex, at the angles of ``h_a`` and ``h_f`` at the mean cone distance:
+            the depth grows in proportion to the cone distance; FGPG's convention, ISO
+            23509-1 not checked).  The flanks are the same for both, so a tapered pair is as
+            exactly conjugate as a uniform-depth one.
+        blade_angle_relief1, blade_angle_relief2: Blade angle change (mm): relief, normal to
+            the flank, at the gear's tip on the sphere of the mean cone distance (positive),
+            or at its root (negative), with about as much added on the other side of the pitch
+            cone: the profile slope of the flank changes, and the contact moves toward the
+            root (positive) or the tip.  Made by turning both blades of the gear's crown tooth
+            about their points on the pitch plane (a change of blade angle, as with a blade
+            angle mismatch between the members' cutters); 0 (the default) keeps the blades.
     """
 
     teeth1: int
@@ -352,6 +366,9 @@ class SpiralBevelPair:
     profile_crowning2: float = 0.0
     bias1: float = 0.0
     bias2: float = 0.0
+    depth: str = "uniform"
+    blade_angle_relief1: float = 0.0
+    blade_angle_relief2: float = 0.0
 
     def as_straight(self) -> BevelGearPair:
         """The same pitch cones, sizes and depths as inputs of :class:`BevelGearPair`."""
@@ -390,6 +407,8 @@ class SpiralBevelPair:
             raise ValueError(f"Spiral angle must lie between 0 and 60 deg (got {self.spiral_angle_deg:g}).")
         if self.hand not in HANDS:
             raise ValueError(f"Hand must be 'right' or 'left' (got {self.hand!r}).")
+        if self.depth not in DEPTHS:
+            raise ValueError(f"Depth must be 'uniform' or 'tapered' (got {self.depth!r}).")
         if not self.cutter > 0.5 * self.face_width:
             raise ValueError(f"Cutter radius must be larger than half the face width (got {self.cutter:g} mm).")
         for gear in GEARS:
@@ -406,6 +425,9 @@ class SpiralBevelPair:
             if not abs(self.bias(gear)) < 0.05 * self.depths(gear)[0]:
                 raise ValueError(f"Gear {gear}: the bias must be smaller than 5 % of the addendum "
                                  f"(got {self.bias(gear):g} mm).")
+            if not abs(self.blade_angle_relief(gear)) < 0.05 * self.depths(gear)[0]:
+                raise ValueError(f"Gear {gear}: the blade angle relief must be smaller than 5 % of the "
+                                 f"addendum (got {self.blade_angle_relief(gear):g} mm).")
 
     def lengthwise_crowning(self, gear: int) -> float:
         return self.lengthwise_crowning1 if gear == 1 else self.lengthwise_crowning2
@@ -416,6 +438,9 @@ class SpiralBevelPair:
     def bias(self, gear: int) -> float:
         return self.bias1 if gear == 1 else self.bias2
 
+    def blade_angle_relief(self, gear: int) -> float:
+        return self.blade_angle_relief1 if gear == 1 else self.blade_angle_relief2
+
     def tooth_thickness(self, gear: int) -> float:
         """``s_mn = m_mn (pi/2 + 2 x tan(alpha_n) + x_s)`` (FGPG's definition, see above)."""
 
@@ -424,7 +449,8 @@ class SpiralBevelPair:
                                           + pair.thickness_modification(gear))
 
     def depths(self, gear: int) -> Tuple[float, float]:
-        """Addendum and dedendum ``(h_a, h_f)`` (uniform along the face)."""
+        """Addendum and dedendum ``(h_a, h_f)`` at the mean cone distance (uniform depth: along
+        the whole face; tapered depth: in proportion to the cone distance)."""
 
         x = self.as_straight().profile_shift(gear)
         m = self.mean_normal_module
@@ -433,7 +459,7 @@ class SpiralBevelPair:
     def report(self) -> str:
         pair = self.as_straight()
         deg = math.degrees
-        lines = [f"Spiral bevel pair (face-milled, uniform depth): beta_m = {self.spiral_angle_deg:g} deg, "
+        lines = [f"Spiral bevel pair (face-milled, {self.depth} depth): beta_m = {self.spiral_angle_deg:g} deg, "
                  f"gear 1 {self.hand} hand, cutter radius r_c = {self.cutter:.4f} mm, "
                  f"m_mn = {self.mean_normal_module:.4f} mm"]
         for gear, delta in zip(GEARS, pitch_angles(pair), strict=True):
@@ -443,6 +469,13 @@ class SpiralBevelPair:
                          f"s_mn = {self.tooth_thickness(gear):.4f} mm")
         lines.append(f"  R_e = {self.outer_cone_distance:.4f} mm, R_m = {self.mean_cone_distance:.4f} mm, "
                      f"b = {self.face_width:.4f} mm")
+        if self.depth == "tapered":
+            r_m = self.mean_cone_distance
+            angles = ", ".join(
+                f"gear {g} theta_a = {deg(math.atan2(self.depths(g)[0], r_m)):.4f} deg, "
+                f"theta_f = {deg(math.atan2(self.depths(g)[1], r_m)):.4f} deg" for g in GEARS)
+            lines.append("  Tapered depth (face and root cones through the apex; h_a, h_f at the mean point): "
+                         + angles)
         crowned = [g for g in GEARS if self.lengthwise_crowning(g)]
         if crowned:
             lines.append("  Lengthwise crowning (nominal, at toe and heel): " + ", ".join(
@@ -451,6 +484,10 @@ class SpiralBevelPair:
         if crowned:
             lines.append("  Profile crowning (at the tip on the mean sphere): " + ", ".join(
                 f"gear {g} {self.profile_crowning(g) * 1000:.1f} um" for g in crowned))
+        turned = [g for g in GEARS if self.blade_angle_relief(g)]
+        if turned:
+            lines.append("  Blade angle change (relief at the tip on the mean sphere, + tip / - root): " + ", ".join(
+                f"gear {g} {self.blade_angle_relief(g) * 1000:.1f} um" for g in turned))
         twisted = [g for g in GEARS if self.bias(g)]
         if twisted:
             lines.append("  Bias (relief at heel tip and toe root, nominal): " + ", ".join(

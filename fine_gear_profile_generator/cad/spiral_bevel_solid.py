@@ -94,15 +94,22 @@ def _axial(gear: spiral_bevel.SpiralBevelGear, cone_distance: float, offset: flo
 
 def blank_profile(gear: spiral_bevel.SpiralBevelGear, bore: float = 0.0,
                   outer: Optional[float] = None) -> List[Tuple[float, float]]:
-    """The blank's axial section (closed polygon); ``outer`` replaces its outer line's offset."""
+    """The blank's axial section (closed polygon); ``outer`` replaces its outer line's offset.
+
+    The outer line lies ``OUTER_MARGIN`` mean normal modules beyond the face cone and the
+    front and back cones end ``BELOW_ROOT`` dedendums below the root cone, at the toe and the
+    heel (with tapered depth the addendum and dedendum there)."""
 
     pair = gear.pair
     inner_r, outer_r = pair.outer_cone_distance - pair.face_width, pair.outer_cone_distance
-    out = gear.addendum + OUTER_MARGIN * pair.mean_normal_module if outer is None else outer
-    low = -(1 + BELOW_ROOT) * gear.dedendum
-    front, back = _axial(gear, inner_r, low), _axial(gear, outer_r, low)
-    return [(bore / 2, front[1]), front, _axial(gear, inner_r, out), _axial(gear, outer_r, out), back,
-            (bore / 2, back[1])]
+
+    def out(radius: float) -> float:
+        return gear.addendum_at(radius) + OUTER_MARGIN * pair.mean_normal_module if outer is None else outer
+
+    front = _axial(gear, inner_r, -(1 + BELOW_ROOT) * gear.dedendum_at(inner_r))
+    back = _axial(gear, outer_r, -(1 + BELOW_ROOT) * gear.dedendum_at(outer_r))
+    return [(bore / 2, front[1]), front, _axial(gear, inner_r, out(inner_r)), _axial(gear, outer_r, out(outer_r)),
+            back, (bore / 2, back[1])]
 
 
 def check_bore(gear: spiral_bevel.SpiralBevelGear, bore: float) -> None:
@@ -134,7 +141,8 @@ def section_radii(gear: spiral_bevel.SpiralBevelGear) -> np.ndarray:
     pair = gear.pair
     first = pair.outer_cone_distance - pair.face_width
     last = max(math.hypot(pair.outer_cone_distance, offset) for offset in
-               (gear.addendum + OUTER_MARGIN * pair.mean_normal_module, (1 + BELOW_ROOT) * gear.dedendum))
+               (gear.addendum_at(pair.outer_cone_distance) + OUTER_MARGIN * pair.mean_normal_module,
+                (1 + BELOW_ROOT) * gear.dedendum_at(pair.outer_cone_distance)))
     count = max(MIN_SECTIONS, math.ceil((last - first) / (SECTION_STEP * pair.mean_normal_module)) + 1)
     step = (last - first) / (count - 1)
     # Sections at first + (j - phase) * step; pick the phase that keeps R_e off them too.

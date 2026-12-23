@@ -18,6 +18,9 @@ OTHER = SpiralBevelPair(teeth1=13, teeth2=29, module=3.0, face_width=12.0, spira
                         hand='left', cutter_radius=60.0, shaft_angle_deg=80.0, profile_shift1=0.25,
                         thickness_modification1=0.03)
 
+# Tapered depth: face and root cones through the apex, the same flanks.
+TAPERED = replace(PAIR, depth='tapered')
+
 
 def _radii(pair, count=3):
     return np.linspace(pair.outer_cone_distance - pair.face_width, pair.outer_cone_distance, count)
@@ -41,11 +44,12 @@ def _crown_arc(blade, radius):
     return best
 
 
-def _inside_crown_tooth(gear, points):
-    """Whether crown-frame points lie in the crown gear's tooth (blades, tip plane, edge rounds)."""
+def _inside_crown_tooth(gear, points, radius=None):
+    """Whether crown-frame points lie in the crown gear's tooth (blades, tip plane, edge rounds);
+    with ``radius``, the tooth as it cuts on that sphere (tapered depth)."""
 
     inside = np.ones(len(points), dtype=bool)
-    for blade in gear.blades:
+    for blade in (gear.blades if radius is None else gear.blades_at(radius)):
         rho, z = blade.meridian_of(points)
         meridian = np.stack([rho, z], -1)
         inside &= blade.flank_depth(rho, z) >= 0
@@ -65,7 +69,7 @@ def _swept_lower_flank(gear, radius, theta, rolls, phis):
                            np.full_like(phis, math.cos(theta))], -1)
     for roll in rolls:
         back = rot_z(-roll) @ gear.axes.T @ rot_z(gear.turn_rate * roll + gear.shift)
-        inside = _inside_crown_tooth(gear, p @ back.T)
+        inside = _inside_crown_tooth(gear, p @ back.T, radius)
         if inside.any():
             best = max(best, phis[inside].max())
     return best
@@ -307,6 +311,97 @@ def _gap(s1, s2, to_mesh, from_mesh, side, k, z):
     return max(lo - rel, rel - hi)
 
 
+class TaperedDepthTests(unittest.TestCase):
+
+    @classmethod
+    def setUpClass(cls):
+        cls.gears = {(p.depth, g): sb.SpiralBevelGear(p, g) for p in (PAIR, TAPERED) for g in (1, 2)}
+
+    def test_cones_through_the_apex(self):
+        # Root and face cones through the apex at the angles of h_f and h_a at the mean point:
+        # the generated root (fillet start) and tip (flank end) lie on them on every sphere.
+        r_m = PAIR.mean_cone_distance
+        for g in (1, 2):
+            gear = self.gears[('tapered', g)]
+            h_a, h_f = PAIR.depths(g)
+            for radius in list(_radii(PAIR)) + [PAIR.outer_cone_distance + 1.0]:
+                section = gear.section(radius)
+                with self.subTest(gear=g, R=radius):
+                    self.assertAlmostEqual(section.root, gear.delta - math.atan2(h_f, r_m), places=14)
+                    self.assertAlmostEqual(section.tip, gear.delta + math.atan2(h_a, r_m), places=14)
+                    self.assertAlmostEqual(gear.dedendum_at(radius), h_f * radius / r_m, places=12)
+                    for side in (section.lower, section.upper):
+                        root = polar_azimuth(section.fillet_points(side, side.fillet[0]))[0][0]
+                        tip = polar_azimuth(section.flank_points(side, side.flank[1]))[0][0]
+                        self.assertAlmostEqual(root, section.root, places=12)
+                        self.assertAlmostEqual(tip, section.tip, places=12)
+            self.assertIn('tapered depth', TAPERED.report())
+            self.assertIn('Tapered depth (face and root cones through the apex', TAPERED.report())
+
+    def test_same_flanks(self):
+        # The flanks are those of the uniform-depth pair: the same tooth on the pitch cone, the
+        # same flank points wherever both have flank.
+        for g in (1, 2):
+            uniform, tapered = self.gears[('uniform', g)], self.gears[('tapered', g)]
+            self.assertEqual(uniform.shift, tapered.shift)
+            for radius in _radii(PAIR, 4):
+                a, b = uniform.section(radius), tapered.section(radius)
+                for x, y in zip(a.half_widths(uniform.delta), b.half_widths(tapered.delta), strict=True):
+                    self.assertAlmostEqual(x, y, delta=1e-14)
+                for name in ('lower', 'upper'):
+                    sa, sb_ = getattr(a, name), getattr(b, name)
+                    lo, hi = max(min(sa.flank), min(sb_.flank)), min(max(sa.flank), max(sb_.flank))
+                    z = np.linspace(lo, hi, 9)
+                    np.testing.assert_allclose(a.flank_points(sa, z), b.flank_points(sb_, z), atol=1e-15)
+
+    def test_agrees_with_a_brute_force_sweep(self):
+        # At the toe, where the crown tooth's tip lies higher than at the mean point, the swept
+        # tooth cuts the space (fillet and flank) as far as the closed form says.
+        gear = self.gears[('tapered', 1)]
+        radius = PAIR.outer_cone_distance - PAIR.face_width + 0.5
+        section = gear.section(radius)
+        for frac in (0.05, 0.3, 1.0):
+            theta = section.root + frac * (gear.delta - section.root)
+            with self.subTest(theta=theta):
+                exact = section.azimuth(section.lower, theta)
+                rolls = np.linspace(-0.5, 0.5, 1001)
+                fine_phis = np.linspace(exact - 2e-4, exact + 2e-4, 2001)
+                best_roll = max(rolls, key=lambda r: _swept_lower_flank(gear, radius, theta, [r], fine_phis))
+                fine = _swept_lower_flank(gear, radius, theta, np.linspace(best_roll - 1e-3, best_roll + 1e-3, 401),
+                                          fine_phis)
+                self.assertLess(abs(fine - exact), 5e-7)
+                self.assertLessEqual(fine, exact + 1e-9)
+
+    def test_crown_round_meets_flank_and_tip_tangentially(self):
+        # Stacked over the spheres, the crown tooth's edge rounds meet the flank cone and the
+        # tip cone tangentially (3D normals agree where they meet).
+        gear = self.gears[('tapered', 1)]
+        h = 1e-4
+        for radius in _radii(PAIR):
+            for k in range(len(gear.blades)):
+                def round_point(t, r, k=k):
+                    b = gear.blades_at(r)[k]
+                    return b.on_sphere(b.round_meridian(np.array([t])), r)[0][0]
+
+                for t, other in ((0.0, 'tip'), (1.0, 'flank')):
+                    p = round_point(t, radius)
+                    across = round_point(t, radius + h) - round_point(t, radius - h)
+                    dt = 1e-5 if t == 0.0 else -1e-5
+                    along = round_point(t + dt, radius) - p
+                    normal = np.cross(across, along)
+                    normal /= np.linalg.norm(normal)
+                    if other == 'tip':
+                        # The tip cone z = -sin(theta_f) |P| (about the crown axis).
+                        s = math.sin(gear.dedendum_angle)
+                        expect = np.array([s * p[0], s * p[1], s * p[2]]) / np.linalg.norm(p) + np.array([0, 0, 1.0])
+                    else:
+                        b = gear.blades_at(radius)[k]
+                        expect = b.on_sphere(b.flank_meridian(np.array([b.flank_start])), radius)[1][0]
+                    expect /= np.linalg.norm(expect)
+                    with self.subTest(R=radius, blade=k, joint=other):
+                        self.assertLess(1 - abs(normal @ expect), 1e-7)
+
+
 class CommandLineTests(unittest.TestCase):
 
     def test_headless_report(self):
@@ -334,6 +429,31 @@ class CommandLineTests(unittest.TestCase):
             self.assertIn('Bias (relief at heel tip and toe root, nominal): gear 1 -4.0 um', report)
             self.assertIn('Contact pattern (rigid, nominal positions', report)
 
+    def test_tapered_depth(self):
+        import os
+        import tempfile
+        from contextlib import redirect_stderr, redirect_stdout
+        from io import StringIO
+
+        from fine_gear_profile_generator import main
+
+        with tempfile.TemporaryDirectory() as tmp:
+            with redirect_stdout(StringIO()), self.assertRaises(SystemExit) as stop:
+                main.main(['--headless', '--bevel', '--z1', '12', '--z2', '20', '--module', '2',
+                           '--face-width', '6', '--spiral-angle', '35', '--bevel-depth', 'tapered',
+                           '--blade-angle-relief', '0.005', '--output-dir', tmp, '--name', 'pair'])
+            self.assertEqual(stop.exception.code, 0)
+            with open(os.path.join(tmp, 'pair.txt'), encoding='utf-8') as handle:
+                report = handle.read()
+            self.assertIn('face-milled, tapered depth', report)
+            self.assertIn('Blade angle change (relief at the tip on the mean sphere, + tip / - root): gear 1 5.0 um',
+                          report)
+        # Straight bevel gears have tapered depth anyway: the option is refused there.
+        with redirect_stdout(StringIO()), redirect_stderr(StringIO()), self.assertRaises(SystemExit) as stop:
+            main.main(['--headless', '--bevel', '--z1', '12', '--z2', '20', '--module', '2', '--face-width', '6',
+                       '--bevel-depth', 'tapered'])
+        self.assertNotEqual(stop.exception.code, 0)
+
     def test_crowning_needs_a_spiral_bevel(self):
         from contextlib import redirect_stderr, redirect_stdout
         from io import StringIO
@@ -355,7 +475,7 @@ class MeshTests(unittest.TestCase):
     def test_conjugate_without_backlash(self):
         # On spheres about the apex, at several rolls, both flanks of gear 1 touch gear 2
         # (some pair of teeth) and nowhere cut into it.
-        for pair in (PAIR, OTHER):
+        for pair in (PAIR, OTHER, TAPERED):
             g1, g2 = sb.SpiralBevelGear(pair, 1), sb.SpiralBevelGear(pair, 2)
             for radius in _radii(pair):
                 s1, s2 = g1.section(radius), g2.section(radius)
@@ -363,7 +483,8 @@ class MeshTests(unittest.TestCase):
                     to_mesh = sb.gear_to_mesh(g1, roll)
                     from_mesh = sb.gear_to_mesh(g2, roll).T
                     for side in (s1.lower, s1.upper):
-                        with self.subTest(pair=pair.hand, R=radius, roll=roll, side=g1.side(side.blade)):
+                        with self.subTest(pair=(pair.hand, pair.depth), R=radius, roll=roll,
+                                          side=g1.side(side.blade)):
                             touches = []
                             grid = np.linspace(*side.flank, 60)
                             step = abs(grid[1] - grid[0])
@@ -468,6 +589,44 @@ class LocalisationTests(unittest.TestCase):
                 fine = _swept_lower_flank(gear, radius, theta,
                                           np.linspace(best_roll - 1e-3, best_roll + 1e-3, 401), fine_phis)
                 self.assertLess(abs(fine - exact), 5e-7)
+
+    def test_blade_angle_change(self):
+        # The flank turns about the pitch cone: unchanged there, relieved by about the input at
+        # the tip on the mean sphere and filled by about as much as far below the pitch cone.
+        relief = 0.02
+        for g in (1, 2):
+            plain = self.gears[g][0]
+            turned = sb.SpiralBevelGear(replace(PAIR, **{f'blade_angle_relief{g}': relief}), g)
+            changes = turned.blade_angle_changes()
+            self.assertTrue(all(0.3 < d < 0.6 for d in changes), changes)
+            for name in ('lower', 'upper'):
+                for radius in _radii(PAIR):
+                    with self.subTest(gear=g, flank=name, R=radius):
+                        self.assertAlmostEqual(_flank_shift(plain, turned, radius, plain.delta, name), 0.0,
+                                               delta=1e-12)
+                radius = PAIR.mean_cone_distance
+                tip = _flank_shift(plain, turned, radius, plain.face_polar(radius), name)
+                below = _flank_shift(plain, turned, radius, 2 * plain.delta - plain.face_polar(radius), name)
+                with self.subTest(gear=g, flank=name):
+                    self.assertAlmostEqual(tip, relief, delta=0.05 * relief)
+                    self.assertAlmostEqual(below, -relief, delta=0.25 * relief)
+        with self.assertRaises(ValueError):
+            sb.SpiralBevelGear(replace(PAIR, blade_angle_relief1=0.5), 1)
+        self.assertIn('Blade angle change (relief at the tip on the mean sphere, + tip / - root): gear 2 20.0 um',
+                      replace(PAIR, blade_angle_relief2=0.02).report())
+
+    def test_turned_still_generated_exactly(self):
+        gear = sb.SpiralBevelGear(replace(PAIR, blade_angle_relief1=-0.02, profile_crowning1=0.01), 1)
+        radius = PAIR.mean_cone_distance
+        section = gear.section(radius)
+        theta = 0.5 * (gear.delta + section.tip)
+        exact = section.azimuth(section.lower, theta)
+        rolls = np.linspace(-0.5, 0.5, 1001)
+        fine_phis = np.linspace(exact - 2e-4, exact + 2e-4, 2001)
+        best_roll = max(rolls, key=lambda r: _swept_lower_flank(gear, radius, theta, [r], fine_phis))
+        fine = _swept_lower_flank(gear, radius, theta, np.linspace(best_roll - 1e-3, best_roll + 1e-3, 401),
+                                  fine_phis)
+        self.assertLess(abs(fine - exact), 5e-7)
 
     def test_profile_crowned_still_generated_exactly(self):
         gear = self.profiled[1]

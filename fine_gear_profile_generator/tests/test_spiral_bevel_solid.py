@@ -71,7 +71,8 @@ class SpiralBevelSolidTests(unittest.TestCase):
         # the front cone (square to the pitch cone at R_i) cuts the root at sqrt(R_i^2 + h_f^2).
         step = 2e-4
         pair = self.pair
-        inner = math.hypot(pair.outer_cone_distance - pair.face_width, self.gear.dedendum)
+        inner = math.hypot(pair.outer_cone_distance - pair.face_width,
+                           self.gear.dedendum_at(pair.outer_cone_distance - pair.face_width))
         outer = pair.outer_cone_distance
         worst = 0.0
         radii = np.linspace(inner + 0.05, outer - 0.05, 7)
@@ -178,6 +179,29 @@ class LocalisedSolidTests(SpiralBevelSolidTests):
 
     def test_step_files(self):
         self.skipTest("STEP files are tested with the plain pair.")
+
+
+class TaperedSolidTests(SpiralBevelSolidTests):
+    """Gear 1 with tapered depth: face and root cones through the apex."""
+
+    pair, number, bore = replace(PAIR, depth="tapered"), 1, BORE
+
+    def test_tapered(self):
+        # The blank follows the tapered cones: deeper teeth at the heel than at the toe.
+        profile = self.module.blank_profile(self.gear, self.bore)
+        uniform = self.module.blank_profile(sb.SpiralBevelGear(PAIR, 1), self.bore)
+        self.assertNotEqual(profile, uniform)
+        self.assertLess(self.gear.dedendum_at(PAIR.outer_cone_distance - PAIR.face_width), self.gear.dedendum)
+
+    def test_step_files(self):
+        self.skipTest("STEP files are tested with the plain pair.")
+
+
+class TaperedGear2SolidTests(TaperedSolidTests):
+    pair, number, bore = replace(PAIR, depth="tapered"), 2, BORE
+
+    def test_tapered(self):
+        self.assertTrue(self.gear.tapered)
 
 
 if __name__ == '__main__':
