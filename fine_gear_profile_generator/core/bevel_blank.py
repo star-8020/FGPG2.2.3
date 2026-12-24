@@ -17,9 +17,13 @@ standard may define them otherwise):
   radius all grow in proportion to the cone distance, so the face cone, root
   cone and pitch cone share the apex.  Every tooth surface is then a cone
   through the apex and the coefficients below have the same value at any cone
-  distance (heel, mean point or toe).  ISO 23509-1 also covers uniform
-  clearance and uniform depth, where the face cone of one gear is parallel to
-  the root cone of its mate; those are not implemented.
+  distance (heel, mean point or toe).
+* On request (``tip_cone = 'parallel'``) the tip cone runs parallel to the root
+  cone of the mate instead of through the apex, as Gleason's does (KHK, *Gear
+  Technical Reference*, tables 4.16 and 4.20: ``delta_a1 = delta_1 +
+  theta_f2``): the clearance is the same along the face.  The addendum at the
+  heel (spiral bevel gears: at the mean point), the flanks and the root are the
+  same; only the height of the tips along the face changes.
 * ``h_ae = m (h_a* + x)``, ``h_fe = m (h_f* - x)`` with the profile shift
   coefficient ``x`` (ISO 23509-1: ``x_hm``).
 * Tooth thickness at the heel, as an arc of the pitch circle ``d_e``:
@@ -42,6 +46,8 @@ from dataclasses import dataclass, field
 from typing import Optional, Tuple
 
 GEARS = (1, 2)
+# Tip cone of tapered teeth: through the apex (FGPG's default) or parallel to the mate's root cone.
+TIP_CONES = ("apex", "parallel")
 
 
 @dataclass(frozen=True)
@@ -61,6 +67,9 @@ class BevelGearPair:
         profile_shift1, profile_shift2: ``x``; ``None`` for gear 2 is ``-x1``.
         thickness_modification1, thickness_modification2: ``x_s``; ``None`` for
             gear 2 is ``-x_s1``.
+        tip_cone: ``'apex'`` (the default: tip cone through the apex, so the clearance
+            shrinks toward the toe) or ``'parallel'`` (parallel to the mate's root cone,
+            Gleason's convention: the same clearance along the face).
     """
 
     teeth1: int
@@ -76,6 +85,7 @@ class BevelGearPair:
     profile_shift2: Optional[float] = None
     thickness_modification1: float = 0.0
     thickness_modification2: Optional[float] = None
+    tip_cone: str = "apex"
 
     def teeth(self, gear: int) -> int:
         return self.teeth1 if gear == 1 else self.teeth2
@@ -114,6 +124,8 @@ class BevelGearPair:
             raise ValueError("Addendum and dedendum factors must be positive.")
         if self.edge_radius_factor < 0:
             raise ValueError(f"Edge radius factor must not be negative (got {self.edge_radius_factor}).")
+        if self.tip_cone not in TIP_CONES:
+            raise ValueError(f"Tip cone must be 'apex' or 'parallel' (got {self.tip_cone!r}).")
         for gear in GEARS:
             delta = pitch_angles(self)[gear - 1]
             if not 0 < delta < math.pi / 2:
@@ -157,6 +169,9 @@ class BevelBlank:
             thickness ``s_c = m (pi/2 - 2 x tan(alpha) - x_s)``.
         edge_radius_angle: Edge radius of the crown gear's tooth as an angle
             (geodesic radius on the unit sphere), ``rho_a0* m / R_e``.
+        tip_tilt: Angle between tip cone and pitch cone when the tip cone does not run
+            through the apex (``theta_f`` of the mate, tip cone parallel to its root cone).
+        addendum_angle: ``theta_a = atan(h_ae / R_e)``, the angle of the tip at the heel.
     """
 
     gear: int
@@ -171,6 +186,7 @@ class BevelBlank:
     profile_shift: float
     thickness_modification: float
     edge_radius_factor: float
+    tip_tilt: Optional[float] = None
     addendum_angle: float = field(init=False)
     dedendum_angle: float = field(init=False)
 
@@ -180,9 +196,40 @@ class BevelBlank:
 
     @property
     def face_angle(self) -> float:
-        """Tip cone angle ``delta_a = delta + theta_a`` (tapered depth; ISO 23509-1)."""
+        """Tip cone angle ``delta_a``: ``delta + theta_a`` (through the apex), or ``delta``
+        plus the mate's ``theta_f`` (parallel to the mate's root cone)."""
 
-        return self.pitch_angle + self.addendum_angle
+        return self.pitch_angle + (self.addendum_angle if self.tip_tilt is None else self.tip_tilt)
+
+    @property
+    def tip_clearance(self) -> Optional[float]:
+        """Clearance (mm) to the mate's root cone, square to it, when the two cones are parallel."""
+
+        if self.tip_tilt is None:
+            return None
+        return self.outer_cone_distance * math.sin(self.tip_tilt) - self.addendum * math.cos(self.tip_tilt)
+
+    def tip_offset(self, cone_distance: float) -> float:
+        """Addendum at ``cone_distance``, square to the pitch cone (mm)."""
+
+        if self.tip_tilt is None:
+            return self.addendum * cone_distance / self.outer_cone_distance
+        return self.addendum - (self.outer_cone_distance - cone_distance) * math.tan(self.tip_tilt)
+
+    def tip_polar_at(self, cone_distance: float) -> float:
+        """Polar angle of the tip where the cone square to the pitch cone at ``cone_distance``
+        meets the tip cone."""
+
+        if self.tip_tilt is None:
+            return self.face_angle
+        return self.pitch_angle + math.atan2(self.tip_offset(cone_distance), cone_distance)
+
+    def tip_polar(self, radius: float) -> float:
+        """Polar angle of the tip cone on the sphere ``radius`` about the apex."""
+
+        if self.tip_tilt is None:
+            return self.face_angle
+        return self.face_angle - math.asin(self.tip_clearance / radius)
 
     @property
     def root_angle(self) -> float:
@@ -248,10 +295,13 @@ class BevelBlank:
             f"R_i = {self.inner_cone_distance:.4f} mm, b = {self.face_width:.4f} mm",
             f"  h_ae = {self.addendum:.4f} mm, h_fe = {self.dedendum:.4f} mm, x = {self.profile_shift:g}, "
             f"x_s = {self.thickness_modification:g}, s_e = {self.outer_tooth_thickness:.4f} mm",
-            f"  theta_a = {deg(self.addendum_angle):.4f} deg, theta_f = {deg(self.dedendum_angle):.4f} deg, "
+            f"  theta_a = {deg(self.face_angle - self.pitch_angle):.4f} deg, theta_f = {deg(self.dedendum_angle):.4f} deg, "
             f"delta_a = {deg(self.face_angle):.4f} deg, delta_f = {deg(self.root_angle):.4f} deg",
             f"  crown gear z_c = {self.crown_teeth:.4f}, virtual teeth z_v = {self.virtual_teeth:.4f}",
-        ])
+        ] + ([] if self.tip_tilt is None else [
+            f"  Tip cone parallel to the mate's root cone (Gleason): addendum at the toe "
+            f"{self.tip_offset(self.inner_cone_distance):.4f} mm, clearance {self.tip_clearance:.4f} mm along the "
+            f"whole face"]))
 
 
 def blank(pair: BevelGearPair, gear: int) -> BevelBlank:
@@ -261,7 +311,7 @@ def blank(pair: BevelGearPair, gear: int) -> BevelBlank:
         raise ValueError(f"gear must be 1 or 2 (got {gear!r}).")
     pair.validate()
     x = pair.profile_shift(gear)
-    return BevelBlank(
+    out = BevelBlank(
         gear=gear,
         teeth=pair.teeth(gear),
         module=pair.module,
@@ -274,7 +324,13 @@ def blank(pair: BevelGearPair, gear: int) -> BevelBlank:
         profile_shift=x,
         thickness_modification=pair.thickness_modification(gear),
         edge_radius_factor=pair.edge_radius_factor,
+        tip_tilt=(None if pair.tip_cone == "apex" else math.atan2(
+            pair.module * (pair.dedendum_factor - pair.profile_shift(3 - gear)), outer_cone_distance(pair))),
     )
+    if not out.tip_offset(out.inner_cone_distance) > 0:
+        raise ValueError(f"Gear {gear}: with the tip cone parallel to the mate's root cone no addendum is left at "
+                         f"the toe; reduce the face width.")
+    return out
 
 
 def blanks(pair: BevelGearPair) -> Tuple[BevelBlank, BevelBlank]:
@@ -343,6 +399,9 @@ class SpiralBevelPair:
             root (positive) or the tip.  Made by turning both blades of the gear's crown tooth
             about their points on the pitch plane (a change of blade angle, as with a blade
             angle mismatch between the members' cutters); 0 (the default) keeps the blades.
+        tip_cone: Tip cone of tapered teeth, as :class:`BevelGearPair` (``'parallel'``: ``h_a``
+            at the mean cone distance, the tip cone parallel to the mate's root cone).  With
+            uniform depth all cones of a pair are parallel anyway.
         cutting: ``'face_milling'`` (the default: single indexing, the tooth line on the
             crown gear's pitch plane is a circle of radius ``r_c``) or ``'face_hobbing'``
             (continuous indexing: cutter and crown gear turn together, one crown pitch per
@@ -381,6 +440,7 @@ class SpiralBevelPair:
     blade_angle_relief2: float = 0.0
     cutting: str = "face_milling"
     blade_groups: int = 5
+    tip_cone: str = "apex"
 
     def as_straight(self) -> BevelGearPair:
         """The same pitch cones, sizes and depths as inputs of :class:`BevelGearPair`."""
@@ -471,6 +531,16 @@ class SpiralBevelPair:
             raise ValueError(f"Hand must be 'right' or 'left' (got {self.hand!r}).")
         if self.depth not in DEPTHS:
             raise ValueError(f"Depth must be 'uniform' or 'tapered' (got {self.depth!r}).")
+        if self.tip_cone not in TIP_CONES:
+            raise ValueError(f"Tip cone must be 'apex' or 'parallel' (got {self.tip_cone!r}).")
+        if self.tip_cone == "parallel":
+            if self.depth != "tapered":
+                raise ValueError("The tip cone option is for tapered depth: with uniform depth the tip cone is "
+                                 "always parallel to the mate's root cone.")
+            for gear in GEARS:
+                if not self.depths(gear)[0] - 0.5 * self.face_width * math.tan(self.tip_tilt(gear)) > 0:
+                    raise ValueError(f"Gear {gear}: with the tip cone parallel to the mate's root cone no addendum "
+                                     f"is left at the toe; reduce the face width.")
         if self.cutting not in CUTTINGS:
             raise ValueError(f"Cutting must be 'face_milling' or 'face_hobbing' (got {self.cutting!r}).")
         if self.cutting == "face_hobbing":
@@ -524,6 +594,15 @@ class SpiralBevelPair:
         m = self.mean_normal_module
         return m * (self.addendum_factor + x), m * (self.dedendum_factor - x)
 
+    def tip_tilt(self, gear: int) -> Optional[float]:
+        """Angle between tip cone and pitch cone of tapered teeth whose tip cone is parallel to
+        the mate's root cone (the mate's ``theta_f``); ``None`` for a tip cone through the
+        apex or uniform depth."""
+
+        if self.tip_cone != "parallel" or self.depth != "tapered":
+            return None
+        return math.atan2(self.depths(3 - gear)[1], self.mean_cone_distance)
+
     def report(self) -> str:
         pair = self.as_straight()
         deg = math.degrees
@@ -548,11 +627,20 @@ class SpiralBevelPair:
                          f"at the mean point {self.tooth_line_curvature_radius():.4f} mm")
         if self.depth == "tapered":
             r_m = self.mean_cone_distance
+            def theta_a(g):
+                tilt = self.tip_tilt(g)
+                return math.atan2(self.depths(g)[0], r_m) if tilt is None else tilt
+
             angles = ", ".join(
-                f"gear {g} theta_a = {deg(math.atan2(self.depths(g)[0], r_m)):.4f} deg, "
+                f"gear {g} theta_a = {deg(theta_a(g)):.4f} deg, "
                 f"theta_f = {deg(math.atan2(self.depths(g)[1], r_m)):.4f} deg" for g in GEARS)
-            lines.append("  Tapered depth (face and root cones through the apex; h_a, h_f at the mean point): "
-                         + angles)
+            cones = ("face and root cones through the apex" if self.tip_cone == "apex" else
+                     "root cones through the apex, tip cones parallel to the mate's root cone (Gleason)")
+            lines.append(f"  Tapered depth ({cones}; h_a, h_f at the mean point): " + angles)
+            if self.tip_cone == "parallel":
+                lines.append("  Clearance along the whole face: " + ", ".join(
+                    f"gear {g} tip {r_m * math.sin(theta_a(g)) - self.depths(g)[0] * math.cos(theta_a(g)):.4f} mm"
+                    for g in GEARS))
         crowned = [g for g in GEARS if self.lengthwise_crowning(g)]
         if crowned:
             lines.append("  Lengthwise crowning (nominal, at toe and heel): " + ", ".join(

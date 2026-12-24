@@ -47,6 +47,9 @@ class BevelOptionTests(unittest.TestCase):
         self.refused(('--bevel', '--z1', '20', '--z2', '40', '--module', '2', '--face-width', '8',
                       '--spiral-hand', 'left', '--cutter-radius', '90'), '--spiral-hand, --cutter-radius')
 
+    def test_tip_cone_needs_tapered_depth(self):
+        self.refused(BEVEL + ('--spiral-angle', '35', '--bevel-tip-cone', 'parallel'), 'tapered depth')
+
     def test_blade_groups_need_face_hobbing(self):
         self.refused(BEVEL + ('--spiral-angle', '35', '--blade-groups', '3'), '--bevel-cutting face-hobbing')
 
@@ -58,6 +61,7 @@ class BevelOptionTests(unittest.TestCase):
 
     def test_bevel_options_need_bevel(self):
         for args in (('--spiral-hand', 'left'), ('--cutter-radius', '90'), ('--spiral-angle', '35'),
+                     ('--bevel-tip-cone', 'parallel'),
                      ('--shaft-angle', '80'), ('--blade-groups', '3')):
             self.refused(args, f'only for bevel gears: {args[0]}', '--headless --bevel')
 

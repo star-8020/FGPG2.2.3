@@ -166,7 +166,7 @@ class DrawingGear:
     def tip_offset(self, cone_distance: float) -> float:
         if self.spiral:
             return self.model.addendum_at(cone_distance)
-        return cone_distance * math.tan(self.blank.face_angle - self.delta)
+        return self.blank.tip_offset(cone_distance)
 
     def root_offset(self, cone_distance: float) -> float:
         if self.spiral:
@@ -322,7 +322,10 @@ def _straight_back_cone(gear: DrawingGear, cone_distance: float) -> BackConeToot
     # The tooth surfaces are cones through the apex: a unit-sphere point at polar angle
     # theta lies on the back cone at the distance R / cos(theta - delta) from the apex.
     out = []
-    for role, side, units in gear.section.outline(land_count=2, fillet_count=FILLET_POINTS,
+    tooth = gear.section
+    if gear.blank.tip_tilt is not None:  # the tip's polar angle changes along the face
+        tooth = bevel.tooth_section(gear.pair, gear.gear, gear.blank.tip_polar_at(cone_distance))
+    for role, side, units in tooth.outline(land_count=2, fillet_count=FILLET_POINTS,
                                                   flank_count=FLANK_POINTS):
         theta, _ = polar_azimuth(units)
         points = units * (cone_distance / np.cos(theta - gear.delta))[:, None]
@@ -648,13 +651,36 @@ def _cone_point(origin, across, height, w: float, polar_of, start: float) -> np.
     return origin + w * across + h * height
 
 
+def _land(origin, across, height, start: np.ndarray, end: np.ndarray, polar_of, count: int = 24) -> np.ndarray:
+    """Points of a land (on the cone ``polar_of``) in the normal section between two of its points."""
+
+    first, last = (float((p - origin) @ across) for p in (start, end))
+    near = float((start - origin) @ height)
+    inside = [_cone_point(origin, across, height, float(w), polar_of, near)
+              for w in np.linspace(first, last, count)[1:-1]]
+    return np.array([start, *inside, end])
+
+
 def _straight_normal_section(gear: DrawingGear) -> NormalSection:
     origin, along, across, height, beta = _normal_frame(gear)
     level = float(origin @ along)
     parts = []
-    for role, side, units in gear.section.outline(land_count=24, fillet_count=FILLET_POINTS,
+    tooth, tip_polar = gear.section, gear.blank.tip_polar
+    if gear.blank.tip_tilt is not None:
+        # Where the flanks meet the tip cone in this plane: polar angle and distance from the
+        # apex of that point depend on each other only slightly.
+        polar = gear.blank.tip_polar_at(gear.mean)
+        for _ in range(20):
+            tooth = bevel.tooth_section(gear.pair, gear.gear, polar)
+            end = tooth.flank_points(np.array([tooth.flank_rolls[1]]))[0]
+            before, polar = polar, tip_polar(level / float(end @ along))
+            if abs(polar - before) < 1e-15:
+                break
+    for role, side, units in tooth.outline(land_count=24, fillet_count=FILLET_POINTS,
                                                   flank_count=FLANK_POINTS):
         points = units * (level / (units @ along))[:, None]  # every tooth surface is a cone through the apex
+        if role == "top_land" and gear.blank.tip_tilt is not None:
+            points = _land(origin, across, height, points[0], points[-1], tip_polar)
         parts.append((role, side, np.stack([(points - origin) @ across, (points - origin) @ height], -1)))
     half = gear.section.half_thickness(gear.delta)
     chord = []
@@ -665,7 +691,7 @@ def _straight_normal_section(gear: DrawingGear) -> NormalSection:
         chord.append(np.array([(point - origin) @ across, (point - origin) @ height]))
     section = NormalSection(gear.gear, gear.teeth, gear.mean, beta, origin, along, across, height, parts,
                             (chord[0], chord[1]), np.zeros(2), gear.delta, gear.inner, gear.outer)
-    section.tip = _tip_on_centre_line(section, lambda r: gear.blank.face_angle)
+    section.tip = _tip_on_centre_line(section, tip_polar)
     return section
 
 
@@ -690,13 +716,23 @@ def _tip_on_centre_line(section: NormalSection, face_polar) -> np.ndarray:
     return middle + brentq(gap, 0.0, hi, xtol=1e-14) * up
 
 
+# Points per curve in the search for the crossing of a root fillet and an undercut flank.
+JUNCTION_POINTS = 400
+
+
 def _crossing_2d(fa, span_a, fb, span_b, skip: int = 0, count: int = 80, junction: bool = True,
                  guess: Optional[Tuple[float, float]] = None) -> Optional[Tuple[float, float]]:
     """First crossing of two plane curves (``f(params) -> points``), as parameters ``(u_a, u_b)``,
     or ``None``.  ``span_a`` runs towards a junction of the curves and ``span_b`` away from it;
-    ``skip`` segments next to it are left out (the curves meet there by construction)."""
+    ``skip`` segments next to it are left out (the curves meet there by construction).  With
+    a ``junction`` the points are closer together toward it: where undercut begins the crossing
+    lies next to it."""
 
-    ua, ub = np.linspace(*span_a, count), np.linspace(*span_b, count)
+    if junction:
+        s = np.linspace(0.0, 1.0, JUNCTION_POINTS) ** 2
+        ua, ub = (span_a[1] - (span_a[1] - span_a[0]) * s)[::-1], span_b[0] + (span_b[1] - span_b[0]) * s
+    else:
+        ua, ub = np.linspace(*span_a, count), np.linspace(*span_b, count)
     a, b = fa(ua), fb(ub)
     hit = None
     for i in range(len(a) - 1 - skip):
@@ -708,8 +744,7 @@ def _crossing_2d(fa, span_a, fb, span_b, skip: int = 0, count: int = 80, junctio
             u = ((q[:, 0] - p[0]) * r[1] - (q[:, 1] - p[1]) * r[0]) / denom
         ok = (t >= 0) & (t <= 1) & (u >= 0) & (u <= 1)
         if skip == 0 and junction and i == len(a) - 2:
-            # The shared end itself is no crossing.
-            ok[0] &= ~((t[0] > 1 - 1e-6) & (u[0] < 1e-6))
+            ok[0] = False  # the shared end itself is no crossing
         hits = np.nonzero(ok)[0]
         if len(hits):
             j = int(hits[0])
@@ -872,14 +907,8 @@ def _spiral_normal_section(gear: DrawingGear) -> NormalSection:
     name_low = spiral_bevel.SpiralBevelGear.side(lower.blade)
     name_up = spiral_bevel.SpiralBevelGear.side(upper.blade)
 
-    def land(a3, b3, polar_of, count=24):
-        wa, wb = (float((p - origin) @ across) for p in (a3, b3))
-        ha = float((a3 - origin) @ height)
-        pts = [a3]
-        for w in np.linspace(wa, wb, count)[1:-1]:
-            pts.append(_cone_point(origin, across, height, float(w), polar_of, ha))
-        pts.append(b3)
-        return np.array(pts)
+    def land(a3, b3, polar_of):
+        return _land(origin, across, height, a3, b3, polar_of)
 
     def bottom(fillet_start, toward):
         """The bottom land from the fillet's start to the middle of the space (as on the sphere

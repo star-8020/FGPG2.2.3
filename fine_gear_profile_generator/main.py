@@ -379,7 +379,7 @@ def run_bevel_headless(args, given: dict) -> int:
     Uses ``--z1``, ``--z2``, ``--module`` (outer transverse module), ``--face-width``,
     ``--shaft-angle``, ``--pressure-angle``, ``--addendum``, ``--dedendum``,
     ``--hob-edge`` (edge radius of the crown gear's tooth), ``--x1``, ``--x2``,
-    ``--bore``, ``--bore-2``, ``--dxf-reference``, ``--name`` and ``--output-dir``;
+    ``--bore``, ``--bore-2``, ``--bevel-tip-cone``, ``--dxf-reference``, ``--name`` and ``--output-dir``;
     writes ``<name>.txt``, ``<name>.dxf`` (axial section and developed back and pitch
     cones, see ``core/bevel_drawing.py``), ``<name>.png`` and, with ``--step``,
     ``<name>.step``, ``<name>_gear1.step`` and ``<name>_gear2.step``.  With
@@ -408,7 +408,7 @@ def run_bevel_headless(args, given: dict) -> int:
             raise ValueError(f"a bevel gear pair needs {', '.join(missing)}.")
         values = {'shaft_angle_deg': args.shaft_angle, 'pressure_angle_deg': args.pressure_angle,
                   'addendum_factor': args.a, 'dedendum_factor': args.d, 'edge_radius_factor': args.c,
-                  'profile_shift1': args.x1, 'profile_shift2': args.x2}
+                  'profile_shift1': args.x1, 'profile_shift2': args.x2, 'tip_cone': args.bevel_tip_cone}
         values = {k: v for k, v in values.items() if v is not None}
         if spiral:
             extra = {'hand': args.spiral_hand, 'cutter_radius': args.cutter_radius,
@@ -595,6 +595,10 @@ def main(argv: Optional[list[str]] = None) -> None:
                         help='Headless, with --bevel --spiral-angle: tooth depth of the spiral bevel pair, uniform '
                              '(default: face and root cones parallel to the pitch cone) or tapered (through the '
                              'apex; the same flanks).')
+    parser.add_argument('--bevel-tip-cone', choices=('apex', 'parallel'),
+                        help="Headless, with --bevel: tip cone of tapered teeth, through the apex (default) or "
+                             "parallel to the mate's root cone (Gleason's convention: the same clearance along "
+                             "the face). A spiral bevel pair needs --bevel-depth tapered for it.")
     parser.add_argument('--bevel-cutting', choices=('face-milling', 'face-hobbing'),
                         help='Headless, with --bevel --spiral-angle: face milling (default: single indexing, '
                              'circular tooth line) or face hobbing (continuous indexing, extended-epicycloid '

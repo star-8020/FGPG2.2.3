@@ -204,6 +204,18 @@ class TaperedGear2SolidTests(TaperedSolidTests):
         self.assertTrue(self.gear.tapered)
 
 
+class ParallelTipConeSolidTests(TaperedSolidTests):
+    """Gear 1 with its tip cone parallel to the mate's root cone (Gleason)."""
+
+    pair, number, bore = replace(PAIR, depth="tapered", tip_cone="parallel", dedendum_factor=1.4), 1, BORE
+
+    def test_tapered(self):
+        apex = sb.SpiralBevelGear(replace(self.pair, tip_cone="apex"), 1)
+        toe, heel = self.pair.outer_cone_distance - self.pair.face_width, self.pair.outer_cone_distance
+        self.assertLess(self.gear.addendum_at(toe), apex.addendum_at(toe) - 1e-3)
+        self.assertGreater(self.gear.addendum_at(heel), apex.addendum_at(heel) + 1e-3)
+
+
 class HobbedSolidTests(SpiralBevelSolidTests):
     """Gear 1 of a face-hobbed pair (continuous indexing, extended-epicycloid tooth lines)."""
 

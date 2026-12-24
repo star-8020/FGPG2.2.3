@@ -95,6 +95,7 @@ BEVEL_FIELDS = [
 ]
 BEVEL_HANDS = ("right", "left")
 BEVEL_DEPTHS = ("uniform", "tapered")
+BEVEL_TIP_CONES = ("apex", "parallel")
 BEVEL_CUTTINGS = ("face_milling", "face_hobbing")
 # Contact localisation of a spiral bevel pair (0 or blank = none: the exact conjugate teeth).
 BEVEL_LOCALISATION_FIELDS = [
@@ -703,6 +704,12 @@ class GearApp(tk.Tk):
                      state="readonly", width=15).grid(row=row, column=1, sticky="w", padx=5)
         ttk.Label(frame, text="(tapered: cones through the apex)").grid(row=row, column=2, sticky="w")
         row += 1
+        ttk.Label(frame, text="Tip Cone (straight, tapered) =").grid(row=row, column=0, sticky="w", pady=2)
+        self.vars['bevel_tip_cone'] = tk.StringVar(value=self.defaults.get('bevel_tip_cone') or 'apex')
+        ttk.Combobox(frame, textvariable=self.vars['bevel_tip_cone'], values=list(BEVEL_TIP_CONES),
+                     state="readonly", width=15).grid(row=row, column=1, sticky="w", padx=5)
+        ttk.Label(frame, text="(parallel to mate's root: Gleason)").grid(row=row, column=2, sticky="w")
+        row += 1
         ttk.Label(frame, text="Cutting (spiral) =").grid(row=row, column=0, sticky="w", pady=2)
         self.vars['bevel_cutting'] = tk.StringVar(value=self.defaults.get('bevel_cutting') or 'face_milling')
         ttk.Combobox(frame, textvariable=self.vars['bevel_cutting'], values=list(BEVEL_CUTTINGS),
@@ -727,6 +734,7 @@ class GearApp(tk.Tk):
             addendum_factor=float(text('addendum_factor_a')), dedendum_factor=float(text('dedendum_factor_d')),
             edge_radius_factor=_float_or(text('bevel_edge_radius'), 0.2),
             profile_shift1=float(text('offset_factor_x')), profile_shift2=optional_float(text('bevel_x2')),
+            tip_cone=text('bevel_tip_cone') or 'apex',
         )
         if not values['face_width'] > 0:
             raise ValueError("a bevel gear pair needs a face width (frame 1).")

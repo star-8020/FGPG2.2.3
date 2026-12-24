@@ -165,7 +165,10 @@ drawing: the axial section and the teeth on the developed back and pitch cones, 
 (edge radius of the crown gear's tooth), `--x1`, `--x2`, `--bore`, `--bore-2` apply. Each gear's
 apex is at the origin, its axis +z; in `<name>.step` the common pitch plane is z = 0. The bevel
 teeth use their own point counts (80 per fillet, 120 per flank, well within 0.001 µm);
-`--shape-tolerance` does not apply to them and is refused. See [Bevel gears](docs/bevel.md).
+`--shape-tolerance` does not apply to them and is refused. `--bevel-tip-cone parallel` runs each tip
+cone parallel to the mate's root cone (Gleason: the same clearance along the whole face; also for
+spiral pairs with tapered depth) instead of through the apex, the default; the flanks and roots do
+not change. See [Bevel gears](docs/bevel.md).
 
 ```
 python -m fine_gear_profile_generator.main --headless --bevel --z1 20 --z2 40 --module 3 --face-width 22 --bore 10 --step
@@ -187,7 +190,7 @@ In the GUI, frame **1.6. Bevel Gear Pair**: with **Bevel gear pair** ticked, Run
 pair from m (outer transverse module), z1, z2, alpha, x1, a, d, the face width and the bores of
 the frames above, and the frame's shaft angle, x2 (blank = -x1), edge radius (blank = 0.2),
 spiral angle (blank = straight bevel), spiral hand, cutter radius, blade groups, tooth depth (uniform or
-tapered), cutting (face milling or hobbing) and, folded, the contact localisation (0 = none). The report shows the blank data, notes and (localised pairs) the
+tapered), tip cone (through the apex or parallel to the mate's root cone), cutting (face milling or hobbing) and, folded, the contact localisation (0 = none). The report shows the blank data, notes and (localised pairs) the
 contact pattern; STEP 3D Solids and DXF Reference Layer apply.
 
 The bevel DXF shows each view with a text that says what it is (layers `BEVEL_1`, `BEVEL_2`,
@@ -590,12 +593,13 @@ checks that.
 
 - Bevel gears (issue #45): straight and face-milled spiral bevel gears from the GUI and the
   command line (`--bevel`, `--spiral-angle`: report, DXF drawing and STEP). Spiral bevels have uniform
-  or tapered depth (`--bevel-depth`; tapered: cones through the apex, FGPG's convention); contact
+  or tapered depth (`--bevel-depth`; tapered: cones through the apex, FGPG's convention; `--bevel-tip-cone parallel` for
+  Gleason's tip cones); contact
   localisation by lengthwise and profile crowning, bias and blade angle change
   (`--lengthwise-crowning`, `--bevel-profile-crowning`, `--bevel-bias`, `--blade-angle-relief`,
   default 0: exact conjugate teeth with line contact). Where gear 2's slot is narrower at the toe than its
   two edge rounds, the root fillets meet in a crease (reported; ISO 23509's slot width limits
-  are not checked). The DXF has no normal section and no dimensions; no load capacity.
+  are not checked). No load capacity.
   Tapered depth, sizes at the heel and the blank's front and back faces are FGPG's conventions
   until they are checked against ISO 23509-1 (see [Bevel gears](docs/bevel.md)).
 

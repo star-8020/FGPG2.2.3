@@ -693,6 +693,19 @@ class TestGearAppGui(unittest.TestCase):
         self.assertIn('Gear 2 blade angles changed by:', self.app.warning_var.get())
         self.assertIn('Contact pattern (rigid, nominal positions', self.app.warning_var.get())
 
+    def test_bevel_tip_cone(self):
+        self.assertEqual(self.app.vars['bevel_tip_cone'].get(), 'apex')
+        self._bevel_inputs()
+        self.app.vars['bevel_tip_cone'].set('parallel')
+        self.app.run_calculation()
+        self.assertEqual(self.errors, [])
+        self.assertIn("Tip cone parallel to the mate's root cone (Gleason)", self.app.warning_var.get())
+        # With a spiral angle it needs tapered depth.
+        self._bevel_inputs(teeth_number_z='12', teeth_number_z2='20', face_width='6', bevel_spiral_angle='35')
+        self.app.run_calculation()
+        self.assertEqual(len(self.errors), 1)
+        self.assertIn('tapered depth', self.errors[0])
+
     def test_bevel_face_hobbing(self):
         self.assertEqual(self.app.vars['bevel_cutting'].get(), 'face_milling')
         self._bevel_inputs(teeth_number_z='12', teeth_number_z2='20', face_width='6', bevel_spiral_angle='35',

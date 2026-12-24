@@ -7,13 +7,14 @@ import math
 import os
 import tempfile
 import unittest
+from dataclasses import replace
 
 import numpy as np
 import pytest
 
 from fine_gear_profile_generator import cad
 from fine_gear_profile_generator.core import bevel
-from fine_gear_profile_generator.core.bevel_blank import BevelGearPair
+from fine_gear_profile_generator.core.bevel_blank import BevelGearPair, blank
 
 PAIR = BevelGearPair(teeth1=12, teeth2=18, module=2.0, face_width=8.0)
 BORE = 6.0
@@ -97,6 +98,40 @@ class BevelSolidTests(unittest.TestCase):
     def test_bore_too_large(self):
         with self.assertRaises(ValueError):
             self.bevel_solid.gear_solid(PAIR, 1, bore=30.0, section=self.section)
+
+    def test_tip_cone_parallel_to_the_mates_root_cone(self):
+        """The tips lie on the cone parallel to the mate's root cone from toe to heel, the flanks
+        and the root are those of the tooth with its tip cone through the apex."""
+        from OCP.BRepClass3d import BRepClass3d_SolidClassifier
+        from OCP.gp import gp_Pnt
+        from OCP.TopAbs import TopAbs_IN, TopAbs_OUT
+
+        from fine_gear_profile_generator.cad import validation
+        pair = replace(PAIR, dedendum_factor=1.4, tip_cone='parallel')
+        for number in (1, 2):
+            b = blank(pair, number)
+            solid = self.bevel_solid.gear_solid(pair, number, BORE)
+            report = validation.check_shape(solid)
+            self.assertTrue(report.valid)
+            self.assertEqual((report.solids, report.faces), (1, 7 * b.teeth + 5))
+            self.assertAlmostEqual(report.bounds[3], b.outer_tip_diameter / 2, delta=1e-6)
+
+            def state(point, solid=solid):
+                return BRepClass3d_SolidClassifier(solid, gp_Pnt(*map(float, point)), 1e-7).State()
+
+            for cone_distance in (b.inner_cone_distance + 0.01, b.mean_cone_distance, b.outer_cone_distance - 0.01):
+                with self.subTest(gear=number, R=cone_distance):
+                    drawn = bevel.tooth_section(pair, number, b.tip_polar_at(cone_distance))
+                    d, offset = b.pitch_angle, b.tip_offset(cone_distance)
+                    # The clearance to the mate's root cone (a line through the apex), square to it.
+                    root = cone_distance * math.tan(b.tip_tilt)
+                    self.assertAlmostEqual((root - offset) * math.cos(b.tip_tilt), b.tip_clearance, places=12)
+                    for sign, expected in ((-1, TopAbs_IN), (1, TopAbs_OUT)):
+                        t = offset + sign * 2e-5
+                        r = cone_distance * math.sin(d) + t * math.cos(d)
+                        z = cone_distance * math.cos(d) - t * math.sin(d)
+                        for phi in (0.0, 0.9 * drawn.tip_half_angle):
+                            self.assertEqual(state((r * math.cos(phi), r * math.sin(phi), z)), expected)
 
     def test_step_files(self):
         from fine_gear_profile_generator.cad import validation

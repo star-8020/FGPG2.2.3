@@ -58,6 +58,9 @@ FILLET_POINTS = 80
 FLANK_POINTS = 120
 # How far beyond the tip cone the blank's outer cone lies (rad).
 OUTER_MARGIN = math.radians(3.0)
+# A tip cone that does not run through the apex is cut by the blank's outer cone: the teeth
+# are lofted this many addendum angles higher (less where they would become pointed).
+TIP_MARGINS = (0.05, 0.01, 0.002)
 # The front and back cones end this many dedendum angles below the root cone, where
 # the front and back faces (square to the axis) begin (FGPG's blank).
 BELOW_ROOT = 0.5
@@ -137,17 +140,21 @@ def _below_root(b: BevelBlank) -> float:
 def blank_profile(b: BevelBlank, bore: float = 0.0) -> List[Tuple[float, float]]:
     """The blank's axial section ``[(r, z), ...]`` (closed polygon).
 
-    Front face (square to the axis), front cone, outer cone, back cone, back face
+    Front face (square to the axis), front cone, outer cone (``OUTER_MARGIN`` beyond the tip
+    cone, or the tip cone itself when it does not run through the apex), back cone, back face
     (square to the axis), bore.  The front and back cones run from beyond the tip
     to ``BELOW_ROOT`` dedendum angles below the root cone.
     """
 
     inner, outer = b.inner_cone_distance, b.outer_cone_distance
-    polar = b.face_angle + OUTER_MARGIN
+    if b.tip_tilt is None:
+        polar_inner = polar_outer = b.face_angle + OUTER_MARGIN
+    else:  # the outer cone is the tip cone itself
+        polar_inner, polar_outer = b.tip_polar_at(inner), b.tip_polar_at(outer)
     front = _square_to_pitch_at_polar(b, inner, _below_root(b))
     back = _square_to_pitch_at_polar(b, outer, _below_root(b))
-    return [(bore / 2, front[1]), front, _square_to_pitch_at_polar(b, inner, polar),
-            _square_to_pitch_at_polar(b, outer, polar), back, (bore / 2, back[1])]
+    return [(bore / 2, front[1]), front, _square_to_pitch_at_polar(b, inner, polar_inner),
+            _square_to_pitch_at_polar(b, outer, polar_outer), back, (bore / 2, back[1])]
 
 
 def check_bore(b: BevelBlank, bore: float) -> None:
@@ -164,17 +171,33 @@ def check_bore(b: BevelBlank, bore: float) -> None:
                          f"(diameter {2 * r_front:.4f} mm).")
 
 
+def _above_the_tip(pair: BevelGearPair, gear: int, section: bevel.BevelToothSection) -> bevel.BevelToothSection:
+    """The tooth a little higher than its tip cone reaches, for the blank to cut."""
+
+    for margin in TIP_MARGINS:
+        try:
+            return bevel.tooth_section(pair, gear, section.tip_polar + margin * section.blank.addendum_angle)
+        except ValueError:  # pointed there
+            continue
+    raise ValueError(f"Gear {gear}: the top land is too narrow for the solid.")
+
+
 def gear_solid(pair: BevelGearPair, gear: int, bore: float = 0.0,
                section: Optional[bevel.BevelToothSection] = None) -> TopoDS_Shape:
     """The solid of gear 1 or 2 in its own frame (apex at the origin, axis +z)."""
 
     section = section if section is not None else bevel.tooth_section(pair, gear)
     b = section.blank
+    if b.tip_tilt is not None:
+        section = _above_the_tip(pair, gear, section)
     check_bore(b, bore)
     profile = blank_profile(b, bore)
+    # The body's seam lies in the middle of a tooth space: on a tooth it would split the top
+    # land that the tip cone cuts.
+    seam = 0.0 if b.tip_tilt is None else math.pi / b.teeth
     polygon = BRepBuilderAPI_MakePolygon()
     for r, z in profile:
-        polygon.Add(gp_Pnt(float(r), 0.0, float(z)))
+        polygon.Add(gp_Pnt(float(r) * math.cos(seam), float(r) * math.sin(seam), float(z)))
     polygon.Close()
     face = BRepBuilderAPI_MakeFace(polygon.Wire(), True).Face()
     body = BRepPrimAPI_MakeRevol(face, gp_Ax1(gp_Pnt(0, 0, 0), gp_Dir(0, 0, 1)), 2 * math.pi).Shape()

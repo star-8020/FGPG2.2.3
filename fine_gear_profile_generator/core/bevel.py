@@ -196,6 +196,9 @@ class BevelToothSection:
             (the root land of the right side spans from ``-pi/z`` to it).
         tip_half_angle: Half the angle the top land spans on the tip cone.
         undercut: The generated flank folds back and is cut by the fillet.
+        tip_polar: Polar angle of the tip, where flanks and top land meet: the tip cone's half
+            angle; with a tip cone that does not run through the apex that of the cone
+            distance looked at (see :func:`tooth_section`).
     """
 
     blank: BevelBlank
@@ -205,6 +208,7 @@ class BevelToothSection:
     root_land_angle: float
     tip_half_angle: float
     undercut: bool
+    tip_polar: float
 
     @property
     def teeth(self) -> int:
@@ -242,7 +246,7 @@ class BevelToothSection:
         or ``('flank', roll)``.
         """
 
-        root, tip = self.blank.root_angle, self.blank.face_angle
+        root, tip = self.blank.root_angle, self.tip_polar
         if not root - 1e-12 <= theta <= tip + 1e-12:
             raise ValueError("theta lies outside the tooth.")
         start = float(polar_azimuth(self.flank_points(self.flank_rolls[0]))[0])
@@ -285,7 +289,7 @@ class BevelToothSection:
         ``flank``, ``top_land``; sides ``right`` (negative azimuth) and ``left``.
         """
 
-        root, tip = self.blank.root_angle, self.blank.face_angle
+        root, tip = self.blank.root_angle, self.tip_polar
 
         def ring(theta: float, start: float, end: float, count: int) -> np.ndarray:
             phi = np.linspace(start, end, count)
@@ -307,11 +311,15 @@ def _crossing(section_points, rolls_a, rolls_b) -> Optional[Tuple[float, float]]
 
     ``rolls_a`` runs towards the junction, ``rolls_b`` away from it; segments
     next to the junction are skipped (the curves meet there by construction).
+    The points are closer together toward the junction, because where undercut
+    begins the crossing lies next to it.
     """
 
     fa, fb = section_points
-    ra = np.linspace(*rolls_a, _SEARCH_POINTS)
-    rb = np.linspace(*rolls_b, _SEARCH_POINTS)
+    spacing = np.linspace(0.0, 1.0, _SEARCH_POINTS) ** 2
+    ra = (rolls_a[1] - (rolls_a[1] - rolls_a[0]) * spacing)[::-1]
+    ra[0], ra[-1] = rolls_a
+    rb = rolls_b[0] + (rolls_b[1] - rolls_b[0]) * spacing
     a = np.stack(polar_azimuth(fa(ra)), -1)
     b = np.stack(polar_azimuth(fb(rb)), -1)
     hit = None
@@ -351,17 +359,27 @@ def _crossing(section_points, rolls_a, rolls_b) -> Optional[Tuple[float, float]]
         return a_low <= polar_of(fb, roll_b) <= a_high
 
     for spread in (0, 1, 2, 4):
-        lo_b, hi_b = rb[max(j - spread, 0)], rb[min(j + 1 + spread, len(rb) - 1)]
+        lo_b, hi_b = rb[max(j - spread, 1)], rb[min(j + 1 + spread, len(rb) - 1)]
         if inside(lo_b) and inside(hi_b) and difference(lo_b)[0] * difference(hi_b)[0] <= 0:
             roll_b = brentq(lambda r: difference(r)[0], lo_b, hi_b, xtol=1e-15)
             return float(difference(roll_b)[1]), float(roll_b)
     raise ValueError("The crossing of root fillet and undercut flank could not be found.")
 
 
-def tooth_section(pair: BevelGearPair, gear: int) -> BevelToothSection:
-    """The generated tooth of gear 1 or 2 on the unit sphere."""
+def tooth_section(pair: BevelGearPair, gear: int, tip_polar: Optional[float] = None) -> BevelToothSection:
+    """The generated tooth of gear 1 or 2 on the unit sphere, up to the polar angle ``tip_polar``.
+
+    By default up to the tip cone; with a tip cone parallel to the mate's root cone, whose
+    polar angle changes along the face, up to the larger of its angles at heel and toe
+    (``BevelBlank.tip_polar_at``; flanks and root are the same at every cone distance)."""
 
     gear_blank = blank(pair, gear)
+    if tip_polar is None:
+        ends = sorted(gear_blank.tip_polar_at(r) for r in
+                      (gear_blank.inner_cone_distance, gear_blank.outer_cone_distance))
+        tip_polar = ends[1]
+        if ends[0] < ends[1]:
+            tooth_section(pair, gear, ends[0])  # the lower end needs a flank too
     crown = CrownTooth(gear_blank)
     z = gear_blank.teeth
 
@@ -381,7 +399,7 @@ def tooth_section(pair: BevelGearPair, gear: int) -> BevelToothSection:
     def flank_polar(r: float) -> float:
         return gear_polar(crown.to_gear(crown.flank_contact(r), r))
 
-    tip = gear_blank.face_angle
+    tip = tip_polar
     if not flank_polar(flank_start) < tip:
         raise ValueError(f"Gear {gear}: the root fillet reaches the tip; the teeth have no flank.")
     end = flank_start + 0.01
@@ -395,7 +413,7 @@ def tooth_section(pair: BevelGearPair, gear: int) -> BevelToothSection:
     flank = (flank_start, tip_roll)
     undercut = False
 
-    space = BevelToothSection(gear_blank, crown, fillet, flank, 0.0, 0.0, False)
+    space = BevelToothSection(gear_blank, crown, fillet, flank, 0.0, 0.0, False, tip)
     hit = _crossing((space.fillet_points, space.flank_points), fillet, flank)
     if hit is not None:
         fillet, flank, undercut = (fillet[0], hit[0]), (hit[1], tip_roll), True
@@ -407,7 +425,7 @@ def tooth_section(pair: BevelGearPair, gear: int) -> BevelToothSection:
                          f"{2 * tip_half * gear_blank.outer_cone_distance * math.sin(tip):.4f} mm at the heel).")
     if not root_land > -math.pi / z:
         raise ValueError(f"Gear {gear}: the root fillets of a tooth space overlap; reduce the edge radius.")
-    return BevelToothSection(gear_blank, crown, fillet, flank, root_land, tip_half, undercut)
+    return BevelToothSection(gear_blank, crown, fillet, flank, root_land, tip_half, undercut, tip)
 
 
 def gear_to_mesh(pair: BevelGearPair, gear: int, roll: float = 0.0) -> np.ndarray:

@@ -5,6 +5,7 @@ import os
 import tempfile
 import unittest
 from contextlib import redirect_stdout
+from dataclasses import replace
 from io import StringIO
 
 import numpy as np
@@ -24,6 +25,9 @@ TAPERED = SpiralBevelPair(teeth1=12, teeth2=20, module=2, face_width=6, spiral_a
                           lengthwise_crowning1=0.01)
 HOBBED = SpiralBevelPair(teeth1=12, teeth2=20, module=2, face_width=6, spiral_angle_deg=35, cutting="face_hobbing",
                          blade_groups=3, lengthwise_crowning2=0.01, bias1=-0.004)
+STRAIGHT_PARALLEL = replace(STRAIGHT, dedendum_factor=1.4, tip_cone="parallel")
+TAPERED_PARALLEL = replace(TAPERED, dedendum_factor=1.4, tip_cone="parallel")
+HOBBED_PARALLEL = replace(TAPERED_PARALLEL, cutting="face_hobbing", blade_groups=3)
 LOCALISED = SpiralBevelPair(teeth1=12, teeth2=20, module=2, face_width=6, spiral_angle_deg=35,
                             lengthwise_crowning1=0.01, profile_crowning2=0.005, bias1=-0.004)
 
@@ -105,6 +109,27 @@ class BackConeTests(unittest.TestCase):
                 self.assertAlmostEqual(t.max(), cone_distance * math.tan(gear.model.addendum_angle), places=12)
                 self.assertAlmostEqual(t.min(), -cone_distance * math.tan(gear.model.dedendum_angle), places=12)
                 self.assertAlmostEqual(gear.tip_offset(cone_distance), t.max(), places=12)
+
+    def test_tip_cone_parallel_to_the_mates_root_cone(self):
+        # Every back cone reaches the tip line drawn in the axial section, which keeps the same
+        # distance from the mate's root line; the flanks are those of the plain pair.
+        for pair in (STRAIGHT_PARALLEL, TAPERED_PARALLEL, HOBBED_PARALLEL):
+            gears = {n: bd.DrawingGear(pair, n) for n in (1, 2)}
+            for number, gear in gears.items():
+                mate, plain = gears[3 - number], bd.DrawingGear(replace(pair, tip_cone="apex"), number)
+                tilt = -math.atan(mate.root_offset(1.0))
+                clearances = []
+                for cone_distance in (gear.inner, gear.mean, gear.outer):
+                    with self.subTest(pair=pair, gear=number, R=cone_distance):
+                        tooth = gear.back_cone_tooth(cone_distance)
+                        t = np.concatenate([p[:, 1] for _, _, p in tooth.parts])
+                        self.assertAlmostEqual(t.max(), gear.tip_offset(cone_distance), places=10)
+                        clearances.append((-mate.root_offset(cone_distance) - t.max()) * math.cos(tilt))
+                        self.assertAlmostEqual(tooth.pitch_thickness,
+                                               plain.back_cone_tooth(cone_distance).pitch_thickness, places=8)
+                np.testing.assert_allclose(clearances, clearances[0], atol=1e-10)
+                given = gear.mean if gear.spiral else gear.outer
+                self.assertAlmostEqual(gear.tip_offset(given), plain.tip_offset(given), places=12)
 
     def test_straight_back_cone(self):
         # Heel: tooth thickness s_e on the virtual pitch circle (the development keeps the
@@ -208,7 +233,8 @@ class NormalSectionTests(unittest.TestCase):
     """The tooth in the plane square to its middle line at the mean point."""
 
     CASES = [(STRAIGHT, 1), (STRAIGHT, 2), (SPIRAL, 1), (SPIRAL, 2), (UNDERCUT, 1), (MEETING, 2), (LOCALISED, 1),
-             (TAPERED, 2), (HOBBED, 1), (HOBBED, 2)]
+             (TAPERED, 2), (HOBBED, 1), (HOBBED, 2), (STRAIGHT_PARALLEL, 1), (STRAIGHT_PARALLEL, 2),
+             (TAPERED_PARALLEL, 1), (HOBBED_PARALLEL, 2)]
 
     @classmethod
     def setUpClass(cls):
@@ -232,7 +258,8 @@ class NormalSectionTests(unittest.TestCase):
                             cone = gear.model.face_polar if role == "top_land" else gear.model.root_polar
                             expect = np.array([cone(float(r)) for r in radius])
                         else:
-                            expect = gear.blank.face_angle if role == "top_land" else gear.blank.root_angle
+                            expect = (np.array([gear.blank.tip_polar(float(r)) for r in radius]) if role == "top_land"
+                                      else gear.blank.root_angle)
                         np.testing.assert_allclose(theta, expect, atol=1e-11)
                     elif gear.spiral:
                         for point in points[1:-1:9]:  # the ends: the joins, checked by continuity
@@ -259,7 +286,7 @@ class NormalSectionTests(unittest.TestCase):
                         half = gear.section.half_thickness(gear.delta)
                         self.assertAlmostEqual(abs(float(azimuth)), half, delta=1e-12)
                 tip = section.point_3d(section.tip)[0]
-                face = gear.model.face_polar(float(np.linalg.norm(tip))) if gear.spiral else gear.blank.face_angle
+                face = (gear.model.face_polar if gear.spiral else gear.blank.tip_polar)(float(np.linalg.norm(tip)))
                 self.assertAlmostEqual(float(polar_azimuth(tip / np.linalg.norm(tip))[0]), face, delta=1e-12)
                 a, b = section.chord
                 self.assertAlmostEqual(float((section.tip - section.chord_middle) @ (b - a)), 0.0, delta=1e-10)
