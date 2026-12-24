@@ -6,7 +6,7 @@ solids and STEP files (`cad/bevel_solid.py`), command line `--headless --bevel`.
 solids and STEP files (`cad/spiral_bevel_solid.py`), command line `--headless --bevel
 --spiral-angle`, contact localisation (lengthwise and profile crowning, bias) with the contact
 pattern. Both: DXF drawing and preview (`core/bevel_drawing.py`, `io/bevel_exporter.py`) and the
-GUI (frame 1.6). Not yet: load capacity, a normal section and dimensions in the drawing.
+GUI (frame 1.6), with a normal section and its chordal dimensions. Not yet: load capacity.
 ISO 23509-1 (bevel gear geometry) was not at hand; every convention it may define differently
 is kept in `core/bevel_blank.py` and listed below, so the two can be aligned later.
 
@@ -442,6 +442,7 @@ shows. From the top:
 |---|---|---|
 | Axial section | The plane through both axes, gears in mesh, apex at the origin, gear 1's axis along +x: blank outlines (front and back cones square to the pitch cone at R_i and R_e, face cone, front and back faces as in the STEP blank, bore), root cone lines dashed (`BEVEL_ROOT_n`); axes and pitch cones on `REFERENCE` | yes: all straight lines in this plane |
 | Back cone, heel (spiral: also mean point and toe) | Three teeth of each gear where the generated tooth surfaces meet the cone square to the pitch cone at that cone distance, developed about the back cone's apex (on the gear axis); tooth 0 up, seen from outside the back cone; the pitch circle has the virtual radius R tan δ (`REFERENCE`) | yes: the real intersection, not the Tredgold approximation |
+| Normal section | Tooth 0 of each gear in the plane square to its middle line at the mean point, tip up, with the chordal thickness and chordal addendum as DXF dimensions (layer `DIMENSION`); see *Normal section* below | yes: the real intersection |
 | Pitch cone | Three teeth's flank traces on the pitch cone from the toe to the heel, developed about the apex, seen from the tooth tips, heel up (straight lines for straight teeth) | yes |
 
 How the back cone outline is found. Straight bevel teeth are cones through the apex: a unit-
@@ -457,6 +458,54 @@ cone's apex at the angle φ cos δ.
 
 Curves are SPLINEs through fit points (40 per fillet, 80 per flank) with their end tangents set;
 lands and the developed pitch circles are ARCs.
+
+### Normal section and chordal dimensions
+
+For checking a cut gear with a gear tooth caliper, the drawing gives tooth 0 of each gear in the
+normal plane at the mean point, and the report gives the same values ("Normal section at the mean
+point"). ISO 23509-1 was not at hand, so **these definitions are FGPG's own**:
+
+- The plane passes through the middle of the tooth on the pitch cone at R_m (point P =
+  R_m (sin δ, 0, cos δ), tooth 0 at azimuth 0) and is square to the tooth's middle line there. The
+  middle line is the pitch cone's generator for straight teeth; for spiral teeth it is the line
+  half-way between the two flanks on the pitch cone (`spiral_bevel.tooth_line`), so the plane is
+  turned by the drawn spiral angle about the pitch cone's normal at P.
+- In-plane axes: "height" along the pitch cone's normal at P (towards the tip), "across" square to
+  it in the plane.
+- **Chordal thickness s_c**: the straight distance between the two flanks' points on the pitch cone
+  in this plane.
+- **Chordal addendum h_c**: from the middle of that chord, square to it, to the top land. The caliper
+  is set to h_c and measures s_c.
+- **Top land**: the width of the top land in the plane.
+
+How it is found. Straight teeth are cones through the apex: the unit-sphere outline is mapped into
+the plane point by point (unit · (P · along) / (unit · along)). For spiral teeth each blade meridian
+point generates one gear point on every sphere about the apex; the secant method finds the sphere
+whose point lies in the plane (as on the back cone). Where a fillet cuts an undercut flank, or two
+root fillets meet, the crossing is solved in the plane; the top and bottom lands are found point by
+point on the face and root cones.
+
+Agreement with the usual virtual-gear (Tredgold) approximation in the normal section, a spur gear
+of pitch diameter d_vn = 2 R_m tan δ / cos² β_m with s_c ≈ d_vn sin(s/d_vn) and h_c ≈ h_a +
+d_vn (1 − cos(s/d_vn))/2: within about 1 µm for the spiral pairs of the tests and 1.6 µm for a
+20/40 straight pair, more for very few teeth (3 µm for a 10-tooth straight pinion). The drawing's
+values come from the exact section, not from the approximation.
+
+**Narrow faces.** The plane is turned by the spiral angle, so across the tooth it reaches cone
+distances up to about half a pitch times sin β_m from R_m, whatever the face width. On a narrow
+face part of the section then lies beyond the face width (beyond the front or back cone; for 12/20,
+m 2, β_m 35° from about b = 3 mm on). The drawing still shows the whole section, which is the tooth
+surfaces continued, with the part beyond the face dashed (layer `BEVEL_BEYOND_n`, split exactly at
+the front or back cone). While the chord's ends and the tip lie on the face the values stand and
+the report adds a note; once one of them lies beyond (below about 1.4 mm for that pair) the
+dimensions are left out and the drawing and the report say "not measurable". Straight teeth are
+not affected: their normal plane holds the generator at R_m.
+
+Two things to know when measuring. The normal plane is only a reference: a caliper's jaws touch
+where the flanks are, which for a spiral tooth is not exactly in one plane; use the values as
+nominal sizes. For a face-milled spiral gear the drawn middle line at R_m is a few hundredths of a
+degree off β_m (35.019° for the 15/41, β_m 35° pair), since β_m is set on the crown gear's tooth
+(see the checks below); the section uses the drawn line. Face-hobbed teeth give β_m exactly.
 
 **GUI.** Frame **1.6. Bevel Gear Pair**: with *Bevel gear pair* ticked, Run makes the bevel pair
 from m (outer transverse module m_et), z1, z2, α, x1, a, d, the face width and the bores of the
@@ -482,8 +531,17 @@ cylindrical outputs and inputs are unchanged.
   middle crosses R_m at azimuth 0 and at about β_m (0.07° more for this pair: β_m is the angle of
   the crown gear's tooth, and the gear's tooth is the crown gear's space).
 - Axial section: the common pitch generator, d_ae at the heel tip, the bore.
-- DXF: layers, a text per view, splines with end tangents, `REFERENCE` only on request; the
-  command line and the GUI write the files.
+- Normal section (straight, spiral, undercut, meeting fillets, localised, tapered, face hobbed):
+  every point lies on the generated tooth on its sphere (1e-7 mm) or on the face or root cone; the
+  chord's ends are on the pitch cone and on the flanks; the tip is on the face cone with tip − chord
+  middle square to the chord; s_c and h_c agree with the virtual-gear formulas (2 µm spiral, 4 µm
+  straight); a straight section's chord equals the closed form.
+- Narrow faces (12/20, m 2, β_m 35°, b = 2 and 1 mm, face milled and hobbed, both gears): the
+  section is complete only where it should be, measurable at 2 mm and not at 1 mm; the runs split
+  at the front or back cone (1e-9 mm) and join end to end; the part beyond the face is still on the
+  generated teeth (1e-7 mm); no dimensions and "not measurable" at 1 mm; dashed layers in the DXF.
+- DXF: layers, a text per view, splines with end tangents, `REFERENCE` only on request, the normal
+  sections' dimensions measure s_c and h_c; the command line and the GUI write the files.
 
 ISO 23509-1 not at hand: the names (back cone, heel, toe) and the blank are FGPG's conventions,
 as above.
@@ -538,8 +596,7 @@ Two conventions differed. FGPG now follows the second; both FGPG shapes are exac
 ## Next steps
 
 1. Load capacity of bevel gears (ISO 10300), once the texts are available.
-2. A normal section and dimensions in the drawing.
-2a. Hypoid gears (offset axes); face hobbing with blades whose cutting plane is set otherwise
+2. Hypoid gears (offset axes); face hobbing with blades whose cutting plane is set otherwise
     (blade offset angle as an input).
 3. Align with ISO 23509-1 once its text is available (depth types, β_m, slot width). Possible before
    that, from the published examples above: a tip cone parallel to the mate's root cone.

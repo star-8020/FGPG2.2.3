@@ -37,12 +37,17 @@ def _distance_to_section(gear, point, side_name, role):
     curve = section.flank_points if role == "flank" else section.fillet_points
     span = side.flank if role == "flank" else (0.0, 1.0)
     width = span[1] - span[0]
-    u = np.linspace(span[0] - 0.05 * width, span[1] + 0.05 * width, 1201)
-    nearest = int(np.argmin(np.linalg.norm(curve(side, u) * radius - point, axis=1)))
-    lo, hi = sorted((u[max(nearest - 1, 0)], u[min(nearest + 1, len(u) - 1)]))
-    found = minimize_scalar(lambda v: np.linalg.norm(curve(side, v)[0] * radius - point), bounds=(lo, hi),
-                            method="bounded", options={"xatol": 1e-14})
-    return found.fun
+    u = np.linspace(span[0] - 0.05 * width, span[1] + 0.05 * width, 8001)
+    gaps = np.linalg.norm(curve(side, u) * radius - point, axis=1)
+    best = np.inf
+    # Several starts: near the flank's start the curve slows down (close to the envelope's
+    # edge), so the nearest sample need not bracket the nearest point.
+    for nearest in np.argsort(gaps)[:6]:
+        lo, hi = sorted((u[max(nearest - 2, 0)], u[min(nearest + 2, len(u) - 1)]))
+        found = minimize_scalar(lambda v: np.linalg.norm(curve(side, v)[0] * radius - point), bounds=(lo, hi),
+                                method="bounded", options={"xatol": 1e-14})
+        best = min(best, found.fun)
+    return best
 
 
 class BackConeTests(unittest.TestCase):
@@ -199,6 +204,183 @@ class OtherViewTests(unittest.TestCase):
             gears[0].blank_outline(1000.0)
 
 
+class NormalSectionTests(unittest.TestCase):
+    """The tooth in the plane square to its middle line at the mean point."""
+
+    CASES = [(STRAIGHT, 1), (STRAIGHT, 2), (SPIRAL, 1), (SPIRAL, 2), (UNDERCUT, 1), (MEETING, 2), (LOCALISED, 1),
+             (TAPERED, 2), (HOBBED, 1), (HOBBED, 2)]
+
+    @classmethod
+    def setUpClass(cls):
+        cls.sections = {(id(p), g): (bd.DrawingGear(p, g), bd.DrawingGear(p, g).normal_section()) for p, g in cls.CASES}
+
+    def test_in_the_plane_and_on_the_teeth(self):
+        for pair, number in self.CASES:
+            gear, section = self.sections[(id(pair), number)]
+            self.assertEqual([r for r, _, _ in section.parts],
+                             ["bottom_land", "root_fillet", "flank", "top_land", "flank", "root_fillet", "bottom_land"])
+            for (_, _, a), (_, _, b) in zip(section.parts[:-1], section.parts[1:], strict=True):
+                np.testing.assert_allclose(a[-1], b[0], atol=1e-9)
+            for role, side, wh in section.parts:
+                points = section.point_3d(wh)
+                np.testing.assert_allclose((points - section.origin) @ section.along, 0.0, atol=1e-9)
+                theta, _ = polar_azimuth(points / np.linalg.norm(points, axis=1)[:, None])
+                radius = np.linalg.norm(points, axis=1)
+                with self.subTest(pair=pair.teeth1, gear=number, role=role, side=side):
+                    if role in ("top_land", "bottom_land"):
+                        if gear.spiral:
+                            cone = gear.model.face_polar if role == "top_land" else gear.model.root_polar
+                            expect = np.array([cone(float(r)) for r in radius])
+                        else:
+                            expect = gear.blank.face_angle if role == "top_land" else gear.blank.root_angle
+                        np.testing.assert_allclose(theta, expect, atol=1e-11)
+                    elif gear.spiral:
+                        for point in points[1:-1:9]:  # the ends: the joins, checked by continuity
+                            self.assertLess(_distance_to_section(gear, point, side, role), 1e-7)
+                    else:
+                        # Straight: every point's direction lies on the tooth of the unit sphere.
+                        half = np.array([gear.section.half_thickness(float(t)) for t in theta])
+                        _, phi = polar_azimuth(points / radius[:, None])
+                        np.testing.assert_allclose(np.abs(phi), half, atol=1e-10)
+
+    def test_chord_and_tip(self):
+        for pair, number in self.CASES:
+            gear, section = self.sections[(id(pair), number)]
+            with self.subTest(pair=pair.teeth1, gear=number):
+                ends = section.point_3d(np.array(section.chord))
+                theta, phi = polar_azimuth(ends / np.linalg.norm(ends, axis=1)[:, None])
+                np.testing.assert_allclose(theta, gear.delta, atol=1e-12)  # on the pitch cone
+                for point, name, azimuth in zip(ends, ("lower", "upper"), phi, strict=True):
+                    radius = float(np.linalg.norm(point))
+                    if gear.spiral:
+                        s = gear.model.section(radius)
+                        self.assertAlmostEqual(s.azimuth(getattr(s, name), gear.delta), float(azimuth), delta=1e-11)
+                    else:
+                        half = gear.section.half_thickness(gear.delta)
+                        self.assertAlmostEqual(abs(float(azimuth)), half, delta=1e-12)
+                tip = section.point_3d(section.tip)[0]
+                face = gear.model.face_polar(float(np.linalg.norm(tip))) if gear.spiral else gear.blank.face_angle
+                self.assertAlmostEqual(float(polar_azimuth(tip / np.linalg.norm(tip))[0]), face, delta=1e-12)
+                a, b = section.chord
+                self.assertAlmostEqual(float((section.tip - section.chord_middle) @ (b - a)), 0.0, delta=1e-10)
+
+    def test_classical_chordal_values(self):
+        # The usual virtual-gear (Tredgold) approximation in the normal section: a spur gear of
+        # pitch diameter d_vn = d_m / (cos(delta) cos^2(beta)), s_c = d_vn sin(s / d_vn),
+        # h_c = h_a + d_vn (1 - cos(s / d_vn)) / 2.  The exact section agrees within 2 um (4 um for
+        # the 10-tooth straight pinion, where the approximation is coarser).
+        for pair, number in ((SPIRAL, 1), (SPIRAL, 2), (HOBBED, 1), (STRAIGHT, 1), (STRAIGHT, 2)):
+            gear, section = self.sections[(id(pair), number)]
+            r_m, delta, beta = gear.mean, gear.delta, section.spiral_angle
+            if gear.spiral:
+                s, h_a = pair.tooth_thickness(number), pair.depths(number)[0]
+            else:
+                ratio = r_m / gear.outer
+                s, h_a = gear.blank.outer_tooth_thickness * ratio, gear.blank.addendum * ratio
+            d_v = 2 * r_m * math.tan(delta) / math.cos(beta) ** 2
+            with self.subTest(pair=pair.teeth1, gear=number):
+                tolerance = 2e-3 if gear.spiral else 4e-3
+                self.assertAlmostEqual(section.chordal_thickness, d_v * math.sin(s / d_v), delta=tolerance)
+                self.assertAlmostEqual(section.chordal_addendum, h_a + d_v * (1 - math.cos(s / d_v)) / 2,
+                                       delta=tolerance)
+        # Straight: every tooth surface is a cone through the apex, so the section scales with R
+        # (here the chord in closed form).
+        gear, section = self.sections[(id(STRAIGHT), 1)]
+        half, d = gear.section.half_thickness(gear.delta), gear.delta
+        chord = 2 * gear.mean * math.sin(d) * math.sin(half) / (math.sin(d) ** 2 * math.cos(half) + math.cos(d) ** 2)
+        self.assertAlmostEqual(section.chordal_thickness, chord, places=11)
+        self.assertEqual(section.spiral_angle, 0.0)
+
+
+class NarrowFaceTests(unittest.TestCase):
+    """The normal plane is turned by the spiral angle, so across the tooth it reaches cone
+    distances about half a pitch times sin(beta) from R_m: on a narrow face it leaves the face
+    width (12/20, m 2, beta 35 deg: from about b = 3 mm on), and below about 1.4 mm the chord does."""
+
+    @staticmethod
+    def pair(width, cutting="face_milling"):
+        return SpiralBevelPair(teeth1=12, teeth2=20, module=2, face_width=width, spiral_angle_deg=35,
+                               cutting=cutting)
+
+    @classmethod
+    def setUpClass(cls):
+        cls.cases = {}
+        for cutting in ("face_milling", "face_hobbing"):
+            for width in (2, 1):
+                pair = cls.pair(width, cutting)
+                for number in (1, 2):
+                    gear = bd.DrawingGear(pair, number)
+                    cls.cases[(cutting, width, number)] = (gear, gear.normal_section())
+
+    def test_flags(self):
+        for (cutting, width, number), (_, section) in self.cases.items():
+            with self.subTest(cutting=cutting, width=width, gear=number):
+                self.assertFalse(section.complete)
+                self.assertEqual(section.measurable, width == 2)
+        wide = bd.DrawingGear(SPIRAL, 2).normal_section()
+        self.assertTrue(wide.complete and wide.measurable)
+        straight = bd.DrawingGear(BevelGearPair(teeth1=12, teeth2=20, module=2, face_width=1), 1).normal_section()
+        self.assertTrue(straight.complete and straight.measurable)  # the straight plane holds R_m's generator
+
+    def test_runs_split_at_the_face(self):
+        for (cutting, width, number), (gear, section) in self.cases.items():
+            for role, side, wh in section.parts:
+                runs = section.runs(wh)
+                with self.subTest(cutting=cutting, width=width, gear=number, role=role, side=side):
+                    # Together the runs are the part, joined end to end.
+                    np.testing.assert_allclose(runs[0][1][0], wh[0], atol=0)
+                    np.testing.assert_allclose(runs[-1][1][-1], wh[-1], atol=0)
+                    for (_, a), (_, b) in zip(runs[:-1], runs[1:], strict=True):
+                        np.testing.assert_allclose(a[-1], b[0], atol=0)
+                        c = section.face_distance(a[-1:])[0]
+                        self.assertAlmostEqual(min(abs(c - gear.inner), abs(c - gear.outer)), 0.0, delta=1e-9)
+                    for beyond, run in runs:
+                        c = section.face_distance(run[1:-1]) if len(run) > 2 else np.array([])
+                        if beyond:
+                            self.assertTrue(np.all((c < gear.inner) | (c > gear.outer)))
+                        else:
+                            self.assertTrue(np.all((c >= gear.inner - 1e-9) & (c <= gear.outer + 1e-9)))
+
+    def test_on_the_teeth_beyond_the_face(self):
+        # The parts beyond the face are the same tooth surfaces continued.
+        for cutting in ("face_milling", "face_hobbing"):
+            gear, section = self.cases[(cutting, 1, 2)]
+            for role, side, wh in section.parts:
+                if role in ("flank", "root_fillet"):
+                    for point in section.point_3d(wh)[1:-1:15]:
+                        self.assertLess(_distance_to_section(gear, point, side, role), 1e-7)
+
+    def test_drawing_and_report(self):
+        import ezdxf
+
+        from fine_gear_profile_generator.core import bevel_report
+        from fine_gear_profile_generator.io.bevel_exporter import export_bevel_pair_to_dxf
+
+        for width in (2, 1):
+            pair = self.pair(width)
+            view = bd.normal_section_view(*self.cases[("face_milling", width, 1)])
+            self.assertIn("BEVEL_BEYOND_1", view.layers)
+            dimensions = view.layers.get(bd.DIMENSION_LAYER, [])
+            report = bevel_report.normal_section_lines(pair)
+            if width == 2:
+                self.assertEqual(len(dimensions), 2)
+                self.assertIn("drawn dashed", report)
+                self.assertIn("dashed: beyond the face width", view.title)
+            else:
+                self.assertEqual(dimensions, [])
+                self.assertIn("not measurable", view.title)
+                self.assertEqual(report.count("not measurable"), 2)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = export_bevel_pair_to_dxf(tmp, self.pair(1), "narrow.dxf")
+            doc = ezdxf.readfile(path)
+            for name in ("BEVEL_BEYOND_2", "BEVEL_ROOT_1"):
+                self.assertEqual(doc.layers.get(name).dxf.linetype, "DASHED")
+            self.assertEqual(doc.layers.get("BEVEL_1").dxf.linetype, "Continuous")
+            msp = doc.modelspace()
+            self.assertGreater(len(msp.query('SPLINE[layer=="BEVEL_BEYOND_2"]')), 0)
+            self.assertEqual(len(msp.query("DIMENSION")), 0)
+
+
 class OutputTests(unittest.TestCase):
 
     def test_dxf_and_preview(self):
@@ -206,7 +388,7 @@ class OutputTests(unittest.TestCase):
 
         from fine_gear_profile_generator.io import bevel_exporter
 
-        for pair, rows in ((STRAIGHT, 3), (SPIRAL, 5)):
+        for pair, rows in ((STRAIGHT, 4), (SPIRAL, 6)):
             views = bd.views(pair, (0.0, 0.0))
             self.assertEqual(len(views), rows)
             with tempfile.TemporaryDirectory() as tmp:
@@ -216,7 +398,7 @@ class OutputTests(unittest.TestCase):
                     doc = ezdxf.readfile(path)
                     self.assertEqual(doc.units, ezdxf.units.MM)
                     layers = {layer.dxf.name for layer in doc.layers}
-                    self.assertTrue({"BEVEL_1", "BEVEL_2", "BEVEL_ROOT_1", "BEVEL_ROOT_2", "TEXT"} <= layers)
+                    self.assertTrue({"BEVEL_1", "BEVEL_2", "BEVEL_ROOT_1", "BEVEL_ROOT_2", "TEXT", "DIMENSION"} <= layers)
                     self.assertEqual("REFERENCE" in layers, reference)
                     msp = doc.modelspace()
                     texts = [t.dxf.text for t in msp.query("TEXT")]
@@ -228,6 +410,11 @@ class OutputTests(unittest.TestCase):
                     self.assertTrue(all(s.dxf.hasattr("start_tangent") for s in splines))
                     if not reference:
                         self.assertEqual(len(msp.query('*[layer=="REFERENCE"]')), 0)
+                    # The normal sections' chordal thickness and addendum, as DXF dimensions.
+                    sections = [bd.DrawingGear(pair, g).normal_section() for g in (1, 2)]
+                    measured = sorted(round(d.get_measurement(), 9) for d in msp.query("DIMENSION"))
+                    expected = sorted(round(v, 9) for n in sections for v in (n.chordal_thickness, n.chordal_addendum))
+                    self.assertEqual(measured, expected)
                 png = bevel_exporter.export_bevel_pair_to_image(tmp, pair, "pair.png", rows=views)
                 self.assertGreater(os.path.getsize(png), 1000)
 
@@ -246,6 +433,8 @@ class OutputTests(unittest.TestCase):
                 report = handle.read()
             self.assertIn("Drawing (pair.dxf), views from the top:", report)
             self.assertIn("Gear 1, mean point: tooth outline on the back cone", report)
+            self.assertIn("Gear 1: normal section at the mean point", report)
+            self.assertIn("chordal thickness s_c = ", report)
 
 
 if __name__ == "__main__":

@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+import math
 from typing import Union
 
-from . import bevel, spiral_bevel, spiral_bevel_contact
+from . import bevel, bevel_drawing, spiral_bevel, spiral_bevel_contact
 from .bevel_blank import BevelGearPair, SpiralBevelPair
 
 
@@ -49,5 +50,28 @@ def spiral_report(pair: SpiralBevelPair) -> str:
     return "\n".join(lines)
 
 
+def normal_section_lines(pair: Union[BevelGearPair, SpiralBevelPair]) -> str:
+    """Chordal tooth thickness and addendum in the normal section at the mean point (for a gear
+    tooth caliper); see :mod:`.bevel_drawing`."""
+
+    lines = ["Normal section at the mean point (plane square to the tooth's middle line; chordal values for a "
+             "gear tooth caliper; FGPG's definitions, ISO 23509-1 not checked):"]
+    for number in (1, 2):
+        section = bevel_drawing.DrawingGear(pair, number).normal_section()
+        line = (f"  Gear {number}: R_m = {section.cone_distance:.4f} mm, middle line at "
+                f"{math.degrees(section.spiral_angle):.4f} deg to the generator, ")
+        if section.measurable:
+            line += (f"chordal thickness s_c = {section.chordal_thickness:.4f} mm at chordal addendum h_c = "
+                     f"{section.chordal_addendum:.4f} mm, top land {section.top_land:.4f} mm")
+            if not section.complete:
+                line += " (part of the outline lies beyond the face width, drawn dashed; the chord ends and the tip lie on the face)"
+        else:
+            line += ("chordal thickness and addendum not measurable: the face is too narrow for this plane, "
+                     "its chord or tip lies beyond the face width")
+        lines.append(line)
+    return "\n".join(lines)
+
+
 def pair_report(pair: Union[BevelGearPair, SpiralBevelPair]) -> str:
-    return spiral_report(pair) if isinstance(pair, SpiralBevelPair) else straight_report(pair)
+    report = spiral_report(pair) if isinstance(pair, SpiralBevelPair) else straight_report(pair)
+    return report + "\n" + normal_section_lines(pair)
