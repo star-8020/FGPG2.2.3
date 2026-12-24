@@ -326,11 +326,11 @@ drawing's outlines end on the cone (1e-7 mm). Narrow faces (b = 1 and 2 mm) make
 ### Where undercut begins
 
 Where a pinion is only just undercut, the root fillet and the folded-back flank cross right next
-to the point where they would otherwise meet. Up to v2.4.0 the search for the crossing missed it
-there, and outline and solid kept a tiny folded loop: up to 1.1 µm for 12/20, m 2 and 5 µm for
-15/41, m 10 (β_m 35°, default depths), and in the normal section (newer than v2.4.0) up to 20 µm with
-h_f* = 1.5. The search points are now closer together toward that point; what remains is far
-below 0.001 µm.
+to the point where they would otherwise meet. During the development of v2.4.0 the search for the
+crossing missed it there, and outline and solid kept a tiny folded loop: up to 1.1 µm for 12/20,
+m 2 and 5 µm for 15/41, m 10 (β_m 35°, default depths), and up to 20 µm in the normal section with
+h_f* = 1.5. This is fixed in v2.4.0: the search points are closer together toward that point, and
+what remains is far below 0.001 µm.
 
 Effects: the tooth is shallower at the toe and deeper at the heel (15/41: h_f 2.92 mm at the toe,
 4.10 mm at the heel); gear 2's slot no longer runs out of bottom land at the toe of that pair.
