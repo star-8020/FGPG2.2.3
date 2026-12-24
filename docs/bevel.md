@@ -635,7 +635,6 @@ shapes are exactly conjugate.
 1. Load capacity of bevel gears (ISO 10300), once the texts are available.
 2. Hypoid gears (offset axes); face hobbing with blades whose cutting plane is set otherwise
     (blade offset angle as an input).
-3. Align with ISO 23509-1 once its text is available (depth types, β_m, slot width). Possible before
-   that, from the published examples above: a tip cone parallel to the mate's root cone.
+3. Align with ISO 23509-1 once its text is available (depth types, β_m, slot width).
 4. Machining-centre mode (issue #41) on bevel teeth: postponed (an exact model can go to
    commercial CAM).
