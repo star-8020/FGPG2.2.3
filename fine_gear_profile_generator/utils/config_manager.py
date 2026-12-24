@@ -19,6 +19,10 @@ from ..core.models import (
 
 DEFAULT_CONFIG_FILENAME = 'config.json'
 
+# Default shape tolerance in mm (0.1 um; FGPG's choice, see "Shape tolerance" in the README).
+DEFAULT_SHAPE_TOLERANCE = 0.0001
+SEGMENT_COUNT_KEYS = ('seg_involute', 'seg_edge_r', 'seg_root_r')
+
 FALLBACK_DEFAULTS = {
     'module_m': 1.0,
     'teeth_number_z': 18,
@@ -39,7 +43,7 @@ FALLBACK_DEFAULTS = {
     # Largest shape error allowed (mm): when given, the segment counts above are
     # chosen for each gear so that every spline stays within it (core/segmentation.py).
     # None or 0 = draw with the segment counts.
-    'shape_tolerance': None,
+    'shape_tolerance': DEFAULT_SHAPE_TOLERANCE,
     'root_fillet_method': 'rack_trochoid',
     'root_fillet_method_2': None,
     'tip_shortening': False,
@@ -178,9 +182,19 @@ def get_defaults(config_data: Dict[str, object] | None = None) -> Dict[str, obje
     """Return merged default values using configuration data with fallbacks."""
 
     config = load_app_config() if config_data is None else config_data
+    given = config.get('defaults', {})
     defaults = dict(FALLBACK_DEFAULTS)
-    defaults.update(config.get('defaults', {}))
+    defaults.update(given)
+    if drawn_with_counts(given):
+        defaults['shape_tolerance'] = None
     return defaults
+
+
+def drawn_with_counts(values: Dict[str, object]) -> bool:
+    """True for settings saved before the shape tolerance existed: they hold segment
+    counts and no ``shape_tolerance``, and keep their meaning (drawn with the counts)."""
+
+    return 'shape_tolerance' not in values and any(key in values for key in SEGMENT_COUNT_KEYS)
 
 
 def _build_segmentation(defaults: Dict[str, object]) -> SegmentationSettings:
@@ -379,7 +393,8 @@ def config_with_inputs(config_data: Dict[str, object], inputs: Dict[str, object]
     the same keys as ``defaults`` in ``config.json``; the shaper cutter values
     carry a ``shaper_`` prefix.  Keys that are not gear inputs (such as the pin
     diameters or the working directory) are left out; values missing from
-    ``inputs`` keep the configuration default.
+    ``inputs`` keep the configuration default, except the shape tolerance of an
+    older file (:func:`drawn_with_counts`).
     """
 
     config = dict(config_data or {})
@@ -387,6 +402,8 @@ def config_with_inputs(config_data: Dict[str, object], inputs: Dict[str, object]
     for key in FALLBACK_DEFAULTS:
         if key != 'working_directory' and key in inputs:
             defaults[key] = inputs[key]
+    if drawn_with_counts(inputs):
+        defaults['shape_tolerance'] = None
     config['defaults'] = defaults
 
     shaper = dict(config.get('shaper_cutter_defaults', {}) or {})

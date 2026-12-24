@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+from typing import Optional, Sequence
 
 import ezdxf
 from ezdxf import units
@@ -10,7 +11,7 @@ import numpy as np
 from ezdxf.layouts import Modelspace
 from ezdxf.math import Vec3
 
-from ..core import model3d, projection, transformations
+from ..core import model3d, projection, segmentation, transformations
 from ..core.models import Arc, GearProfileGeometry, Spline, StructuredToothProfile
 
 DEFAULT_DXF_FILENAME = 'Result_Gear_Pair.dxf'
@@ -169,6 +170,8 @@ def export_helical_sections_to_dxf(
     helix_angle_deg: float,
     right_hand: tuple,
     filename: str,
+    exact: Optional[Sequence[Sequence[np.ndarray]]] = None,
+    tolerance: Optional[float] = None,
 ) -> str:
     """Transverse, normal and axial sections of one tooth space of each gear
     (ISO 21771-1, Annex E) as a DXF file (units: mm).
@@ -184,6 +187,11 @@ def export_helical_sections_to_dxf(
     Args:
         reference_radii: Transverse reference radii ``(r_1, r_2)`` [mm].
         right_hand: Hand of each gear's helix, ``(bool, bool)``.
+        exact: The exact outline of each gear as curves of many points
+            (:func:`core.segmentation.exact_curves`); given with ``tolerance``, every
+            curve of every section gets the points that keep its spline within
+            ``tolerance`` (mm) and its end tangents.  Otherwise the points of the
+            drawn outline are carried into the sections.
 
     Returns:
         The path of the written DXF file.
@@ -196,7 +204,8 @@ def export_helical_sections_to_dxf(
         if not isinstance(gear.profile, StructuredToothProfile):
             continue
         lead = projection.reduced_lead(radius, helix_angle_deg, right)
-        parts = projection.outline_parts(gear.profile)
+        fitted = exact is not None and tolerance is not None
+        parts = exact[index - 1] if fitted else projection.outline_parts(gear.profile)
         sections = {
             'TRANSVERSE': [projection.transverse_section(p) for p in parts],
             'NORMAL': [projection.normal_section(p, lead, radius) for p in parts],
@@ -208,8 +217,14 @@ def export_helical_sections_to_dxf(
             layer = f'{name}_{index}'
             doc.layers.add(layer, color=color)
             for pts in sections[name]:
+                tangents = None
+                if fitted:
+                    pts, tangents = segmentation.fit_curve(pts, tolerance)
                 points = [Vec3(float(x) + offset, float(y), 0) for x, y in pts]
-                msp.add_spline(fit_points=points, dxfattribs={'layer': layer})
+                spline = msp.add_spline(fit_points=points, dxfattribs={'layer': layer})
+                if tangents is not None:
+                    spline.dxf.start_tangent, spline.dxf.end_tangent = (
+                        Vec3(float(t[0]), float(t[1]), 0) for t in tangents)
         shift = offset + float(across.max()) + 0.5 * float(np.ptp(across))
     output_path = os.path.join(working_dir, filename)
     doc.saveas(output_path)
@@ -230,10 +245,13 @@ def export_pair_sections_to_dxf(working_dir: str, params, result, filename: str)
     if not params.helix_angle_deg:
         return None
     section = result.section
+    tolerance = section.segmentation.tolerance
+    exact = (None if tolerance is None else
+             [segmentation.exact_curves(section, g) for g in ('driver', 'driven')])
     return export_helical_sections_to_dxf(
         working_dir, result.gear1, result.gear2,
         tuple(section.module * abs(g.teeth) / 2 for g in (section.driver, section.driven)),
         params.helix_angle_deg,
         tuple(model3d.helix_hand(params, g) == 'right' for g in ('driver', 'driven')),
-        filename=filename,
+        filename=filename, exact=exact, tolerance=tolerance,
     )

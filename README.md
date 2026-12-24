@@ -207,25 +207,50 @@ The bevel DXF shows each view with a text that says what it is (layers `BEVEL_1`
 ### Shape tolerance
 
 The flank, the root fillet and a tip chamfer are written as splines through a number of points of
-the exact curve; the tip round, the root circle and a mating-optimised fillet are exact arcs. With
-the segment counts (`seg_involute`, `seg_root_r`, `seg_edge_r`; **Seg, involute** and **Seg,
-root_r** in the GUI) a curve gets the same number of points whatever the size of the gear, so a
-large gear is drawn less closely than a small one. Give the largest shape error allowed instead,
-for example `0.001` mm (`shape_tolerance` in `config.json`, **Shape Tolerance** in the GUI,
-`--shape-tolerance 0.001` headless), and the number of points of each curve is chosen for each
-gear, from its module, teeth and the curvature of the flank and the fillet, so that every spline
-stays within it of the exact curve. The DXF splines then also carry their exact end tangents.
+the exact curve; the tip round, the root circle and a mating-optimised fillet are exact arcs. The
+**shape tolerance** (`shape_tolerance` in `config.json`, **Shape Tolerance** in the GUI,
+`--shape-tolerance` headless) is the largest distance allowed between a spline and the exact
+curve. The number of points of each curve is chosen from it for each gear, from its module, teeth
+and curvature. The default is **0.0001 mm** (0.1 µm). This value is FGPG's choice, not from a
+standard: it is well below what gear measuring machines resolve (about 1 µm), it is closer than the
+segment counts used before at every module, and it needs fewer points than they did up to about
+m = 10. Give a larger value for smaller files or a smaller one (at least 0.00001 mm).
+
+Leave the tolerance blank (`null`, or `--shape-tolerance 0`) to draw with fixed **segment counts**
+instead (`seg_involute`, `seg_root_r`, `seg_edge_r`; **Seg, involute** and **Seg, root_r** in the
+GUI): a curve then gets the same number of points whatever the size of the gear. A parameter file,
+result record or `config.json` saved before the shape tolerance existed holds only segment counts;
+it is still drawn with them, and so is one saved with the tolerance blank.
+
+With a tolerance the DXF draws the same curves as the STEP model: the root fillet and the flank as
+two splines with their exact end tangents (they still meet tangentially), and a relieved flank
+split where its relief starts. One spline over both cannot follow the jump of the curvature where
+they join. With the segment counts the DXF is as before: fillet and flank in one spline, whose end
+tangents the CAD program estimates.
+
+| Default pair 18/36 (rack fillet), largest DXF shape error | 15 points | tolerance 0.0001 mm | points per curve |
+|---|---|---|---|
+| m = 1 | 0.00065 mm | 0.00008 mm | 5 to 9 |
+| m = 3 | 0.0020 mm | 0.00007 mm | 6 to 12 |
+| m = 10 | 0.0065 mm | 0.00009 mm | 7 to 16 |
 
 The report gives, for each gear, the largest shape error by curve and the points used, with or
 without a tolerance (`Shape (Gear n)` lines headless, `gear1_shape` / `gear2_shape` in the run
-record). The error is the largest distance between the spline and the exact curve, the spline read
+record). The error is the largest distance from the spline to the exact curve, the spline read
 as CAD builds it from the DXF fit points (`ezdxf.math.fit_points_to_cad_cv`) and as the STEP model
 interpolates it (with exact end tangents), the exact curve being the same curve drawn with 1000
-points (see `core/segmentation.py`). Without end tangents in the DXF, CAD estimates them from the
-points, which is most of the error with the segment counts: the default 15 points give about
-0.0006 mm at m = 1 and ten times that at m = 10. With a tolerance of 0.001 mm a gear of m = 1 needs
-about 8 to 12 points per curve, one of m = 10 about 15 to 30. The 3D model's flank line
-modifications and the machining-centre tool paths keep their own point counts.
+points (see `core/segmentation.py`).
+
+What follows the tolerance:
+
+| Output | Shape tolerance |
+|---|---|
+| DXF and STEP of spur, helical, herringbone and internal gears, every fillet method | yes, in the transverse section |
+| `--dxf-sections` (transverse, normal and axial section) | yes, each section on its own |
+| STEP with flank line modifications | yes for crowning, slope, end relief and twist; a triangular end relief or a topographical modification has a corner inside the flank, which its spline rounds by up to about 0.6 µm for 10 to 20 µm of modification |
+| STEP between the lofted sections | no: sections at fixed steps (about 0.01 µm, see `cad/solid.py`) |
+| End mill check and tool path | no: their own steps, on the tooth drawn with 1000 points |
+| Bevel gears | no: fixed counts, `--shape-tolerance` is refused. Their DXF splines are within about 0.05 µm; at the toe of an undercut pinion up to 0.4 µm at m = 10 |
 
 For a helical pair, headless `--dxf-sections` also writes `<name>_sections.dxf` with the
 transverse, normal and axial sections of one tooth space of each gear (ISO 21771-1, Annex E):
@@ -309,9 +334,9 @@ stops the run with a message that names the field):
 - addendum `a` > 0 and dedendum `d` > 0;
 - backlash `b`, hob edge radius `c` and tip edge radius `e` ≥ 0 (0 means no backlash or a sharp corner);
 - teeth: a whole number with |z| ≥ 3 (negative for an internal gear);
-- segment counts ≥ 2 (15 or more is recommended);
-- shape tolerance `shape_tolerance` ≥ 0.00001 mm, or blank (`null`) or 0 to draw with the segment
-  counts (see [Shape tolerance](#shape-tolerance));
+- segment counts ≥ 2 (15 or more is recommended), used when the shape tolerance is blank;
+- shape tolerance `shape_tolerance` ≥ 0.00001 mm (default 0.0001 mm), or blank (`null`) or 0 to draw
+  with the segment counts (see [Shape tolerance](#shape-tolerance));
 - helix angle 0° ≤ β < 45° (`helix_angle_beta`, 0 = spur gear), hand `right` or `left`
   (`helix_hand`, the hand of gear 1; gear 2 has the opposite hand) and face width ≥ 0
   (`face_width` in mm, used for the overlap ratio and the contact lines; 0 = not given);

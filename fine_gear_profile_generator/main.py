@@ -678,7 +678,7 @@ def main(argv: Optional[list[str]] = None) -> None:
     parser.add_argument('--cutter-teeth', type=int,
                         help='Headless: shaper cutter tooth count (overrides config.json).')
     parser.add_argument('--shape-tolerance', type=float,
-                        help='Headless: largest shape error allowed [mm], e.g. 0.001; the points of '
+                        help='Headless: largest shape error allowed [mm] (config.json: 0.0001); the points of '
                              'every flank, root fillet and tip chamfer are then chosen for each gear '
                              'so that its spline stays within it (0 = use the segment counts).')
     parser.add_argument('--dxf-sections', action='store_true',

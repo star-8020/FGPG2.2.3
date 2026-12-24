@@ -488,20 +488,35 @@ def _check_triangular(mod, side: str, rolls, rb: float, gear_type: str) -> None:
                              f"nearer the tip than the one towards the root (xi_Tf).")
 
 
-# Points of a flank with a triangular end relief (it has a kink along a line of contact).
+# Points of a flank with a triangular end relief (it has a kink along a line of contact)
+# and, with a shape tolerance, of a flank whose modification changes along the profile
+# (the counts are chosen for the flank of the drawn section, without the modification).
 TRIANGULAR_FLANK_POINTS = 61
+VARYING_FLANK_POINTS = 31
 
 
-def _resampled(seg: ProfileSegment, count: int) -> np.ndarray:
-    """``count`` points of a spline curve, evenly along its length: the cubic spline
-    through its vertices (chord length) with its end tangents."""
+def _resampled(seg: ProfileSegment, count: int, base_radius: Optional[float] = None) -> np.ndarray:
+    """``count`` points of a spline curve, evenly along its length (with ``base_radius``:
+    evenly along the length of roll, in which the modifications of a flank are smooth, so
+    closer together near the base circle): the cubic spline through its vertices (chord
+    length) with its end tangents."""
 
     from scipy.interpolate import CubicSpline
 
     pts = seg.points()
     s = np.concatenate([[0.0], np.cumsum(np.hypot(*np.diff(pts, axis=0).T))])
     spline = CubicSpline(s, pts, bc_type=((1, np.asarray(seg.start_tangent)), (1, np.asarray(seg.end_tangent))))
-    return spline(np.linspace(0.0, s[-1], count))
+    at = np.linspace(0.0, s[-1], count)
+    if base_radius is not None:
+        fine = np.linspace(0.0, 1.0, 20 * count) ** 2 * s[-1]  # closer at the start ...
+        fine = np.unique(np.concatenate([fine, s[-1] - fine]))  # ... and at the end
+        roll = np.sqrt(np.maximum(np.sum(spline(fine) ** 2, axis=1) - base_radius ** 2, 0.0))
+        if roll[0] > roll[-1]:
+            at = np.interp(np.linspace(roll[-1], roll[0], count), roll[::-1], fine[::-1])[::-1]
+        else:
+            at = np.interp(np.linspace(roll[0], roll[-1], count), roll, fine)
+        at[0], at[-1] = 0.0, s[-1]
+    return spline(at)
 
 
 # Length (x m_n) over which a root fillet or tip curve bends to meet a flank whose
@@ -608,10 +623,14 @@ def modified_pitch(params: GearPairParameters, gear_type: str, profile: Structur
         if seg.role == "flank":
             h = 1e-6
             out = []
-            for p, t in ((pts[0], seg.start_tangent), (pts[-1], seg.end_tangent)):
+            first, last = float(np.hypot(*pts[0])), float(np.hypot(*pts[-1]))
+            for p, t, other in ((pts[0], seg.start_tangent, last), (pts[-1], seg.end_tangent, first)):
                 radius = float(np.hypot(*p))
                 dr_ds = float(np.dot(t, p) / radius)
-                rate = float(turn(seg.side, radius + h) - turn(seg.side, radius - h)) / (2 * h) * dr_ds
+                # Into the curve: beyond the end of the flank the amount is held constant,
+                # and at a corner between two pieces of it the slopes differ.
+                step = h if other > radius else -h
+                rate = float(turn(seg.side, radius + step) - turn(seg.side, radius)) / step * dr_ds
                 out.append((float(turn(seg.side, radius)), rate))
             return out
         # The root form (u = 0) or tip form (u = 1) end of the flank.
@@ -685,6 +704,9 @@ def modified_pitch(params: GearPairParameters, gear_type: str, profile: Structur
             if seg.role == "flank" and (mods[seg.side].triangular_tip or mods[seg.side].triangular_root):
                 # A triangular end relief starts with a kink inside the flank: more points.
                 pts = _resampled(seg, TRIANGULAR_FLANK_POINTS)
+            elif (seg.role == "flank" and params.segmentation.tolerance is not None
+                  and mods[seg.side].varies_along_profile):
+                pts = _resampled(seg, max(VARYING_FLANK_POINTS, len(pts)), rb)
             angles = (turn(seg.side, np.hypot(*pts.T)) if seg.role == "flank"
                       else np.full(len(pts), known[0][0]))
             curve = Spline([tuple(map(float, p)) for p in _rotate(pts, angles)])

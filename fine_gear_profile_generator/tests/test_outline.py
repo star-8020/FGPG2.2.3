@@ -8,9 +8,10 @@ import numpy as np
 from fine_gear_profile_generator.core import gear_core, outline
 from fine_gear_profile_generator.core.models import (Arc, SegmentationSettings, ShaperCutterParameters,
                                                      Spline)
+from fine_gear_profile_generator.tests.helpers import with_counts
 from fine_gear_profile_generator.utils.config_manager import get_default_gear_pair_parameters
 
-BASE = get_default_gear_pair_parameters()
+BASE = with_counts(get_default_gear_pair_parameters())
 SHAPER = ShaperCutterParameters()
 
 

@@ -11,13 +11,16 @@ import numpy as np
 import pytest
 
 from fine_gear_profile_generator import cad
-from fine_gear_profile_generator.core import gear_core, segmentation
+from fine_gear_profile_generator.core import gear_core, outline, projection, segmentation
 from fine_gear_profile_generator.core.models import GearSpec, SegmentationSettings, Spline
 from fine_gear_profile_generator.io import dxf_exporter
 from fine_gear_profile_generator.main import run_headless_mode
+from fine_gear_profile_generator.tests.helpers import with_counts
 from fine_gear_profile_generator.utils import config_manager
 
-BASE = config_manager.get_default_gear_pair_parameters()
+DEFAULT = config_manager.get_default_gear_pair_parameters()
+# The same pair drawn with the segment counts.
+BASE = with_counts(DEFAULT)
 
 
 def with_tolerance(params, tolerance):
@@ -82,6 +85,39 @@ class ToleranceTests(unittest.TestCase):
         self.assertTrue(all(e.start_tangent is None for e in result.gear1.profile.elements
                             if isinstance(e, Spline)))
 
+    def test_each_curve_is_a_spline_of_its_own(self):
+        """With a tolerance the DXF draws the curves of the outline chain: the fillet and the
+        flank apart (their curvatures differ at the join) and a relieved flank split at its
+        corner, so that a small tolerance needs few points."""
+        relieved = replace(BASE, module=3.0, tip_relief=0.02, tip_relief_diameter=59.0)
+        for params, splines in ((replace(BASE, module=10.0), 4), (relieved, 6)):
+            with self.subTest(splines=splines):
+                gear = gear_core.generate_gear_pair(with_tolerance(params, 1e-5)).gear1
+                self.assertTrue(gear.shape_accuracy.met)
+                self.assertLess(max(gear.shape_accuracy.used_counts().values()), 60)
+                self.assertEqual(sum(isinstance(e, Spline) for e in gear.profile.elements), splines)
+                for element, segment in zip(gear.profile.elements, gear.profile.segments, strict=True):
+                    self.assertIs(element, segment.curve)
+                self.assertLess(outline.chain_gap(gear.profile.segments), 1e-9)
+
+    def test_no_size_is_drawn_less_closely_than_with_the_default_counts(self):
+        for module in (0.2, 1.0, 10.0):
+            plain = segmentation.pair_accuracy(gear_core.generate_gear_pair(replace(BASE, module=module)))
+            fitted = gear_core.generate_gear_pair(replace(DEFAULT, module=module))
+            for before, gear in zip(plain, (fitted.gear1, fitted.gear2), strict=True):
+                self.assertTrue(gear.shape_accuracy.met)
+                self.assertLess(gear.shape_accuracy.max_deviation, before.max_deviation)
+
+    def test_end_mill_check_is_that_of_the_exact_tooth(self):
+        """The end mill's check follows chords between the drawn points: with a tolerance it is
+        done once, on the tooth drawn with many points."""
+        params = replace(BASE, module=3.0, root_fillet_method="mating_optimized", mating_tool_radius=0.6)
+        many = replace(params, segmentation=SegmentationSettings(involute=1000, edge=15, root_round=1000))
+        exact = gear_core.generate_gear_pair(many).gear1
+        fitted = gear_core.generate_gear_pair(with_tolerance(params, 1e-3)).gear1
+        self.assertEqual(exact.profile.tool_access.lines(), fitted.profile.tool_access.lines())
+        self.assertEqual(exact.notes, fitted.notes)
+
     def test_tolerance_validation(self):
         with self.assertRaises(ValueError):
             SegmentationSettings(involute=15, edge=15, root_round=15, tolerance=1e-7)
@@ -110,6 +146,54 @@ class ToleranceTests(unittest.TestCase):
             points = np.array([(v.x, v.y) for v in spline.construction_tool().approximate(4000)])
             distance, _ = exact.distances(points)
             self.assertLessEqual(distance.max(), tolerance * 1.01)
+
+    def test_helical_section_file_stays_within_the_tolerance(self):
+        """Every spline of the transverse, normal and axial sections, read back as CAD does."""
+        tolerance = 1e-4
+        params = with_tolerance(replace(BASE, module=3.0, helix_angle_deg=20.0, face_width=20.0), tolerance)
+        result = gear_core.generate_gear_pair(params)
+        section = result.section
+        radius = 0.5 * section.module * section.driver.teeth
+        lead = projection.reduced_lead(radius, 20.0, True)
+        carried = {"TRANSVERSE_1": projection.transverse_section,
+                   "NORMAL_1": lambda pts: projection.normal_section(pts, lead, radius),
+                   "AXIAL_1": lambda pts: projection.axial_section(pts, lead)}
+        exact = segmentation.exact_curves(section, "driver", 1000)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = dxf_exporter.export_pair_sections_to_dxf(tmp, params, result, "s.dxf")
+            splines = ezdxf.readfile(path).modelspace().query("SPLINE")
+        for layer, carry in carried.items():
+            with self.subTest(layer):
+                drawn = [e for e in splines if e.dxf.layer == layer]
+                self.assertEqual(len(drawn), len(exact))
+                for spline, curve in zip(drawn, exact, strict=True):
+                    points = np.array([(v.x, v.y) for v in spline.construction_tool().approximate(500)])
+                    points_on = segmentation._Exact.of_points(carry(curve))
+                    # The chords of the 1000 points leave the curve by up to about 1e-6 mm.
+                    self.assertLessEqual(points_on.distance(points).max(), tolerance + 2e-6)
+
+    def test_default_and_older_settings(self):
+        """The tolerance is the default; settings saved with segment counts only keep them."""
+        tolerance = config_manager.DEFAULT_SHAPE_TOLERANCE
+        self.assertEqual(DEFAULT.segmentation.tolerance, tolerance)
+        def tolerance_of(config):
+            return config_manager.get_default_gear_pair_parameters(config).segmentation.tolerance
+
+        self.assertEqual(tolerance_of({}), tolerance)
+        self.assertEqual(tolerance_of({"defaults": {"module_m": 2.0}}), tolerance)
+        # A config.json from before the shape tolerance, and one with it switched off.
+        self.assertIsNone(tolerance_of({"defaults": {"seg_involute": 20}}))
+        self.assertIsNone(tolerance_of({"defaults": {"seg_involute": 20, "shape_tolerance": None}}))
+        config = config_manager.load_app_config()
+        for inputs, expected in (({"module_m": 2.0}, tolerance),
+                                 ({"module_m": 2.0, "seg_involute": "20", "seg_root_r": "20"}, None),
+                                 ({"seg_involute": "20", "shape_tolerance": ""}, None),
+                                 ({"seg_involute": "20", "shape_tolerance": "0.002"}, 0.002)):
+            with self.subTest(inputs=inputs):
+                merged = config_manager.config_with_inputs(config, inputs)
+                self.assertEqual(tolerance_of(merged), expected)
+        merged = config_manager.config_with_inputs(config, {"seg_involute": "20", "seg_root_r": "20"})
+        self.assertEqual(config_manager.get_default_gear_pair_parameters(merged).segmentation.involute, 20)
 
     def test_headless_option_and_run_record(self):
         with tempfile.TemporaryDirectory() as tmp:
