@@ -299,6 +299,11 @@ changes by about θ_f cos β_m (2.2° for 15/41, m 4, β_m 35°, θ_f = 2.69°).
 pair; a free-form (CAM) model needs no physical cutter, and on a cutting machine the cutter and
 machine settings would be chosen to approach it.
 
+Effects: the tooth is shallower at the toe and deeper at the heel (15/41: h_f 2.92 mm at the toe,
+4.10 mm at the heel); gear 2's slot no longer runs out of bottom land at the toe of that pair.
+Solids and STEP (`cad/spiral_bevel_solid.py`: the blank follows the tapered cones), the DXF
+(back cones reach R tan θ_a and R tan θ_f) and the contact analysis work as for uniform depth.
+
 ### Tip cone parallel to the mate's root cone (straight, and spiral with tapered depth)
 
 `tip_cone = 'parallel'` on both pair classes, `--bevel-tip-cone parallel`, GUI *Tip Cone
@@ -331,11 +336,6 @@ crossing missed it there, and outline and solid kept a tiny folded loop: up to 1
 m 2 and 5 µm for 15/41, m 10 (β_m 35°, default depths), and up to 20 µm in the normal section with
 h_f* = 1.5. This is fixed in v2.4.0: the search points are closer together toward that point, and
 what remains is far below 0.001 µm.
-
-Effects: the tooth is shallower at the toe and deeper at the heel (15/41: h_f 2.92 mm at the toe,
-4.10 mm at the heel); gear 2's slot no longer runs out of bottom land at the toe of that pair.
-Solids and STEP (`cad/spiral_bevel_solid.py`: the blank follows the tapered cones), the DXF
-(back cones reach R tan θ_a and R tan θ_f) and the contact analysis work as for uniform depth.
 
 ### Face hobbing (spiral bevel)
 
