@@ -17,7 +17,7 @@ from scipy.spatial import cKDTree
 from fine_gear_profile_generator import cad
 from fine_gear_profile_generator.core import gear_core, model3d
 from fine_gear_profile_generator.core.models import GearPairParameters
-from fine_gear_profile_generator.tests.helpers import LazyResults, LazySolids, for_cases, split_cases
+from fine_gear_profile_generator.tests.helpers import LazyResults, LazySolids, for_cases, split_cases, with_counts
 from fine_gear_profile_generator.utils.config_manager import get_default_gear_pair_parameters
 
 BASE = get_default_gear_pair_parameters()
@@ -115,7 +115,7 @@ class HerringboneTurnTests(unittest.TestCase):
         # (turned as the solids are) do not overlap anywhere through one pitch of rotation,
         # and keep the gap of the pair at face I turned on to the same mesh position.
         for params in (ROUND, UNEQUAL, RELIEF, CROWNED):
-            self._mesh_cycle(params)
+            self._mesh_cycle(with_counts(params))  # follows the drawn points by chords
 
     def _mesh_cycle(self, params):
         result = gear_core.generate_gear_pair(params)

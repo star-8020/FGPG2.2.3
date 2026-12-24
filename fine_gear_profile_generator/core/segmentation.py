@@ -18,14 +18,16 @@ than :data:`~.models.MIN_SHAPE_TOLERANCE`).  The spline is read the way the
 output files are read:
 
 * DXF: a spline through fit points, its control points as CAD builds them
-  (``ezdxf.math.fit_points_to_cad_cv``, end tangents estimated);
+  (``ezdxf.math.fit_points_to_cad_cv``, with the end tangents written in the file,
+  or estimated when it holds none, as with the segment counts);
 * STEP: a cubic spline through the points by chord length with the exact end
   tangents, as :func:`.cad.occ_outline.segment_edge` builds it
   (``GeomAPI_Interpolate``).
 
 The error of a curve is the larger of the two readings: the largest distance
-between the spline and the exact curve, measured both ways (Hausdorff
-distance).  It falls with about the fourth power of the number of points.
+from the spline to the exact outline.  With a tolerance the DXF draws the same
+curves as the STEP model (:func:`use_outline_curves`), and the error falls with
+about the fourth power of the number of points.
 """
 
 from __future__ import annotations
@@ -52,8 +54,8 @@ MAX_POINTS = 2000
 AIM = 0.7
 MAX_ROUNDS = 8
 # Points evaluated on each span of a spline when it is measured (at least MIN_SAMPLES).
-SAMPLES_PER_SPAN = 16
-MIN_SAMPLES = 2000
+SAMPLES_PER_SPAN = 32
+MIN_SAMPLES = 400
 
 # Which count draws a curve of each role (ISO 21771-1 terms, see core.outline).
 # A ring is drawn through its complement: its root ("root_fillet") and the
@@ -125,13 +127,15 @@ class ShapeAccuracy:
 
 class _Exact:
     """The outline of one pitch drawn with :data:`REFERENCE_POINTS` points per
-    curve, as polylines by role, for distances to the exact outline."""
+    curve, as polylines by role, for distances to the exact outline (``right_only``: of
+    its right half, whose mirror image the left half is)."""
 
-    def __init__(self, profile) -> None:
+    def __init__(self, profile, right_only: bool = False) -> None:
         self.roles: List[Optional[str]] = []
-        points, owner, first, last = [], [], [], []
-        start = 0
+        points, owner = [], []
         for seg in profile.segments:
+            if right_only and seg.side == "left":
+                continue
             curve = _distinct(seg.points(REFERENCE_POINTS * REFERENCE_REFINE))
             if isinstance(seg.curve, Spline) and len(curve) >= 4:
                 # Between its many points the curve is followed by the cubic spline
@@ -145,28 +149,36 @@ class _Exact:
             self.roles.append(seg.role if counted else None)
             points.append(curve)
             owner.append(np.full(len(curve), len(self.roles) - 1))
-            first.append(np.full(len(curve), start))
-            last.append(np.full(len(curve), start + len(curve) - 1))
-            start += len(curve)
         self.points = np.vstack(points)
         self.owner = np.concatenate(owner)
-        self.first, self.last = np.concatenate(first), np.concatenate(last)
         self.tree = cKDTree(self.points)
         counted = np.array([self.roles[k] is not None for k in self.owner])
         self.counted_index = np.flatnonzero(counted)
         self.counted_tree = cKDTree(self.points[counted]) if counted.any() else None
 
+    @classmethod
+    def of_points(cls, points: np.ndarray) -> "_Exact":
+        """One curve given by many points."""
+        out = cls.__new__(cls)
+        out.points, out.tree = points, cKDTree(points)
+        return out
+
     def _distance(self, points: np.ndarray, nearest: np.ndarray) -> np.ndarray:
-        """Distance to the polyline of the curve that holds vertex ``nearest``."""
+        """Distance to the outline next to its vertex ``nearest``.  The curves run head to
+        tail, so two spans either side also cover a join (one point held by both curves)."""
         best = np.full(len(points), np.inf)
-        first, last = self.first[nearest], self.last[nearest]
-        for i in (np.maximum(nearest - 1, first), np.minimum(nearest, last - 1)):
+        for offset in (-2, -1, 0, 1):
+            i = np.clip(nearest + offset, 0, len(self.points) - 2)
             a, b = self.points[i], self.points[i + 1]
             ab = b - a
             t = np.clip(np.einsum("ij,ij->i", points - a, ab)
                         / np.maximum(np.einsum("ij,ij->i", ab, ab), 1e-300), 0.0, 1.0)
             best = np.minimum(best, np.hypot(*(a + t[:, None] * ab - points).T))
         return best
+
+    def distance(self, points: np.ndarray) -> np.ndarray:
+        """Distance of each of ``points`` to the exact outline."""
+        return self._distance(points, self.tree.query(points)[1])
 
     def distances(self, points: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
         """Distance of each of ``points`` to the exact outline, and the index (in
@@ -211,39 +223,20 @@ def step_reading(points: np.ndarray, start_tangent, end_tangent) -> np.ndarray:
     return spline(np.linspace(0.0, s[-1], _samples(len(points))))
 
 
-def element_tangents(profile, element: Spline) -> Optional[Tuple[Tuple[float, float], Tuple[float, float]]]:
-    """Exact unit tangents at the two ends of a DXF spline ``element`` of ``profile``,
-    in the order of its vertices, from the outline chain; None if not found."""
-    v = np.asarray(element.vertices, dtype=float)
-    if len(v) < 2:
-        return None
-    scale = max(1.0, float(np.abs(v).max()))
-    ends = []
-    for p, q, at_start in ((v[0], v[1], True), (v[-1], v[-2], False)):
-        found = None
-        for seg in profile.segments:
-            if not isinstance(seg.curve, Spline) or len(seg.curve.vertices) < 2:
-                continue
-            a = np.asarray(seg.curve.vertices, dtype=float)
-            for here, near, tangent, sign in ((a[0], a[1], seg.start_tangent, 1.0),
-                                              (a[-1], a[-2], seg.end_tangent, -1.0)):
-                if np.allclose(here, p, atol=1e-9 * scale) and np.allclose(near, q, atol=1e-9 * scale):
-                    # Into the element at its start, out of it at its end.
-                    s = sign if at_start else -sign
-                    found = (s * float(tangent[0]), s * float(tangent[1]))
-        if found is None:
-            return None
-        ends.append(found)
-    return ends[0], ends[1]
+def use_outline_curves(profile) -> None:
+    """Draw the DXF ``elements`` of ``profile`` from its outline chain (``segments``), as the
+    STEP model does: the root fillet and the flank as splines of their own, a relieved
+    flank split where its relief starts, each spline with its exact end tangents.
 
-
-def add_end_tangents(profile) -> None:
-    """Give the DXF splines of ``profile`` their exact end tangents (written in the DXF)."""
-    for element in profile.elements:
-        if isinstance(element, Spline):
-            tangents = element_tangents(profile, element)
-            if tangents is not None:
-                element.start_tangent, element.end_tangent = tangents
+    One spline through the fillet and the flank cannot follow the jump of the curvature
+    where they join, nor the corner where a relief starts: its error there falls only
+    with the second or first power of the number of points.  Curves drawn on their own
+    still meet tangentially, since both have the exact tangent there."""
+    for seg in profile.segments:
+        if isinstance(seg.curve, Spline):
+            seg.curve.start_tangent = (float(seg.start_tangent[0]), float(seg.start_tangent[1]))
+            seg.curve.end_tangent = (float(seg.end_tangent[0]), float(seg.end_tangent[1]))
+    profile.elements = [seg.curve for seg in profile.segments]
 
 
 def profile_deviation(profile, exact) -> Dict[str, float]:
@@ -252,25 +245,29 @@ def profile_deviation(profile, exact) -> Dict[str, float]:
     ``elements``) and from the STEP model (its ``segments``).  ``exact`` is the
     same tooth drawn with :data:`REFERENCE_POINTS` points (or an :class:`_Exact`)."""
     exact = exact if isinstance(exact, _Exact) else _Exact(exact)
-    readings = []
-    for element in profile.elements:
-        if isinstance(element, Spline):
-            points = _distinct(np.asarray(element.vertices, dtype=float))
-            tangents = (None if element.start_tangent is None
-                        else (element.start_tangent, element.end_tangent))
-            readings.append(dxf_reading(points, tangents))
-    for seg in profile.segments:
-        if isinstance(seg.curve, Spline):
-            points = _distinct(np.asarray(seg.curve.vertices, dtype=float))
-            readings.append(step_reading(points, seg.start_tangent, seg.end_tangent))
     out: Dict[str, float] = {}
-    for points in readings:
-        if len(points) == 0:
+
+    def note(role, distance):
+        out[role] = max(out.get(role, 0.0), float(distance.max()))
+
+    # Curves of the outline chain: the left half is the mirror image of the right one.
+    chain = {id(seg.curve) for seg in profile.segments}
+    for seg in profile.segments:
+        if not isinstance(seg.curve, Spline) or seg.side == "left" or seg.role not in ROLE_COUNT:
             continue
-        d, index = exact.distances(points)
-        for k in np.unique(index[index >= 0]):
-            role = exact.roles[k]
-            out[role] = max(out.get(role, 0.0), float(d[index == k].max()))
+        points = _distinct(np.asarray(seg.curve.vertices, dtype=float))
+        ends = (seg.start_tangent, seg.end_tangent)
+        note(seg.role, exact.distance(step_reading(points, *ends)))
+        if any(element is seg.curve for element in profile.elements):
+            note(seg.role, exact.distance(dxf_reading(points, ends)))
+    # Splines through several curves of the chain: their points take the role of the
+    # nearest exact curve.
+    for element in profile.elements:
+        if isinstance(element, Spline) and id(element) not in chain:
+            points = dxf_reading(_distinct(np.asarray(element.vertices, dtype=float)))
+            d, index = exact.distances(points)
+            for k in np.unique(index[index >= 0]):
+                note(exact.roles[k], d[index == k])
     return {role: out[role] for role in ROLE_LABELS if role in out}
 
 
@@ -291,7 +288,8 @@ def _by_count(deviation: Dict[str, float]) -> Dict[str, float]:
     return out
 
 
-def _reference(params: GearPairParameters, gear_type: str):
+def _reference(params: GearPairParameters, gear_type: str, end_mill: bool = False):
+    """The tooth drawn with many points (``end_mill``: with the check of the end mill, which takes long)."""
     from .geometry_generator import generate_tooth_profile
     from .tooth_setup import resolve_tooth
 
@@ -299,7 +297,8 @@ def _reference(params: GearPairParameters, gear_type: str):
     # ring a pinion's mating-optimised fillet is fitted to): keep it otherwise.
     chamfer = resolve_tooth(params, gear_type).chamfer is not None
     return generate_tooth_profile(_counts(params, involute=REFERENCE_POINTS, root_round=REFERENCE_POINTS,
-                                          **({"edge": REFERENCE_POINTS} if chamfer else {})), gear_type)[0]
+                                          **({"edge": REFERENCE_POINTS} if chamfer else {})), gear_type,
+                                  end_mill=end_mill)[0]
 
 
 def measure(params: GearPairParameters, gear_type: str, profile) -> ShapeAccuracy:
@@ -326,12 +325,13 @@ def fit(params: GearPairParameters, gear_type: str):
         raise ValueError("No shape tolerance is given.")
     counts = {"involute": 16, "root_round": 16, "edge": max(params.segmentation.edge, MIN_POINTS)}
     def draw():
-        drawn = generate_tooth_profile(_counts(params, **counts), gear_type)
-        add_end_tangents(drawn[0])
+        drawn = generate_tooth_profile(_counts(params, **counts), gear_type, end_mill=False)
+        use_outline_curves(drawn[0])
         return drawn, profile_deviation(drawn[0], exact)
 
     with reuse_mating_fillets():
-        exact = _Exact(_reference(params, gear_type))
+        reference = _reference(params, gear_type, end_mill=True)
+        exact = _Exact(reference, right_only=True)
         for round_ in range(MAX_ROUNDS):
             drawn, deviation = draw()
             errors = _by_count(deviation)
@@ -351,12 +351,59 @@ def fit(params: GearPairParameters, gear_type: str):
                 break
         else:
             drawn, deviation = draw()
+    if params.mating_tool_radius > 0:
+        # The end mill's check and passes follow the drawn points by straight chords, so
+        # they are those of the tooth drawn with many points.
+        drawn[0].tool_access, drawn[0].tool_path = reference.tool_access, reference.tool_path
+        drawn[0].notes = list(reference.notes)
     met = all(value <= tolerance for value in deviation.values())
     drawn[0].shape_accuracy = ShapeAccuracy(
         counts=SegmentationSettings(involute=counts["involute"], edge=counts["edge"],
                                     root_round=counts["root_round"]),
         deviation=deviation, tolerance=tolerance, met=met)
     return drawn
+
+
+def exact_curves(params: GearPairParameters, gear_type: str, count: int = 400) -> List[np.ndarray]:
+    """The curves of one pitch of ``gear_type`` (the outline chain), ``count`` points each,
+    evenly along each curve, from the tooth drawn with :data:`REFERENCE_POINTS` points."""
+    from .tooth_setup import reuse_mating_fillets
+
+    with reuse_mating_fillets():
+        profile = _reference(params, gear_type)
+    curves = []
+    for seg in profile.segments:
+        points = _distinct(seg.points(count))
+        if isinstance(seg.curve, Spline) and len(points) > 3:
+            s = np.concatenate([[0.0], np.cumsum(np.hypot(*np.diff(points, axis=0).T))])
+            points = CubicSpline(s, points)(np.linspace(0.0, s[-1], count))
+        if len(points) > 1:
+            curves.append(points)
+    return curves
+
+
+def fit_curve(points: np.ndarray, tolerance: float
+              ) -> Tuple[np.ndarray, Tuple[np.ndarray, np.ndarray]]:
+    """The fewest points of a smooth curve whose DXF spline stays within ``tolerance`` (mm).
+
+    ``points``: many points along the exact curve.  Returns the points chosen, evenly along
+    its length, and its unit tangents at both ends.
+    """
+    points = _distinct(np.asarray(points, dtype=float))
+    s = np.concatenate([[0.0], np.cumsum(np.hypot(*np.diff(points, axis=0).T))])
+    curve = CubicSpline(s, points)
+    ends = curve(s[[0, -1]], 1)
+    tangents = (ends[0] / np.hypot(*ends[0]), ends[1] / np.hypot(*ends[1]))
+    fine = curve(np.linspace(0.0, s[-1], REFERENCE_REFINE * REFERENCE_POINTS))
+    exact = _Exact.of_points(fine)
+    n = MIN_POINTS
+    while True:
+        chosen = curve(np.linspace(0.0, s[-1], n))
+        chosen[0], chosen[-1] = points[0], points[-1]
+        error = float(exact.distance(dxf_reading(chosen, tangents)).max())
+        if error <= tolerance or n >= MAX_POINTS:
+            return chosen, tangents
+        n = min(MAX_POINTS, max(n + 1, math.ceil(n * (error / (AIM * tolerance)) ** 0.25)))
 
 
 def pair_accuracy(result) -> Tuple[Optional[ShapeAccuracy], Optional[ShapeAccuracy]]:

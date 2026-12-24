@@ -14,9 +14,10 @@ import numpy as np
 from fine_gear_profile_generator import main as fgpg_main
 from fine_gear_profile_generator.core import gear_core, machining, machining3d
 from fine_gear_profile_generator.core.models import GearPairParameters
+from fine_gear_profile_generator.tests.helpers import with_counts
 from fine_gear_profile_generator.utils import config_manager
 
-BASE = replace(config_manager.get_default_gear_pair_parameters(), root_fillet_method='mating_optimized')
+BASE = replace(with_counts(config_manager.get_default_gear_pair_parameters()), root_fillet_method='mating_optimized')
 
 
 def fillet_of(result, gear='gear1'):

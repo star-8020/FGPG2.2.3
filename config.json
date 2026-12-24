@@ -103,7 +103,7 @@
     "seg_involute": 15,
     "seg_edge_r": 15,
     "seg_root_r": 15,
-    "shape_tolerance": null,
+    "shape_tolerance": 0.0001,
     "working_directory": "./result/"
   },
   "shaper_cutter_defaults": {

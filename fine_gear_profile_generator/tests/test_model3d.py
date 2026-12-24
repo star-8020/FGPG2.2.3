@@ -5,14 +5,15 @@ from dataclasses import replace
 
 import numpy as np
 
-from fine_gear_profile_generator.core import gear_core, model3d, outline, projection
+from fine_gear_profile_generator.core import gear_core, model3d, outline, projection, segmentation
 from fine_gear_profile_generator.core.models import (Arc, FlankLineModification, GearPairParameters,
-                                                     SegmentationSettings, TopographicModification,
+                                                     SegmentationSettings, Spline, TopographicModification,
                                                      parse_flank_lines)
 from fine_gear_profile_generator.main import _apply_overrides
+from fine_gear_profile_generator.tests.helpers import with_counts
 from fine_gear_profile_generator.utils import config_manager, output_naming
 
-BASE = config_manager.get_default_gear_pair_parameters()
+BASE = with_counts(config_manager.get_default_gear_pair_parameters())
 HELICAL = replace(BASE, helix_angle_deg=20.0, face_width=20.0)
 
 
@@ -449,6 +450,26 @@ class ModifiedSectionTests(unittest.TestCase):
                     self.assertAlmostEqual(turn[0], 0.01, places=12)
                     self.assertAlmostEqual(turn[-1], 0.0, places=12)  # on the tooth centre line
         self.assertLess(outline.chain_gap(twisted), 1e-12)
+
+    def test_twisted_flank_with_a_shape_tolerance(self):
+        """The counts are chosen for the plain flank; a modification that changes along it gets
+        more points and the exact end tangents, so the section stays within the tolerance too."""
+        tolerance = 1e-4
+        for mods in ({'S_alpha': 0.02}, {'S_beta': 0.02}):
+            params = replace(BASE, module=3.0, face_width=30.0, flank_lines={'gear1': {'both': mods}})
+            fitted = replace(params, segmentation=replace(BASE.segmentation, tolerance=tolerance))
+            many = replace(params, segmentation=SegmentationSettings(involute=1000, edge=15, root_round=1000))
+            fitted_gear, exact_gear = (gear_core.generate_gear_pair(p).gear1 for p in (fitted, many))
+            for depth in (0.0, 30.0):
+                chain = model3d.modified_pitch(fitted, 'driver', fitted_gear.profile, depth)
+                exact = np.vstack([s.points(400) for s in
+                                   model3d.modified_pitch(many, 'driver', exact_gear.profile, depth)])
+                exact = segmentation._Exact.of_points(segmentation._distinct(exact))
+                for seg in chain:
+                    if isinstance(seg.curve, Spline):
+                        drawn = segmentation.step_reading(seg.points(), seg.start_tangent, seg.end_tangent)
+                        with self.subTest(mods, depth=depth, role=seg.role, side=seg.side):
+                            self.assertLessEqual(exact.distance(drawn).max(), tolerance * 1.01)
 
     def test_fillet_meets_a_twisted_flank_tangentially(self):
         # A modification that changes along the profile turns the flank's tangent; the

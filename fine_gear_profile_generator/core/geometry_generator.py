@@ -42,14 +42,14 @@ def _centre_line_overlap(elements, mid_angle: float) -> float:
     return largest
 
 
-def _rack_instead(params: GearPairParameters, gear_type: str, note: str):
+def _rack_instead(params: GearPairParameters, gear_type: str, note: str, end_mill: bool = True):
     """Generate this gear with the rack fillet and add ``note`` to its notes."""
     if gear_type == 'driver':
         rack = replace(params, root_fillet_method='rack_trochoid',
                        driven_fillet_method=params.fillet_method_for('driven'))
     else:
         rack = replace(params, driven_fillet_method='rack_trochoid')
-    result = generate_tooth_profile(rack, gear_type)
+    result = generate_tooth_profile(rack, gear_type, end_mill)
     result[0].notes.insert(0, note)
     return result
 
@@ -613,9 +613,12 @@ def _machining_centre(params: GearPairParameters, gear_type: str, root: "_RootFi
 
 
 def generate_tooth_profile(
-    params: GearPairParameters, gear_type: str
+    params: GearPairParameters, gear_type: str, end_mill: bool = True
 ) -> Tuple[StructuredToothProfile, float, float, float, str]:
     """Outline of one tooth of ``gear_type`` (``'driver'`` or ``'driven'``).
+
+    ``end_mill=False`` leaves out the machining centre's check of the end mill and its
+    passes, for an outline that is drawn only to be measured (:mod:`.segmentation`).
 
     Returns ``(profile, teeth, pitch_angle, alignment_angle, undercut_status)``.
     """
@@ -637,7 +640,7 @@ def generate_tooth_profile(
     try:
         root = _build_root_fillet(params, gear_type, tooth, root_radius, notes)
     except _UseRackFillet as exc:
-        return _rack_instead(params, gear_type, str(exc))
+        return _rack_instead(params, gear_type, str(exc), end_mill)
     side = _build_flank_and_tip(params, gear_type, tooth, root, notes)
     elements, outline_parts = _assemble_tooth_elements(params, tooth, root, side)
 
@@ -650,7 +653,8 @@ def generate_tooth_profile(
         structured_profile.tip_chamfer_thickness = float(tooth.chamfer.tip_thickness)
     structured_profile.flank_modification = side.relief
     structured_profile.fillet_curvature = root.curvature
-    _machining_centre(params, gear_type, root, side, elements, structured_profile, notes)
+    if end_mill:
+        _machining_centre(params, gear_type, root, side, elements, structured_profile, notes)
     structured_profile.internal = gear_spec.teeth < 0
     structured_profile.segments = outline.pitch_chain(outline_parts, internal=gear_spec.teeth < 0)
     ring_mating, mating = root.ring_mating, root.mating

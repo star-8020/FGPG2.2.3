@@ -1,6 +1,15 @@
 """Helpers of the solid tests: build only what a test looks at, and share the cases out."""
 
+from dataclasses import replace
+
 from fine_gear_profile_generator.core import gear_core
+
+
+def with_counts(params):
+    """``params`` drawn with the segment counts, not the default shape tolerance: for tests that
+    follow the drawn points by straight chords, or compare the points one by one."""
+
+    return replace(params, segmentation=replace(params.segmentation, tolerance=None))
 
 
 class LazyResults(dict):

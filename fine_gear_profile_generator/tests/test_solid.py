@@ -101,7 +101,8 @@ class SolidTests(unittest.TestCase):
                     continue
                 width = params.gear_face_width(gear_type)
                 area = self.validation.check_shape(self._section_face(name, gear_type)).area
-                self.assertAlmostEqual(report.volume / (area * width), 1.0, delta=5e-5)
+                # (OCC integrates each face with a few points: up to about 7e-5 on a helical gear.)
+                self.assertAlmostEqual(report.volume / (area * width), 1.0, delta=1e-4)
                 self.assertAlmostEqual(report.bounds[2], -width, delta=1e-6)
                 self.assertAlmostEqual(report.bounds[5], 0.0, delta=1e-6)
 

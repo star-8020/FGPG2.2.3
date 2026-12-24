@@ -223,6 +223,21 @@ class TestGearAppGui(unittest.TestCase):
         self.assertEqual(self.app.vars['tip_shortening'].get(), 'off')
         self.assertEqual(float(self.app.vars['helix_angle_beta'].get()), 0.0)
 
+    def test_shape_tolerance_default_and_older_files(self):
+        import json
+        self.assertEqual(self.app.vars['shape_tolerance'].get(), '0.0001')
+        self.assertEqual(self.app._params_from_ui().segmentation.tolerance, 0.0001)
+        # A file saved with segment counts, before the tolerance existed, keeps them.
+        path = os.path.join(self._tmp.name, 'old.json')
+        with open(path, 'w', encoding='utf-8') as handle:
+            json.dump({'module_m': '2', 'seg_involute': '20', 'seg_root_r': '20'}, handle)
+        self.app.load_params_from_file(path)
+        self.assertEqual(self.errors, [])
+        self.assertEqual(self.app.vars['shape_tolerance'].get(), '')
+        segmentation = self.app._params_from_ui().segmentation
+        self.assertIsNone(segmentation.tolerance)
+        self.assertEqual(segmentation.involute, 20)
+
     def test_save_dialog_suggests_descriptive_name(self):
         with mock.patch.object(self.fgpg_gui.filedialog, 'asksaveasfilename', return_value='') as dialog:
             self.app.save_params_to_file()

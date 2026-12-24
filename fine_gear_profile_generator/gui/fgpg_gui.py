@@ -207,9 +207,9 @@ SAME_AS_GEAR1 = "same as gear 1"
 GRAPHIC_FIELDS = [
     ("x_0", "Center, x_0", "[mm]"),
     ("y_0", "Center, y_0", "[mm]"),
-    ("seg_involute", "Seg, involute", "[ea]"),
-    ("seg_root_r", "Seg, root_r", "[ea]"),
     ("shape_tolerance", "Shape Tolerance", "[mm] (blank = Seg counts)"),
+    ("seg_involute", "Seg, involute", "[ea] (tolerance blank)"),
+    ("seg_root_r", "Seg, root_r", "[ea] (tolerance blank)"),
 ]
 
 INSPECTION_FIELDS = [
@@ -256,6 +256,8 @@ def _ui_values_from_file(data: Dict[str, object], known) -> Dict[str, object]:
         elif value is None:
             value = SAME_AS_GEAR1 if key == 'root_fillet_method_2' else ""
         values[key] = value
+    if config_manager.drawn_with_counts(data) and 'shape_tolerance' in known:
+        values['shape_tolerance'] = ""  # a file from before the shape tolerance
     return values
 
 
