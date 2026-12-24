@@ -259,6 +259,24 @@ class ToothTests(unittest.TestCase):
                 np.testing.assert_allclose(section.fillet_points(side, side.fillet[1]),
                                            section.flank_points(side, side.flank[0]), atol=1e-12)
 
+    def test_undercut_just_begun(self):
+        # The crossing of fillet and folded flank lies right next to their junction. A missed
+        # one leaves the fold: the flank's polar angle would first fall, then rise.
+        cases = ((SpiralBevelPair(teeth1=12, teeth2=20, module=2.0, face_width=6.0, spiral_angle_deg=35.0), [20.5]),
+                 (SpiralBevelPair(teeth1=15, teeth2=41, module=10.0, face_width=65.0, spiral_angle_deg=35.0), None))
+        for pair, radii in cases:
+            gear, undercut = sb.SpiralBevelGear(pair, 1), 0
+            toe = pair.outer_cone_distance - pair.face_width
+            for radius in radii or np.linspace(toe, pair.outer_cone_distance, 9):
+                section = gear.section(float(radius))
+                for side in (section.lower, section.upper):
+                    undercut += side.undercut
+                    z = side.flank[0] + (side.flank[1] - side.flank[0]) * np.linspace(0.0, 1.0, 1000) ** 2
+                    polar = polar_azimuth(section.flank_points(side, z))[0]
+                    with self.subTest(m=pair.module, radius=radius, blade=side.blade.material):
+                        self.assertLess((polar[0] - polar.min()) * radius, 1e-7)
+            self.assertGreater(undercut, 0)
+
     def test_root_fillets_meet(self):
         # Gear 2's slot narrows toward the toe; at the toe of this pair it is narrower than
         # the two edge rounds, so the fillets meet above the root cone and leave no bottom land.

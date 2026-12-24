@@ -19,14 +19,15 @@ from ..core.models import GearPairParameters
 # argparse destinations that a headless bevel run reads.
 BEVEL_COMMON = frozenset((
     'headless', 'bevel', 'output_dir', 'name', 'module', 'z1', 'z2', 'x1', 'x2', 'face_width',
-    'pressure_angle', 'a', 'd', 'c', 'bore', 'bore2', 'step', 'dxf_reference', 'shaft_angle', 'spiral_angle'))
+    'pressure_angle', 'a', 'd', 'c', 'bore', 'bore2', 'step', 'dxf_reference', 'shaft_angle', 'spiral_angle',
+    'bevel_tip_cone'))
 # Those that only a spiral bevel pair (``--spiral-angle``) reads.
 SPIRAL_ONLY = (
     'spiral_hand', 'cutter_radius', 'bevel_depth', 'bevel_cutting', 'blade_groups',
     'lengthwise_crowning1', 'lengthwise_crowning2', 'bevel_profile_crowning1', 'bevel_profile_crowning2',
     'bevel_bias1', 'bevel_bias2', 'blade_angle_relief1', 'blade_angle_relief2')
 # Those that only a bevel pair (``--bevel``) reads.
-BEVEL_ONLY = ('shaft_angle', 'spiral_angle') + SPIRAL_ONLY
+BEVEL_ONLY = ('shaft_angle', 'spiral_angle', 'bevel_tip_cone') + SPIRAL_ONLY
 
 
 def given_options(parser: argparse.ArgumentParser, args: argparse.Namespace) -> Dict[str, str]:

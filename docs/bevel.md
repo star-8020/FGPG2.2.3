@@ -50,8 +50,9 @@ line through the apex) and a constant ratio. `gear_to_mesh` places both gears fo
   ISO 23509-1 uses the mean point (m_mn, R_m) for most quantities.
 - Tapered depth: addendum, dedendum, tooth thickness and edge radius grow in proportion to the
   cone distance; face, root and pitch cones share the apex. The coefficients are therefore the
-  same at the heel, the mean point and the toe. Uniform clearance (face cone parallel to the
-  mate's root cone) and uniform depth are not implemented.
+  same at the heel, the mean point and the toe. Uniform clearance (tip cone parallel to the
+  mate's root cone) is an option, see *Tip cone parallel to the mate's root cone* below;
+  uniform depth is not implemented for straight teeth.
 - h_ae = m (h_a* + x), h_fe = m (h_f* − x); defaults h_a* = 1, h_f* = 1.25, ρ_a0* = 0.2.
   Gear 2 takes x2 = −x1 and x_s2 = −x_s1 unless given.
 - Tooth thickness at the heel, as an arc of the pitch circle d_e:
@@ -303,6 +304,39 @@ Effects: the tooth is shallower at the toe and deeper at the heel (15/41: h_f 2.
 Solids and STEP (`cad/spiral_bevel_solid.py`: the blank follows the tapered cones), the DXF
 (back cones reach R tan θ_a and R tan θ_f) and the contact analysis work as for uniform depth.
 
+### Tip cone parallel to the mate's root cone (straight, and spiral with tapered depth)
+
+`tip_cone = 'parallel'` on both pair classes, `--bevel-tip-cone parallel`, GUI *Tip Cone
+(straight, tapered)*; the default `'apex'` leaves every shape as it was. This is the tip cone of
+the Gleason tables in KHK's *Gear Technical Reference* (4.16 straight, 4.20 spiral):
+δ_a1 = δ_1 + θ_f2 and δ_a2 = δ_2 + θ_f1, so the clearance to the mate's root cone is the same
+along the whole face instead of shrinking toward the toe.
+
+- The addendum is the given one at the reference point (the heel for straight teeth, the mean
+  point for spiral ones) and changes by tan θ_f,mate per mm of cone distance. The cone's apex is no
+  longer the pitch apex; on the sphere of radius ρ the tip lies at δ + θ + asin(c / ρ), with θ the
+  cone's angle to the pitch cone and c = (h_a − R_ref tan θ) cos θ (exact).
+- Flanks, root fillets, root cone and tooth thickness do not change (the tips are cut from the
+  same generated tooth), so the pair stays exactly conjugate. Only the tips are lower toward the
+  toe and, for spiral teeth, higher toward the heel.
+- Uniform depth has parallel cones already, so the option is refused there. An addendum that
+  would vanish before the toe is an error.
+- The solids are bounded by the true tip cone, and the drawing's axial section, back cones and
+  normal section use it.
+
+Checks: KHK 4.16 and 4.20 to print (`test_external_references.py`); solids: tip faces are the cone
+of the blank, volume, distance to the exact teeth, STEP (straight, tapered, face hobbed); the
+drawing's outlines end on the cone (1e-7 mm). Narrow faces (b = 1 and 2 mm) make all files.
+
+### Where undercut begins
+
+Where a pinion is only just undercut, the root fillet and the folded-back flank cross right next
+to the point where they would otherwise meet. During the development of v2.4.0 the search for the
+crossing missed it there, and outline and solid kept a tiny folded loop: up to 1.1 µm for 12/20,
+m 2 and 5 µm for 15/41, m 10 (β_m 35°, default depths), and up to 20 µm in the normal section with
+h_f* = 1.5. This is fixed in v2.4.0: the search points are closer together toward that point, and
+what remains is far below 0.001 µm.
+
 ### Face hobbing (spiral bevel)
 
 `SpiralBevelPair.cutting = 'face_hobbing'` with `blade_groups` z_0 (default 5, FGPG's choice),
@@ -511,7 +545,8 @@ degree off β_m (35.019° for the 15/41, β_m 35° pair), since β_m is set on t
 from m (outer transverse module m_et), z1, z2, α, x1, a, d, the face width and the bores of the
 frames above, and the frame's shaft angle, x2 (blank = −x1, as on the command line), edge radius
 ρ_a0* (blank = 0.2), spiral angle (blank = straight bevel), spiral hand, cutter radius (blank =
-R_m), blade groups (face hobbing), tooth depth (spiral: uniform or tapered), cutting (face milling or hobbing) and the folded contact localisation (lengthwise
+R_m), blade groups (face hobbing), tooth depth (spiral: uniform or tapered), tip cone (straight or tapered: through the apex or parallel
+to the mate's root cone), cutting (face milling or hobbing) and the folded contact localisation (lengthwise
 and profile crowning, bias, blade angle change; 0 = none). It writes `<name>.txt` (the report, as on
 the command line, with the list of drawing views), `.dxf`, `.png` (preview, shown), `.json`
 (inputs and files, loads back with Load) and, with *STEP 3D Solids*, the STEP files. The
@@ -557,9 +592,10 @@ a face-milled and a face-hobbed pair through by hand. Agreement "to print" means
 |---|---|---|
 | KHK 4.17, standard straight, m 3, 20/40, b 22 | cone distance, pitch, tip and root angles, d_ae, apex to crown, axial face width, inner tip diameter | to print (1e-5°, 1e-4 mm) with FGPG's defaults |
 | KHK 4.16, Gleason straight, same pair | h_a, h_f, root angles, d_ae, apex to crown | to print with h_f* = 1.188, x1 = 0.345 |
-| same | tip angles, inner tip diameter | **differ by convention**, see 1 below |
+| same | tip angles, inner tip diameter | to print (1e-5°, 1e-4 mm) with `tip_cone = 'parallel'`; FGPG's default differs by convention, see 1 below |
 | KHK 5.5, Gleason straight, m 4, 16/40 | tooth thickness on the generated tooth, 7.5119 / 5.0545 mm | to print: s_e = m (π/2 + 2 x tan α + x_s) is KHK's formula with x_s1 = −x_s2 = K |
 | KHK 4.20 and 5.7, Gleason spiral, m 3, 20/40, β_m 35° | root angles; thickness 5.6722 / 3.7526 mm | to print after converting heel, transverse to mean, normal (R_m/R_e, cos β_m); tapered depth |
+| KHK 4.20 | tip angles, d_ae, inner tip diameter | to print with `tip_cone = 'parallel'` |
 | Stadtfeld, face-milled, 13/35, β_m 30°, r_c 76.2 | R_m 86.34, m_n 4.00, depths, pitch angles, face and root apexes, ring gear diameter 192.78, cutter centre (48.24, 65.99), blade tip radii 74.80 / 77.59 / 71.31 / 81.09 | within the rounding of the article (it goes on with m_n = 4.00, exactly 4.0054): 0.01 mm, face and root apexes 0.03 mm |
 | Stadtfeld, face-hobbed, r_c 88, 17 blade groups | cutter centre (75.20, 87.29), radial distance 115.22 | 0.05 mm, the same rounding; the article's offset angle asin(m_n z_0 / (2 r_c)) and FGPG's rolling-point construction are the same formula |
 | same | blades: phase 10.59° (180°/17), offset 34.00, normal radius 81.17, point radii 82.92 / 79.42 for both members | phase exact; lengths within 0.05 mm (the article's m_n = 4.00); FGPG follows this layout, see 2 below |
@@ -570,10 +606,11 @@ definition of the thickness, β_m set on the crown gear's tooth line at R_m, and
 of both cutting methods. The examples say nothing about the slot width limits at the toe or the
 root fillets.
 
-Two conventions differed. FGPG now follows the second; both FGPG shapes are exactly conjugate.
+Two conventions differed. FGPG offers the first as an option and follows the second; all these
+shapes are exactly conjugate.
 
-1. **Tip cone of tapered teeth.** Gleason's (KHK 4.16 and 4.20) runs parallel to the mate's root
-   cone, δ_a1 = δ_1 + θ_f2, so the clearance is the same along the face. FGPG's runs through the
+1. **Tip cone of tapered teeth (option `parallel`).** Gleason's (KHK 4.16 and 4.20) runs parallel to the mate's root
+   cone, δ_a1 = δ_1 + θ_f2, so the clearance is the same along the face. FGPG's default runs through the
    apex, as in KHK's standard straight pair (4.17), so the clearance shrinks toward the toe. For KHK
    4.16: δ_a 30.487° and 65.594° against FGPG's 30.007° and 65.113° (0.48° each); at the toe FGPG's
    tips are 0.17 mm (pinion) and 0.08 mm (gear) higher and the clearance is 0.38 mm instead of
@@ -598,7 +635,6 @@ Two conventions differed. FGPG now follows the second; both FGPG shapes are exac
 1. Load capacity of bevel gears (ISO 10300), once the texts are available.
 2. Hypoid gears (offset axes); face hobbing with blades whose cutting plane is set otherwise
     (blade offset angle as an input).
-3. Align with ISO 23509-1 once its text is available (depth types, β_m, slot width). Possible before
-   that, from the published examples above: a tip cone parallel to the mate's root cone.
+3. Align with ISO 23509-1 once its text is available (depth types, β_m, slot width).
 4. Machining-centre mode (issue #41) on bevel teeth: postponed (an exact model can go to
    commercial CAM).

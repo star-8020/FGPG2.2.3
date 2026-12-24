@@ -381,6 +381,8 @@ class SpiralBevelGear:
         self.tapered = pair.depth == "tapered"
         self.addendum_angle = math.atan2(self.addendum, pair.mean_cone_distance)
         self.dedendum_angle = math.atan2(self.dedendum, pair.mean_cone_distance)
+        # Tip cone parallel to the mate's root cone: its angle to the pitch cone (else None).
+        self.tip_tilt = pair.tip_tilt(gear)
         self._blades_by_radius = {}
         crown_teeth = pair.teeth1 / math.sin(pitch_angles(pair.as_straight())[0])
         self.crown_pitch = 2 * math.pi / crown_teeth
@@ -484,8 +486,11 @@ class SpiralBevelGear:
 
     def addendum_at(self, radius: float) -> float:
         """Addendum at the cone distance ``radius``, square to the pitch cone: ``h_a`` (uniform
-        depth) or ``R tan(theta_a)`` (tapered depth)."""
+        depth) or ``R tan(theta_a)`` (tapered depth); with the tip cone parallel to the mate's
+        root cone ``h_a + (R - R_m) tan(theta_f of the mate)``."""
 
+        if self.tip_tilt is not None:
+            return self.addendum + (radius - self.pair.mean_cone_distance) * math.tan(self.tip_tilt)
         return radius * math.tan(self.addendum_angle) if self.tapered else self.addendum
 
     def dedendum_at(self, radius: float) -> float:
@@ -690,6 +695,13 @@ class SpiralBevelGear:
         return self.delta - math.asin(self.dedendum / radius)
 
     def face_polar(self, radius: float) -> float:
+        """Polar angle of the tip cone on the sphere ``radius``: through the apex (tapered
+        depth), or a cone whose distance from the apex is known."""
+
+        if self.tip_tilt is not None:
+            tilt = self.tip_tilt
+            above = self.addendum * math.cos(tilt) - self.pair.mean_cone_distance * math.sin(tilt)
+            return self.delta + tilt + math.asin(above / radius)
         if self.tapered:
             return self.delta + self.addendum_angle
         return self.delta + math.asin(self.addendum / radius)

@@ -44,7 +44,7 @@ import unittest
 import numpy as np
 
 from fine_gear_profile_generator.core import gear_core, gear_math, geometry_generator
-from fine_gear_profile_generator.core import bevel, bevel_blank, spiral_bevel
+from fine_gear_profile_generator.core import bevel, bevel_blank, bevel_drawing, spiral_bevel
 from fine_gear_profile_generator.core.bevel import rot_z
 from fine_gear_profile_generator.core.models import (
     Arc,
@@ -308,7 +308,7 @@ class TestTrimmingInterferenceTables(unittest.TestCase):
 def _bevel_blank_sizes(b):
     """Tip diameter, apex to crown, axial face width and inner tip diameter of a bevel blank."""
 
-    tip_line = b.face_width / math.cos(b.addendum_angle)  # along the tip cone through the apex
+    tip_line = b.face_width / math.cos(b.face_angle - b.pitch_angle)  # along the tip cone
     crown = b.outer_cone_distance * math.cos(b.pitch_angle) - b.addendum * math.sin(b.pitch_angle)
     return (b.outer_tip_diameter, crown, tip_line * math.cos(b.face_angle),
             b.outer_tip_diameter - 2 * tip_line * math.sin(b.face_angle))
@@ -352,6 +352,22 @@ class TestKHKStraightBevelPairs(unittest.TestCase):
             self.assertAlmostEqual(math.degrees(b.pitch_angle + mate.dedendum_angle), khk, places=5)
             self.assertAlmostEqual(khk - math.degrees(b.face_angle), (0.47973, 0.48117)[gear - 1], places=4)
 
+    def test_gleason_pair_with_its_tip_cone(self):
+        # Table 4.16 with tip_cone='parallel': tip angles theta_a1 = theta_f2, tip angles delta_a,
+        # d_a, apex to crown, axial face width and inner tip diameter, all to print.
+        pair = bevel_blank.BevelGearPair(20, 40, 3, 22, dedendum_factor=1.188, profile_shift1=0.345,
+                                         tip_cone='parallel')
+        for gear, theta_a, delta_a, sizes in ((1, 3.92194, 30.48699, (67.2180, 58.1955, 19.0029, 44.8425)),
+                                              (2, 2.15903, 65.59398, (121.7575, 28.2425, 9.0969, 81.6609))):
+            b = bevel_blank.blank(pair, gear)
+            self.assertAlmostEqual(math.degrees(b.face_angle - b.pitch_angle), theta_a, places=5)
+            self.assertAlmostEqual(math.degrees(b.face_angle), delta_a, places=5)
+            for value, expected in zip(_bevel_blank_sizes(b), sizes, strict=True):
+                self.assertAlmostEqual(value, expected, delta=1.01e-4)
+            # The inner tip diameter again, from the drawn blank (tip at the toe).
+            r, _ = bevel_drawing.DrawingGear(pair, gear).blank_outline()[2]
+            self.assertAlmostEqual(2 * r, sizes[3], places=4)
+
     def test_gleason_tooth_thickness(self):
         # Table 5.5: m = 4, z = 16 / 40, h_a1 = 5.5456, h_a2 = 2.4544, K = 0.0259.  FGPG's
         # s_e = m (pi/2 + 2 x tan(alpha) + x_s) is KHK's formula with x_s1 = -x_s2 = K.
@@ -388,6 +404,27 @@ class TestKHKSpiralBevelPair(unittest.TestCase):
                 self.assertAlmostEqual(math.degrees(model.root_polar(radius)), delta_f, places=4)
             normal = s_t * ratio * math.cos(math.radians(35))
             self.assertAlmostEqual(pair.tooth_thickness(gear), normal, places=4)
+
+
+    def test_tip_cones(self):
+        # Table 4.20: delta_a, d_a and inner tip diameter with tip_cone='parallel'.  FGPG takes
+        # the addendum at the mean point: h_a(heel) - (b / 2) tan(theta_a).
+        ratio = (67.08204 - 10) / 67.08204
+        m_mn = bevel_blank.SpiralBevelPair(20, 40, 3, 20).mean_normal_module
+        dedenda = [value * ratio / m_mn for value in (2.2365, 3.9915)]
+        addenda = [(heel - 10 * math.tan(math.radians(theta))) / m_mn
+                   for heel, theta in ((3.4275, 3.40519), (1.6725, 1.90952))]
+        shift = (dedenda[1] - dedenda[0]) / 2
+        self.assertAlmostEqual((addenda[0] - addenda[1]) / 2, shift, places=5)
+        pair = bevel_blank.SpiralBevelPair(20, 40, 3, 20, depth='tapered', tip_cone='parallel',
+                                           addendum_factor=sum(addenda) / 2, dedendum_factor=sum(dedenda) / 2,
+                                           profile_shift1=shift)
+        for gear, delta_a, d_a, d_i in ((1, 29.97024, 66.1313, 46.1140), (2, 65.34447, 121.4959, 85.1224)):
+            model = spiral_bevel.SpiralBevelGear(pair, gear)
+            self.assertAlmostEqual(math.degrees(model.delta + model.tip_tilt), delta_a, places=4)
+            outline = bevel_drawing.DrawingGear(pair, gear).blank_outline()
+            self.assertAlmostEqual(2 * outline[3][0], d_a, delta=2e-4)
+            self.assertAlmostEqual(2 * outline[2][0], d_i, delta=2e-4)
 
 
 class TestStadtfeldSpiralBevelPairs(unittest.TestCase):
