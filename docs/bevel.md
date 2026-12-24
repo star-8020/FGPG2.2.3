@@ -491,6 +491,16 @@ d_vn (1 − cos(s/d_vn))/2: within about 1 µm for the spiral pairs of the tests
 20/40 straight pair, more for very few teeth (3 µm for a 10-tooth straight pinion). The drawing's
 values come from the exact section, not from the approximation.
 
+**Narrow faces.** The plane is turned by the spiral angle, so across the tooth it reaches cone
+distances up to about half a pitch times sin β_m from R_m, whatever the face width. On a narrow
+face part of the section then lies beyond the face width (beyond the front or back cone; for 12/20,
+m 2, β_m 35° from about b = 3 mm on). The drawing still shows the whole section, which is the tooth
+surfaces continued, with the part beyond the face dashed (layer `BEVEL_BEYOND_n`, split exactly at
+the front or back cone). While the chord's ends and the tip lie on the face the values stand and
+the report adds a note; once one of them lies beyond (below about 1.4 mm for that pair) the
+dimensions are left out and the drawing and the report say "not measurable". Straight teeth are
+not affected: their normal plane holds the generator at R_m.
+
 Two things to know when measuring. The normal plane is only a reference: a caliper's jaws touch
 where the flanks are, which for a spiral tooth is not exactly in one plane; use the values as
 nominal sizes. For a face-milled spiral gear the drawn middle line at R_m is a few hundredths of a
@@ -526,6 +536,10 @@ cylindrical outputs and inputs are unchanged.
   chord's ends are on the pitch cone and on the flanks; the tip is on the face cone with tip − chord
   middle square to the chord; s_c and h_c agree with the virtual-gear formulas (2 µm spiral, 4 µm
   straight); a straight section's chord equals the closed form.
+- Narrow faces (12/20, m 2, β_m 35°, b = 2 and 1 mm, face milled and hobbed, both gears): the
+  section is complete only where it should be, measurable at 2 mm and not at 1 mm; the runs split
+  at the front or back cone (1e-9 mm) and join end to end; the part beyond the face is still on the
+  generated teeth (1e-7 mm); no dimensions and "not measurable" at 1 mm; dashed layers in the DXF.
 - DXF: layers, a text per view, splines with end tangents, `REFERENCE` only on request, the normal
   sections' dimensions measure s_c and h_c; the command line and the GUI write the files.
 

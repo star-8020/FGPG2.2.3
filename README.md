@@ -191,7 +191,7 @@ tapered), cutting (face milling or hobbing) and, folded, the contact localisatio
 contact pattern; STEP 3D Solids and DXF Reference Layer apply.
 
 The bevel DXF shows each view with a text that says what it is (layers `BEVEL_1`, `BEVEL_2`,
-`BEVEL_ROOT_1/2` dashed, `TEXT`, `DIMENSION`, `REFERENCE` on request), all exact:
+`BEVEL_ROOT_1/2` dashed, `BEVEL_BEYOND_1/2` dashed, `TEXT`, `DIMENSION`, `REFERENCE` on request), all exact:
 
 - the axial section through both axes, gears in mesh: blank outlines (face, root, front and
   back cones, faces, bore);
@@ -200,7 +200,9 @@ The bevel DXF shows each view with a text that says what it is (layers `BEVEL_1`
   lengths): the real intersection with the generated teeth, not the Tredgold approximation;
 - three teeth of each gear on the pitch cone, developed: the tooth traces from toe to heel.
 - tooth 0 of each gear in the normal plane at the mean point, with the chordal thickness and
-  chordal addendum as dimensions (layer `DIMENSION`; FGPG's definitions, also in the report).
+  chordal addendum as dimensions (layer `DIMENSION`; FGPG's definitions, also in the report;
+  on a narrow face the part beyond the face width is dashed on `BEVEL_BEYOND_n`, and where the
+  chord or the tip lies beyond it the values are marked not measurable).
 
 ### Shape tolerance
 

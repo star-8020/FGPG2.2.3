@@ -58,10 +58,17 @@ def normal_section_lines(pair: Union[BevelGearPair, SpiralBevelPair]) -> str:
              "gear tooth caliper; FGPG's definitions, ISO 23509-1 not checked):"]
     for number in (1, 2):
         section = bevel_drawing.DrawingGear(pair, number).normal_section()
-        lines.append(f"  Gear {number}: R_m = {section.cone_distance:.4f} mm, middle line at "
-                     f"{math.degrees(section.spiral_angle):.4f} deg to the generator, chordal thickness "
-                     f"s_c = {section.chordal_thickness:.4f} mm at chordal addendum h_c = "
+        line = (f"  Gear {number}: R_m = {section.cone_distance:.4f} mm, middle line at "
+                f"{math.degrees(section.spiral_angle):.4f} deg to the generator, ")
+        if section.measurable:
+            line += (f"chordal thickness s_c = {section.chordal_thickness:.4f} mm at chordal addendum h_c = "
                      f"{section.chordal_addendum:.4f} mm, top land {section.top_land:.4f} mm")
+            if not section.complete:
+                line += " (part of the outline lies beyond the face width, drawn dashed; the chord ends and the tip lie on the face)"
+        else:
+            line += ("chordal thickness and addendum not measurable: the face is too narrow for this plane, "
+                     "its chord or tip lies beyond the face width")
+        lines.append(line)
     return "\n".join(lines)
 
 

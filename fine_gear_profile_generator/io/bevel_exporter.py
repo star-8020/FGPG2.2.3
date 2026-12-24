@@ -6,7 +6,8 @@ point and the toe); the normal section of each gear at the mean point, with its
 chordal thickness and addendum dimensioned; the developed pitch cone of each gear with
 its tooth traces.  A text above each view says what it shows.  Layers: ``BEVEL_1`` /
 ``BEVEL_2`` (the gears, blue and red), ``BEVEL_ROOT_1`` / ``BEVEL_ROOT_2`` (root cone
-lines of the axial section), ``DIMENSION`` (green), ``TEXT`` and, on request,
+lines of the axial section), ``BEVEL_BEYOND_1`` / ``BEVEL_BEYOND_2`` (dashed: the part
+of a normal section beyond a narrow face width), ``DIMENSION`` (green), ``TEXT`` and, on request,
 ``REFERENCE`` (axes, pitch cones, pitch circles of the developments, the chord and
 centre line of the normal sections).  Units: mm.
 """
@@ -29,6 +30,7 @@ from ..core.bevel_blank import BevelGearPair, SpiralBevelPair
 from ..core.bevel_drawing import Arc, Curve, Dimension, Line, View
 
 LAYER_COLOURS = {"BEVEL_1": 5, "BEVEL_2": 1, "BEVEL_ROOT_1": 5, "BEVEL_ROOT_2": 1,
+                 "BEVEL_BEYOND_1": 5, "BEVEL_BEYOND_2": 1,
                  bevel_drawing.REFERENCE_LAYER: 8, bevel_drawing.TEXT_LAYER: 7,
                  bevel_drawing.DIMENSION_LAYER: 3}
 ROOT_LINETYPE = "DASHED"
@@ -65,8 +67,9 @@ def export_bevel_pair_to_dxf(working_dir: str, pair: Pair, filename: str, bores:
     for name, colour in LAYER_COLOURS.items():
         if name == bevel_drawing.REFERENCE_LAYER and not include_reference:
             continue
-        attribs = {"linetype": ROOT_LINETYPE} if name.startswith("BEVEL_ROOT") else {}
-        doc.layers.add(name, color=colour, dxfattribs=attribs)
+        dashed = name.startswith("BEVEL_ROOT") or name.startswith("BEVEL_BEYOND")
+        # The keyword, not dxfattribs: ezdxf's own linetype argument ("Continuous") wins over them.
+        doc.layers.add(name, color=colour, linetype=ROOT_LINETYPE if dashed else "Continuous")
     height = _title_height(rows)
     for view, (dx, dy) in bevel_drawing.layout(rows):
         for layer, entities in view.layers.items():
@@ -107,7 +110,8 @@ def export_bevel_pair_to_image(working_dir: str, pair: Pair, filename: str, bore
 
     rows = rows if rows is not None else bevel_drawing.views(pair, bores)
     colours = {"BEVEL_1": "tab:blue", "BEVEL_2": "tab:red", "BEVEL_ROOT_1": "tab:blue",
-               "BEVEL_ROOT_2": "tab:red", bevel_drawing.DIMENSION_LAYER: "tab:green"}
+               "BEVEL_ROOT_2": "tab:red", "BEVEL_BEYOND_1": "tab:blue", "BEVEL_BEYOND_2": "tab:red",
+               bevel_drawing.DIMENSION_LAYER: "tab:green"}
     fig = Figure(figsize=(8, 8))  # standalone: no GUI backend or display needed
     ax = fig.add_subplot()
     for view, (dx, dy) in bevel_drawing.layout(rows):
@@ -115,7 +119,7 @@ def export_bevel_pair_to_image(working_dir: str, pair: Pair, filename: str, bore
             if layer == bevel_drawing.REFERENCE_LAYER:
                 continue
             style = {"color": colours.get(layer, "k"), "linewidth": 0.8}
-            if layer.startswith("BEVEL_ROOT"):
+            if layer.startswith("BEVEL_ROOT") or layer.startswith("BEVEL_BEYOND"):
                 style["linestyle"] = "--"
             for entity in entities:
                 if isinstance(entity, Dimension):

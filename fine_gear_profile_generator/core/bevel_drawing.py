@@ -491,6 +491,14 @@ class NormalSection:
     ``(w, h)``: ``w`` along ``across``, ``h`` along ``height`` from ``origin``.  ``chord``
     holds the two points where the flanks cross the pitch cone, ``tip`` the point of the top
     land on the perpendicular to the chord through its middle.
+
+    The plane is turned by the spiral angle, so across the tooth it reaches cone distances
+    up to about half a pitch times sin(beta) from ``cone_distance``: with a narrow face it
+    leaves the face width (``inner`` to ``outer``, bounded by the front and back cones square
+    to the pitch cone, where a point's cone distance is ``R cos(theta - delta)``).  The parts
+    are the tooth surfaces continued there; :meth:`beyond_face` tells which points lie
+    beyond the face, and the chordal values are :attr:`measurable` only if the chord's ends
+    and the tip are on the face.
     """
 
     gear: int
@@ -504,6 +512,65 @@ class NormalSection:
     parts: List[Tuple[str, Optional[str], np.ndarray]]
     chord: Tuple[np.ndarray, np.ndarray]
     tip: np.ndarray
+    delta: float = 0.0          # pitch angle
+    inner: float = 0.0          # cone distance of the toe (front cone)
+    outer: float = math.inf     # cone distance of the heel (back cone)
+
+    def face_distance(self, wh: np.ndarray) -> np.ndarray:
+        """Cone distance ``R cos(theta - delta)`` of plane points: where the cone square to the
+        pitch cone through each point meets the pitch cone."""
+
+        points = self.point_3d(wh)
+        radius = np.linalg.norm(points, axis=1)
+        theta = np.arccos(np.clip(points[:, 2] / radius, -1.0, 1.0))
+        return radius * np.cos(theta - self.delta)
+
+    def beyond_face(self, wh: np.ndarray, tolerance: float = 1e-9) -> np.ndarray:
+        """Which plane points lie beyond the face width (toe or heel side)."""
+
+        c = self.face_distance(wh)
+        return (c < self.inner - tolerance) | (c > self.outer + tolerance)
+
+    @property
+    def complete(self) -> bool:
+        """Whether the whole outline lies on the face width."""
+
+        return not any(self.beyond_face(wh).any() for _, _, wh in self.parts)
+
+    @property
+    def measurable(self) -> bool:
+        """Whether the chord's ends and the tip lie on the face width, so that a caliper can
+        take the chordal thickness at the chordal addendum in this plane."""
+
+        return not self.beyond_face(np.array([self.chord[0], self.chord[1], self.tip])).any()
+
+    def runs(self, wh: np.ndarray) -> List[Tuple[bool, np.ndarray]]:
+        """``wh`` split where it crosses the front or back cone: ``(beyond, points)`` runs, the
+        crossing points found on the segment between two outline points (the outline's spline
+        differs from it there by well under 0.1 um at these point spacings) and shared by
+        neighbouring runs."""
+
+        wh = np.asarray(wh, dtype=float)
+        out = self.beyond_face(wh, tolerance=0.0)
+        runs, start = [], 0
+        for i in range(1, len(wh)):
+            if out[i] == out[i - 1]:
+                continue
+            a, b = wh[i - 1], wh[i]
+            c = self.face_distance(np.array([a, b]))
+            limit = self.inner if (c < self.inner).any() else self.outer
+
+            def gap(t: float, a=a, b=b, limit=limit) -> float:
+                return float(self.face_distance((a + t * (b - a))[None, :])[0] - limit)
+
+            t = brentq(gap, 0.0, 1.0, xtol=1e-15)
+            cross = a + t * (b - a)
+            runs.append((bool(out[i - 1]), np.vstack([wh[start:i], cross])))
+            wh = np.vstack([wh[:i], cross, wh[i:]])
+            out = np.insert(out, i, out[i])
+            start = i
+        runs.append((bool(out[-1]), wh[start:]))
+        return [(beyond, pts) for beyond, pts in runs if len(pts) >= 2]
 
     @property
     def chordal_thickness(self) -> float:
@@ -597,7 +664,7 @@ def _straight_normal_section(gear: DrawingGear) -> NormalSection:
         point = unit * level / (unit @ along)
         chord.append(np.array([(point - origin) @ across, (point - origin) @ height]))
     section = NormalSection(gear.gear, gear.teeth, gear.mean, beta, origin, along, across, height, parts,
-                            (chord[0], chord[1]), np.zeros(2))
+                            (chord[0], chord[1]), np.zeros(2), gear.delta, gear.inner, gear.outer)
     section.tip = _tip_on_centre_line(section, lambda r: gear.blank.face_angle)
     return section
 
@@ -719,7 +786,17 @@ def _spiral_normal_section(gear: DrawingGear) -> NormalSection:
         def gap(radius: float) -> float:
             return float((radius * point_of(model.section(radius)) - origin) @ along)
 
-        return brentq(gap, r_m - reach, r_m + reach, xtol=1e-12 * r_m)
+        # The plane is turned by the spiral angle, so across the tooth it reaches spheres up to
+        # about half a pitch times sin(beta) from R_m, whatever the face width: widen the
+        # bracket until it holds the root (the tooth surfaces continue beyond the face width).
+        span = reach
+        while True:
+            low, high = r_m - span, r_m + span
+            if gap(low) * gap(high) <= 0.0:
+                return brentq(gap, low, high, xtol=1e-12 * r_m)
+            if span >= 0.5 * r_m:
+                raise RuntimeError("the normal section does not reach the tooth.")  # pragma: no cover
+            span = min(2.0 * span, 0.5 * r_m)
 
     def to_plane(points):
         d = points - origin
@@ -843,7 +920,7 @@ def _spiral_normal_section(gear: DrawingGear) -> NormalSection:
         point = radius * on_pitch(model.section(radius))
         chord.append(to_plane(point))
     section = NormalSection(gear.gear, gear.teeth, r_m, beta, origin, along, across, height, parts,
-                            (chord[0], chord[1]), np.zeros(2))
+                            (chord[0], chord[1]), np.zeros(2), delta, gear.inner, gear.outer)
     section.tip = _tip_on_centre_line(section, model.face_polar)
     return section
 
@@ -927,26 +1004,38 @@ def back_cone_view(gear: DrawingGear, cone_distance: float, name: str, teeth: in
 
 
 DIMENSION_LAYER = "DIMENSION"     # dimensions of the normal sections
+BEYOND_LAYER = "BEVEL_BEYOND_{}"  # normal section of gear n beyond the face width (dashed)
 
 
 def normal_section_view(gear: DrawingGear, section: Optional[NormalSection] = None) -> View:
-    """Tooth 0 in its normal section at the mean point, with the chordal thickness and addendum."""
+    """Tooth 0 in its normal section at the mean point, with the chordal thickness and addendum.
+
+    Parts beyond the face width (narrow faces) go on :data:`BEYOND_LAYER` (dashed); the
+    dimensions are left out, and the title says so, when the chord or the tip lies there."""
 
     section = section or gear.normal_section()
     layer = GEAR_LAYER.format(gear.gear)
     s_c, h_c = section.chordal_thickness, section.chordal_addendum
-    view = View(f"Gear {gear.gear}: normal section at the mean point R = {section.cone_distance:.4f} mm, square "
-                f"to the tooth's middle line (at {math.degrees(section.spiral_angle):.4f} deg to the pitch cone's "
-                f"generator) - exact; chordal thickness on the pitch cone {s_c:.4f} mm at chordal addendum "
-                f"{h_c:.4f} mm, tip up")
+    title = (f"Gear {gear.gear}: normal section at the mean point R = {section.cone_distance:.4f} mm, square "
+             f"to the tooth's middle line (at {math.degrees(section.spiral_angle):.4f} deg to the pitch cone's "
+             f"generator) - exact; ")
+    if section.measurable:
+        title += f"chordal thickness on the pitch cone {s_c:.4f} mm at chordal addendum {h_c:.4f} mm, tip up"
+    else:
+        title += ("chordal thickness and addendum not measurable here: the chord or the tip lies beyond the "
+                  "face width; tip up")
+    if not section.complete:
+        title += "; dashed: beyond the face width (the tooth surfaces continued)"
+    view = View(title)
     for _role, _side, pts in section.parts:
-        view.add(layer, Curve(pts))
-    a, b = section.chord
-    middle, tip = section.chord_middle, section.tip
-    size = s_c
-    view.add(DIMENSION_LAYER, Dimension(tuple(a), tuple(b), -0.9 * size, f"{s_c:.4f}"),
-             Dimension(tuple(middle), tuple(tip), -0.9 * size, f"{h_c:.4f}"))
-    view.add(REFERENCE_LAYER, Line(tuple(a), tuple(b)), Line(tuple(middle), tuple(tip)))
+        for beyond, run in section.runs(pts):
+            view.add(BEYOND_LAYER.format(gear.gear) if beyond else layer, Curve(run))
+    if section.measurable:
+        a, b = section.chord
+        middle, tip = section.chord_middle, section.tip
+        view.add(DIMENSION_LAYER, Dimension(tuple(a), tuple(b), -0.9 * s_c, f"{s_c:.4f}"),
+                 Dimension(tuple(middle), tuple(tip), -0.9 * s_c, f"{h_c:.4f}"))
+        view.add(REFERENCE_LAYER, Line(tuple(a), tuple(b)), Line(tuple(middle), tuple(tip)))
     return view
 
 

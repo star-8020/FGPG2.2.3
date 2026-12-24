@@ -292,6 +292,95 @@ class NormalSectionTests(unittest.TestCase):
         self.assertEqual(section.spiral_angle, 0.0)
 
 
+class NarrowFaceTests(unittest.TestCase):
+    """The normal plane is turned by the spiral angle, so across the tooth it reaches cone
+    distances about half a pitch times sin(beta) from R_m: on a narrow face it leaves the face
+    width (12/20, m 2, beta 35 deg: from about b = 3 mm on), and below about 1.4 mm the chord does."""
+
+    @staticmethod
+    def pair(width, cutting="face_milling"):
+        return SpiralBevelPair(teeth1=12, teeth2=20, module=2, face_width=width, spiral_angle_deg=35,
+                               cutting=cutting)
+
+    @classmethod
+    def setUpClass(cls):
+        cls.cases = {}
+        for cutting in ("face_milling", "face_hobbing"):
+            for width in (2, 1):
+                pair = cls.pair(width, cutting)
+                for number in (1, 2):
+                    gear = bd.DrawingGear(pair, number)
+                    cls.cases[(cutting, width, number)] = (gear, gear.normal_section())
+
+    def test_flags(self):
+        for (cutting, width, number), (_, section) in self.cases.items():
+            with self.subTest(cutting=cutting, width=width, gear=number):
+                self.assertFalse(section.complete)
+                self.assertEqual(section.measurable, width == 2)
+        wide = bd.DrawingGear(SPIRAL, 2).normal_section()
+        self.assertTrue(wide.complete and wide.measurable)
+        straight = bd.DrawingGear(BevelGearPair(teeth1=12, teeth2=20, module=2, face_width=1), 1).normal_section()
+        self.assertTrue(straight.complete and straight.measurable)  # the straight plane holds R_m's generator
+
+    def test_runs_split_at_the_face(self):
+        for (cutting, width, number), (gear, section) in self.cases.items():
+            for role, side, wh in section.parts:
+                runs = section.runs(wh)
+                with self.subTest(cutting=cutting, width=width, gear=number, role=role, side=side):
+                    # Together the runs are the part, joined end to end.
+                    np.testing.assert_allclose(runs[0][1][0], wh[0], atol=0)
+                    np.testing.assert_allclose(runs[-1][1][-1], wh[-1], atol=0)
+                    for (_, a), (_, b) in zip(runs[:-1], runs[1:], strict=True):
+                        np.testing.assert_allclose(a[-1], b[0], atol=0)
+                        c = section.face_distance(a[-1:])[0]
+                        self.assertAlmostEqual(min(abs(c - gear.inner), abs(c - gear.outer)), 0.0, delta=1e-9)
+                    for beyond, run in runs:
+                        c = section.face_distance(run[1:-1]) if len(run) > 2 else np.array([])
+                        if beyond:
+                            self.assertTrue(np.all((c < gear.inner) | (c > gear.outer)))
+                        else:
+                            self.assertTrue(np.all((c >= gear.inner - 1e-9) & (c <= gear.outer + 1e-9)))
+
+    def test_on_the_teeth_beyond_the_face(self):
+        # The parts beyond the face are the same tooth surfaces continued.
+        for cutting in ("face_milling", "face_hobbing"):
+            gear, section = self.cases[(cutting, 1, 2)]
+            for role, side, wh in section.parts:
+                if role in ("flank", "root_fillet"):
+                    for point in section.point_3d(wh)[1:-1:15]:
+                        self.assertLess(_distance_to_section(gear, point, side, role), 1e-7)
+
+    def test_drawing_and_report(self):
+        import ezdxf
+
+        from fine_gear_profile_generator.core import bevel_report
+        from fine_gear_profile_generator.io.bevel_exporter import export_bevel_pair_to_dxf
+
+        for width in (2, 1):
+            pair = self.pair(width)
+            view = bd.normal_section_view(*self.cases[("face_milling", width, 1)])
+            self.assertIn("BEVEL_BEYOND_1", view.layers)
+            dimensions = view.layers.get(bd.DIMENSION_LAYER, [])
+            report = bevel_report.normal_section_lines(pair)
+            if width == 2:
+                self.assertEqual(len(dimensions), 2)
+                self.assertIn("drawn dashed", report)
+                self.assertIn("dashed: beyond the face width", view.title)
+            else:
+                self.assertEqual(dimensions, [])
+                self.assertIn("not measurable", view.title)
+                self.assertEqual(report.count("not measurable"), 2)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = export_bevel_pair_to_dxf(tmp, self.pair(1), "narrow.dxf")
+            doc = ezdxf.readfile(path)
+            for name in ("BEVEL_BEYOND_2", "BEVEL_ROOT_1"):
+                self.assertEqual(doc.layers.get(name).dxf.linetype, "DASHED")
+            self.assertEqual(doc.layers.get("BEVEL_1").dxf.linetype, "Continuous")
+            msp = doc.modelspace()
+            self.assertGreater(len(msp.query('SPLINE[layer=="BEVEL_BEYOND_2"]')), 0)
+            self.assertEqual(len(msp.query("DIMENSION")), 0)
+
+
 class OutputTests(unittest.TestCase):
 
     def test_dxf_and_preview(self):
