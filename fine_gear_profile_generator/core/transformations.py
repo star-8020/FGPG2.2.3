@@ -1,3 +1,7 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# reflect_y_vertices, translate and rotate
+# correspond to FGPG2 (https://github.com/dymaxionkim/FGPG2, GPL-3.0), modified for
+# FGPG since 2025-10-11: see the file NOTICE.
 from __future__ import annotations
 
 from typing import List, Tuple

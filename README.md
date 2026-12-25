@@ -603,6 +603,22 @@ checks that.
   Tapered depth, sizes at the heel and the blank's front and back faces are FGPG's conventions
   until they are checked against ISO 23509-1 (see [Bevel gears](docs/bevel.md)).
 
+## License
+
+FGPG is free software under the GNU General Public License, version 3 only (`GPL-3.0-only`,
+[LICENSE](LICENSE)), Copyright (c) 2025 star-8020. It comes without any warranty. You may use, change and
+sell it; if you pass on FGPG or a changed version of it, the GPL asks you to do so under the same
+licence and with the source code.
+
+The basic tooth outline calculation corresponds to [FGPG2](https://github.com/dymaxionkim/FGPG2) by
+dymaxionkim and its other authors (GPL-3.0), and FGPG is distributed as a modified version of it.
+[NOTICE](NOTICE) lists the corresponding parts, what FGPG changed and since when, and the licence of
+earlier versions.
+
+The files FGPG writes (DXF, PNG, STEP, CSV, JSON and reports) hold the calculated geometry, values and
+labels, not the program's code, so the program's licence does not cover them: drawings and models of
+your gears are yours to use as you like.
+
 ## Reference
 
 Van Gerpen, H.; Reece, C. K. (1989). *Form Diameter of Gears.* Gear Technology, May/June 1989.
