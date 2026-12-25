@@ -1,3 +1,7 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# involute_curve, rack_trochoid_root_curve, outer_arc and root_arc
+# correspond to FGPG2 (https://github.com/dymaxionkim/FGPG2, GPL-3.0), modified for
+# FGPG since 2025-10-11: see the file NOTICE.
 """Tooth set-up for the outline: basic curves, the resolved tooth data and the cutters.
 
 :func:`resolve_tooth` gathers what one gear's outline needs (teeth, shift, rack

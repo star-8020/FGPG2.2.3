@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=68"]
+requires = ["setuptools>=77"]  # 77: licence expressions (PEP 639)
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -7,7 +7,8 @@ name = "fine-gear-profile-generator"
 dynamic = ["version"]
 description = "Fine-pitch involute gear tooth profiles (ISO 21771-1) as DXF and PNG, with root strength and inspection dimensions"
 readme = "README.md"
-license = { file = "LICENSE" }
+license = "GPL-3.0-only"
+license-files = ["LICENSE", "NOTICE"]
 requires-python = ">=3.12"
 # Keep in step with fine_gear_profile_generator/requirements.txt (used by install_windows.bat).
 dependencies = [

@@ -1,0 +1,67 @@
+Fine Gear Profile Generator (FGPG)
+Copyright (c) 2025 star-8020
+
+FGPG is free software: you can redistribute it and/or modify it under the terms
+of the GNU General Public License, version 3 only, as published by the Free
+Software Foundation (SPDX: GPL-3.0-only). The full text is in the file LICENSE.
+
+FGPG is distributed in the hope that it will be useful, but WITHOUT ANY
+WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A
+PARTICULAR PURPOSE. See the GNU General Public License for more details.
+
+
+FGPG2
+-----
+
+The basic tooth outline calculation in FGPG corresponds to that of FGPG2, the
+Fine Gear Profile Generator by dymaxionkim and the other authors in its commit
+history:
+
+    https://github.com/dymaxionkim/FGPG2
+    licence: GNU General Public License, version 3 (its LICENSE file since the
+    first commit, 2021-12-06; no "or later" statement)
+
+FGPG is distributed as a modified version of FGPG2. The corresponding parts,
+compared with FGPG2.py at commit fcd5ac7 (2025-07-05), are:
+
+    FGPG2 (FGPG2.py)             FGPG (fine_gear_profile_generator/core/)
+    Internal                     gear_math.py: handle_internal_gear_parameters
+    Parameters                   gear_math.py: calculate_gear_parameters, rack_tip_path
+    InvoluteCurve                gear_math.py: get_involute_coords
+                                 tooth_setup.py: involute_curve
+    RootRoundCurve               gear_math.py: get_trochoid_coords
+                                 tooth_setup.py: rack_trochoid_root_curve
+    OuterArc, RootArc            tooth_setup.py: outer_arc, root_arc
+    SymetryY, Transform,         transformations.py: reflect_y_vertices, translate,
+    Rotation                     rotate
+
+They give the same numbers (to rounding error) for the same inputs. The input
+names and default values of the rack (m, z, alpha, b, a, d, c, e) and the labels
+of the first GUI are similar too.
+
+FGPG has modified these parts since its first upload on 2025-10-11: they were
+split into modules with other names, undercut, narrow tips and rack tip rounds
+that do not fit are handled differently, and the backlash is made by moving the
+tool in. FGPG has added, among others, the shaper-cutter and mating-optimised
+root fillets, gear pairs, helical, herringbone and bevel gears, inspection
+dimensions, strength reports and STEP solids. The git history has every change
+with its date.
+
+
+Earlier versions
+----------------
+
+Up to and including commit 82465e8 (2026-12-25), and so in the release v2.3.0,
+this repository had an MIT licence file that named star-8020 only and did not
+mention FGPG2. The GNU General Public License and this notice apply to the
+versions that contain them.
+
+
+Libraries
+---------
+
+FGPG uses these libraries, which are installed separately under their own
+licences and are not part of this repository: NumPy, SciPy (BSD), Matplotlib
+(PSF-based), ezdxf (MIT), Pillow (MIT-CMU) and, for the optional 3D layer,
+cadquery-ocp (Apache-2.0) with Open CASCADE Technology (LGPL-2.1 with the Open
+CASCADE exception).

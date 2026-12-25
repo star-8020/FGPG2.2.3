@@ -1,3 +1,8 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# handle_internal_gear_parameters, calculate_gear_parameters, get_involute_coords,
+# get_trochoid_coords and rack_tip_path
+# correspond to FGPG2 (https://github.com/dymaxionkim/FGPG2, GPL-3.0), modified for
+# FGPG since 2025-10-11: see the file NOTICE.
 """Mathematical utilities used by the gear generation engine."""
 
 from __future__ import annotations

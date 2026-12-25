@@ -43,6 +43,14 @@ class TestPackaging(unittest.TestCase):
         cad_spec = self.project["optional-dependencies"]["cad"][0]
         self.assertIn("python_version < '3.15'", cad_spec)
 
+    def test_licence(self):
+        self.assertEqual(self.project["license"], "GPL-3.0-only")
+        for name in self.project["license-files"]:
+            self.assertTrue((ROOT / name).is_file(), name)
+        lines = (ROOT / "LICENSE").read_text(encoding="utf-8").split()
+        self.assertEqual(" ".join(lines[:9]), "GNU GENERAL PUBLIC LICENSE Version 3, 29 June 2007")
+        self.assertIn("https://github.com/dymaxionkim/FGPG2", (ROOT / "NOTICE").read_text(encoding="utf-8"))
+
     def test_entry_point_and_version(self):
         self.assertEqual(self.project["scripts"]["fgpg"], "fine_gear_profile_generator.main:main")
         self.assertEqual(self.project["requires-python"], ">=3.12")
