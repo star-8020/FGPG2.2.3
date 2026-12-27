@@ -168,7 +168,9 @@ teeth use their own point counts (80 per fillet, 120 per flank, well within 0.00
 `--shape-tolerance` does not apply to them and is refused. `--bevel-tip-cone parallel` runs each tip
 cone parallel to the mate's root cone (Gleason: the same clearance along the whole face; also for
 spiral pairs with tapered depth) instead of through the apex, the default; the flanks and roots do
-not change. See [Bevel gears](docs/bevel.md).
+not change. The report warns (and the files are still written) when the tips reach the mate's root
+or when `x1 + x2 > 0` makes the teeth too thick for the pitch; `--x2` is -x1 unless given.
+See [Bevel gears](docs/bevel.md).
 
 ```
 python -m fine_gear_profile_generator.main --headless --bevel --z1 20 --z2 40 --module 3 --face-width 22 --bore 10 --step

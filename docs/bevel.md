@@ -62,6 +62,24 @@ line through the apex) and a constant ratio. `gear_to_mesh` places both gears fo
 - Pitch angles: tan δ1 = sin Σ / (z2/z1 + cos Σ), δ2 = Σ − δ1; both below 90° (no crown or
   internal bevel gears).
 
+### Warnings: tip clearance and tooth thickness
+
+Two checks open the report (console, `.txt`, GUI) with a `Warning (mesh)` line. Files are written all
+the same and no shape changes (`mesh_warnings` in `core/bevel_blank.py`):
+
+- **Tip clearance of 0 or less**: h_f of the mate less h_a, m (h_f* − h_a* − x1 − x2), at the heel
+  (straight) or the mean point with m_mn (spiral); with parallel cones their distance, the same
+  along the face. The sign is the same at every cone distance and for both tip cones.
+- **Teeth too thick for the pitch**: s_e1 + s_e2 − π m = m (2 (x1 + x2) tan α + x_s1 + x_s2) > 0. The
+  apexes fix a bevel pair, so there is no centre distance to take up x1 + x2 as in a cylindrical
+  pair: any x1 + x2 > 0 without thinner teeth makes the flanks cut into each other. With the
+  defaults (α 20°) this comes long before the tips reach the root.
+
+Checked on the generated teeth for 20/40, m 3, b 22 (x1 = x2, common volume of both solids in
+mesh at one position): 0 mm³ at x = 0, 9.9 mm³ at 0.05, 43.9 mm³ at 0.125, 66.4 mm³ at 0.15. On spheres
+at toe and heel over one pitch the flanks go into each other by up to 0.11, 0.29 and 0.39 mm, and at
+0.15 the tips go 0.15 mm below the root cone, as calculated. Spiral pairs behave the same.
+
 ## Frames
 
 - Generating frame: apex at the origin, the crown gear's pitch plane z = 0 with its axis +z,
