@@ -17,7 +17,8 @@ transverse plane.
 3. **Fillet.** While the gears roll, the tip-round centre traces a trochoid in the gear
    frame. The fillet is the envelope of the tip round, from the root circle up to the point
    where the contact reaches the flank tangency point. There it joins the involute
-   tangentially. This point is the start of involute (SOI).
+   tangentially. This point is the start of involute (SOI). With a sharp cutter tip
+   (`ρ_a0 = 0`) the fillet is the path of the cutter's corner, the limit of a small tip round.
 4. **Undercut and protuberance.** If the fillet cuts into the involute, the profile follows
    the fillet up to its intersection with the involute and is reported as
    "Undercut (profile corrected)". This is the same treatment as the rack method.
