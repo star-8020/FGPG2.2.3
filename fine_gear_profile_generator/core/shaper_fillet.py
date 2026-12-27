@@ -157,8 +157,9 @@ def generate_shaper_fillet(
         raise ValueError("Shaper cutter must have at least 5 teeth.")
     if tip_radius < 0 or protuberance < 0:
         raise ValueError("Tip radius and protuberance must be non-negative.")
-    if protuberance > tip_radius and tip_radius > 0:
-        raise ValueError("Protuberance must not exceed the tip radius.")
+    if protuberance > tip_radius:
+        raise ValueError("The shaper cutter's protuberance must not exceed its tip radius "
+                         "(a sharp cutter tip has none).")
 
     m, z, n0 = float(module), int(teeth), int(cutter_teeth)
     alpha = float(pressure_angle_rad)
@@ -325,13 +326,16 @@ def _flank_tangency_direction(s, rb0, cutter_half_base, protuberance, rho):
     r = np.linalg.norm(s)
     phi_s = np.arctan2(s[1], s[0])
     beta = np.arccos(rb0 / r)
+    if rho == 0:
+        # A sharp corner lies on the flank itself: the direction is the flank's outward
+        # normal there, along the generating line (what the search below tends to).
+        f = rb0 * np.array([np.cos(phi_s + beta), np.sin(phi_s + beta)])
+        return (s - f) / np.linalg.norm(s - f)
     best, best_err = None, np.inf
     for foot in (phi_s + beta, phi_s - beta):
         f = rb0 * np.array([np.cos(foot), np.sin(foot)])
         u = (s - f) / np.linalg.norm(s - f)
         for sign in (1.0, -1.0):
-            if rho == 0:
-                return s / r
             t = s + sign * rho * u
             rt = np.linalg.norm(t)
             if rt <= rb0:
@@ -508,19 +512,18 @@ def _round_envelope(kin, s, rho, stretch, elliptical, rb_flank, half_flank, offs
     step = 1e-4
     direction = 1.0 if np.sign(arc_position(theta_deep + step)) == np.sign(arc_end) else -1.0
 
-    if rho == 0.0:
-        theta_end = theta_deep
-    else:
-        # March until the contact point passes the flank tangency, then refine.
-        delta = direction * 0.01 / max(z, 1)
-        t_prev, t_cur = theta_deep, theta_deep + delta
-        for _ in range(100000):
-            if abs(arc_position(t_cur)) >= abs(arc_end):
-                break
-            t_prev, t_cur = t_cur, t_cur + delta
-        else:  # pragma: no cover - defensive
-            raise RuntimeError("Could not locate the end of the shaper fillet.")
-        theta_end = brentq(lambda t: abs(arc_position(t)) - abs(arc_end), t_prev, t_cur, xtol=1e-14)
+    # March until the contact point passes the flank tangency, then refine.  A sharp
+    # corner (rho = 0) stays the cutting point while the normal of its path turns from
+    # the outside circle's to the flank's, so its fillet ends the same way.
+    delta = direction * 0.01 / max(z, 1)
+    t_prev, t_cur = theta_deep, theta_deep + delta
+    for _ in range(100000):
+        if abs(arc_position(t_cur)) >= abs(arc_end):
+            break
+        t_prev, t_cur = t_cur, t_cur + delta
+    else:  # pragma: no cover - defensive
+        raise RuntimeError("Could not locate the end of the shaper fillet.")
+    theta_end = brentq(lambda t: abs(arc_position(t)) - abs(arc_end), t_prev, t_cur, xtol=1e-14)
     return contact, theta_end, direction
 
 

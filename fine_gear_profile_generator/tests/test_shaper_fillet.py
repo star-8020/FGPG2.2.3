@@ -2,12 +2,14 @@
 """Tests for the shaper-cutter root fillet (core/shaper_fillet.py) and its integration."""
 
 import unittest
+from dataclasses import replace
+from functools import partial
 from itertools import pairwise
 
 import numpy as np
 from scipy.spatial.distance import cdist
 
-from fine_gear_profile_generator.core import gear_math, geometry_generator
+from fine_gear_profile_generator.core import gear_core, gear_math, geometry_generator
 from fine_gear_profile_generator.core.models import (
     Arc,
     GearPairParameters,
@@ -122,6 +124,27 @@ class TestShaperFilletGeometry(unittest.TestCase):
         self.assertFalse(relieved.tangent_to_involute)
         self.assertGreater(relieved.soi_radius, plain.soi_radius)
 
+    def test_sharp_tip_is_the_limit_of_a_small_tip_radius(self):
+        """rho0 = 0 gives the path of the cutter's corner; the fillets of smaller and
+        smaller tip rounds tend to it in proportion to rho0 (spur and helical)."""
+        for teeth, shift, n0, helix_deg, tangent in (
+                (18, 0.2, 20, 0.0, True), (43, 0.0, 20, 0.0, True), (100, 0.5, 50, 0.0, True),
+                (10, 0.0, 20, 0.0, False), (18, 0.2, 20, 20.0, True), (9, 0.0, 15, 20.0, False)):
+            with self.subTest(teeth=teeth, shift=shift, n0=n0, helix=helix_deg):
+                g = _gear_data(teeth, shift)
+
+                cut = partial(generate_shaper_fillet, MODULE, g['z'], g['base_angle'], g['flank_base'],
+                              g['root_radius'], n0, samples=50, helix_angle_rad=np.deg2rad(helix_deg))
+                sharp = cut(tip_radius=0.0)
+                self.assertEqual(sharp.tangent_to_involute, tangent)
+                self.assertAlmostEqual(np.hypot(*sharp.points[0]), g['root_radius'], places=10)
+                self.assertAlmostEqual(_gap_to_involute(g, sharp.points[-1]), 0.0, places=9)
+                self.assertTrue((np.diff(np.hypot(*sharp.points.T)) > 0).all())
+                for rho in (1e-3, 1e-4):
+                    small = cut(tip_radius=rho * MODULE)
+                    self.assertEqual(small.tangent_to_involute, tangent)
+                    self.assertLess(np.hypot(*(small.points - sharp.points).T).max(), rho * MODULE)
+
     def test_infeasible_cutters_are_rejected(self):
         g = _gear_data(18, 0.2)
         with self.assertRaises(ValueError):
@@ -130,6 +153,10 @@ class TestShaperFilletGeometry(unittest.TestCase):
         with self.assertRaises(ValueError):
             generate_shaper_fillet(MODULE, g['z'], g['base_angle'], g['flank_base'],
                                    g['root_radius'], 50, 0.8)  # tip round does not fit
+        for tip in (0.0, 0.01):  # protuberance above the tip radius, also of a sharp tip
+            with self.assertRaisesRegex(ValueError, "protuberance must not exceed its tip radius"):
+                generate_shaper_fillet(MODULE, g['z'], g['base_angle'], g['flank_base'],
+                                       g['root_radius'], 50, tip, 0.02)
         with self.assertRaises(ValueError):
             generate_shaper_fillet(MODULE, -g['z'], g['base_angle'], g['flank_base'],
                                    g['root_radius'], 50, 0.2)  # internal gear
@@ -248,6 +275,9 @@ class TestShaperFilletAgainstTheory(unittest.TestCase):
         (36, -0.3, 0.0, 20.0, 12, 0.2, 0.1),
         (60, 0.6, 0.05, 25.0, 200, 0.0, 0.2),
         (14, 0.6, 0.0, 25.0, 30, 0.1, 0.2),
+        # A sharp cutter corner (rho = 0): the fillet is the path of the corner.
+        (18, 0.2, 0.05, 20.0, 20, 0.0, 0.0),
+        (43, 0.0, 0.05, 20.0, 20, 0.0, 0.0),
     ]
 
     def _fillet(self, g, n0, x0, rho, samples=60):
@@ -271,7 +301,7 @@ class TestShaperFilletAgainstTheory(unittest.TestCase):
         for z in (10, 12, 14, 18, 25):
             for x in (-0.3, 0.0, 0.2):
                 for n0 in (12, 20, 50, 200):
-                    for rho in (0.1, 0.3):
+                    for rho in (0.0, 0.1, 0.3):
                         g = _gear(z, x, 0.0)
                         _, _, rho_ff, r_ff = _line_of_action(g, n0, 0.0, rho * MODULE)
                         if r_ff - g['rb'] < 1e-4 * MODULE:
@@ -284,22 +314,26 @@ class TestShaperFilletAgainstTheory(unittest.TestCase):
                         with self.subTest(z=z, x=x, n0=n0, rho=rho):
                             self.assertEqual(result.tangent_to_involute, rho_ff > 0, rho_ff)
                             self.assertAlmostEqual(_gap_to_involute(g, result.points[-1]), 0.0, places=9)
-        self.assertGreater(checked, 80)
+        self.assertGreater(checked, 130)
 
     def test_fillet_is_the_boundary_of_the_swept_cutter(self):
         """The fillet separates material the cutter removes from material it leaves."""
         eps = 2e-5 * MODULE
-        for z, x, b, alpha, n0, x0, rho in self.CASES[:3] + [(12, 0.0, 0.0, 20.0, 12, 0.0, 0.2)]:
+        for z, x, b, alpha, n0, x0, rho in self.CASES[:3] + self.CASES[5:] + [
+                (12, 0.0, 0.0, 20.0, 12, 0.0, 0.2), (10, 0.0, 0.0, 20.0, 20, 0.0, 0.0)]:
             with self.subTest(z=z, x=x, n0=n0):
                 g = _gear(z, x, b, alpha)
                 result = self._fillet(g, n0, x0, rho * MODULE, samples=40)
                 cutter = _SweptCutter(g, n0, x0, rho * MODULE, result.center_distance)
                 thetas = np.linspace(-4 * np.pi / z, 4 * np.pi / z, 30001)
+                # A sharp corner passes a point near the fillet in a much shorter turn.
+                near, cutting = (eps, thetas) if rho > 0 else (
+                    3 * eps, np.linspace(-2 * np.pi / z, 2 * np.pi / z, 120001))
                 points = result.points[1:-1]
                 tangent = np.gradient(result.points, axis=0)[1:-1]
                 tangent /= np.linalg.norm(tangent, axis=1)[:, None]
                 into_tooth = np.stack([-tangent[:, 1], tangent[:, 0]], 1)
-                self.assertTrue(cutter.removed(points - eps * into_tooth, thetas).all())
+                self.assertTrue(cutter.removed(points - near * into_tooth, cutting).all())
                 self.assertFalse(cutter.removed(points + eps * into_tooth, thetas).any())
                 # The involute above the start of involute is left intact ...
                 r = np.linspace(result.soi_radius + 1e-3, result.soi_radius + 0.3, 30)
@@ -326,6 +360,11 @@ class TestShaperFilletAgainstTheory(unittest.TestCase):
         self.assertGreater(result.soi_radius, g['rb'])
         self.assertLess(result.soi_radius, r_ff - 5e-3)
         self.assertAlmostEqual(_gap_to_involute(g, result.points[-1]), 0.0, places=9)
+
+
+def _half_pitch(profile):
+    """Spline points of one drawn pitch, in the order of travel."""
+    return np.vstack([np.array(s.curve.vertices) for s in profile.segments if isinstance(s.curve, Spline)])
 
 
 class TestShaperFilletIntegration(unittest.TestCase):
@@ -379,6 +418,27 @@ class TestShaperFilletIntegration(unittest.TestCase):
         )
         self.assertEqual(status, "OK")
         self._assert_continuous(profile)
+
+    def test_sharp_cutter_tip_draws_a_plain_outline(self):
+        """Cutter tip radius 0: the root was drawn crossed, or the pair stopped with "A curve
+        of the outline has fewer than two distinct points" (z = 43 with a helix angle)."""
+        for helix in (0.0, 20.0):
+            for z1, z2 in ((18, 43), (9, 43), (18, -60)):
+                with self.subTest(helix=helix, z1=z1, z2=z2):
+                    params = self._params('shaper_trochoid', z1, 0.2,
+                                          ShaperCutterParameters(teeth=20, tip_radius_factor=0.0))
+                    params = replace(params, driven=GearSpec(z2, 0.0), helix_angle_deg=helix)
+                    small = replace(params, shaper_cutter=ShaperCutterParameters(
+                        teeth=20, tip_radius_factor=1e-4))
+                    sharp, near = gear_core.generate_gear_pair(params), gear_core.generate_gear_pair(small)
+                    for a, b in ((sharp.gear1, near.gear1), (sharp.gear2, near.gear2)):
+                        self.assertEqual(a.undercut_status, b.undercut_status)
+                        self._assert_continuous(a.profile)
+                        p, q = _half_pitch(a.profile), _half_pitch(b.profile)
+                        self.assertLess(np.abs(p - q).max(), 2e-4 * MODULE)
+                        # The outline runs round the gear without turning back.
+                        self.assertGreater(np.diff(np.unwrap(np.arctan2(p[:, 1], p[:, 0]))).min(),
+                                           -2e-2 if a.undercut_status != "OK" else -1e-9)
 
     def test_undercut_status_reported(self):
         *_, status = geometry_generator.generate_tooth_profile(

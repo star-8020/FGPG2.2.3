@@ -204,6 +204,9 @@ class TestInternalShaperFilletGeometry(unittest.TestCase):
         f = _fillet(ring, 25, 0.0)
         self.assertAlmostEqual(np.hypot(*f.points[0]), ring['root'], places=9)
         self.assertLess(abs(_gap(ring, f.points[-1:])[0]), 1e-9)
+        for rho in (1e-3, 1e-4):  # the limit of a small tip round
+            small = _fillet(ring, 25, rho)
+            self.assertLess(np.hypot(*(small.points - f.points).T).max(), rho)
 
     def test_infeasible_cutters_are_rejected(self):
         ring = _ring(40, 0.0)

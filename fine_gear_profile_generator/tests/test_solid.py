@@ -15,6 +15,7 @@ from scipy.spatial import cKDTree
 
 from fine_gear_profile_generator import cad
 from fine_gear_profile_generator.core import model3d
+from fine_gear_profile_generator.core.models import ShaperCutterParameters
 from fine_gear_profile_generator.tests.helpers import LazyResults, LazySolids, for_cases, split_cases
 from fine_gear_profile_generator.utils.config_manager import get_default_gear_pair_parameters
 
@@ -43,9 +44,13 @@ CROWNED_RING = replace(RING, flank_lines={"gear2": {"both": {"C_beta": 0.01, "S_
 # Triangular end reliefs (8.5.2) on both flanks of gear 1: a kink along a slanted line of contact.
 TRIANGULAR = replace(HELICAL, flank_lines={"gear1": {"both": {"C_Ta": 0.01, "xi_Ta": 30.0,
                                                               "C_Tf": 0.008, "xi_Tf": 15.0}}})
+# Cut by a pinion-type cutter with a sharp tip (tip radius 0): gear 1 undercut.
+SHARP_CUTTER = replace(HELICAL, driver=replace(BASE.driver, teeth=12, profile_shift=0.0),
+                       root_fillet_method="shaper_trochoid",
+                       shaper_cutter=ShaperCutterParameters(teeth=20, tip_radius_factor=0.0))
 CASES = {"spur": SPUR, "helical": HELICAL, "offset": HELICAL_OFFSET, "ring": RING,
          "crowned": CROWNED, "crowned spur": CROWNED_SPUR, "crowned ring": CROWNED_RING,
-         "triangular": TRIANGULAR}
+         "triangular": TRIANGULAR, "sharp cutter": SHARP_CUTTER}
 
 
 @pytest.mark.step
