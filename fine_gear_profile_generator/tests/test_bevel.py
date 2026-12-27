@@ -3,12 +3,15 @@
 import math
 import os
 import unittest
+from dataclasses import replace
 
 import numpy as np
 from scipy.optimize import minimize_scalar
 
 from fine_gear_profile_generator.core import bevel
-from fine_gear_profile_generator.core.bevel_blank import BevelGearPair, blank, pitch_angles
+from fine_gear_profile_generator.core import bevel_report
+from fine_gear_profile_generator.core.bevel_blank import (
+    BevelGearPair, SpiralBevelPair, blank, mesh_warnings, pitch_angles, thickness_excess, tip_clearances)
 
 PAIR = BevelGearPair(teeth1=20, teeth2=40, module=3.0, face_width=22.0)
 # Pinion with undercut (virtual teeth about 10.5 at 20 deg).
@@ -253,6 +256,56 @@ class ToothTests(unittest.TestCase):
         self.assertLess(difference(150), 1e-4)
         self.assertGreater(difference(50) / difference(150), 6.0)
 
+
+class WarningTests(unittest.TestCase):
+    """Tip clearance of 0 or less, and teeth too thick for the pitch: a warning, no error."""
+
+    STRAIGHT = BevelGearPair(teeth1=20, teeth2=40, module=3.0, face_width=22.0)
+    SPIRAL = SpiralBevelPair(teeth1=20, teeth2=40, module=3.0, face_width=22.0, spiral_angle_deg=35.0)
+
+    def _pairs(self, x):
+        for pair, more in ((self.STRAIGHT, {}), (self.STRAIGHT, {'tip_cone': 'parallel'}), (self.SPIRAL, {}),
+                           (self.SPIRAL, {'depth': 'tapered'}), (self.SPIRAL, {'depth': 'tapered', 'tip_cone': 'parallel'}),
+                           (self.SPIRAL, {'cutting': 'face_hobbing'})):
+            yield replace(pair, profile_shift1=x, profile_shift2=x, **more)
+
+    def test_tip_clearance(self):
+        for x, expected in ((0.0, None), (0.1, None), (0.125, "No tip clearance"), (0.15, "Tip interference")):
+            for pair in self._pairs(x):
+                with self.subTest(x=x, pair=pair):
+                    tips = [w for w in mesh_warnings(pair) if "tips" in w]
+                    self.assertEqual(len(tips), 0 if expected is None else 1)
+                    if expected:
+                        self.assertTrue(tips[0].startswith(expected))
+                        self.assertNotIn("-0.0000", tips[0])
+
+    def test_values(self):
+        # The evaluated case: 20/40, m 3, b 22, Gleason tip cones.
+        for x, value in ((0.0, 0.7488), (0.125, 0.0), (0.15, -0.1498)):
+            pair = replace(self.STRAIGHT, tip_cone='parallel', profile_shift1=x, profile_shift2=x)
+            for gear, clearance in zip((1, 2), tip_clearances(pair), strict=True):
+                self.assertAlmostEqual(clearance, value, delta=5e-5)
+                self.assertAlmostEqual(clearance, blank(pair, gear).tip_clearance, delta=1e-12)
+        for clearance in tip_clearances(replace(self.STRAIGHT, profile_shift1=0.15, profile_shift2=0.15)):
+            self.assertAlmostEqual(clearance, -0.15, delta=1e-12)
+
+    def test_opposite_shifts_do_not_warn(self):
+        for x in (-0.3, 0.0, 0.3):
+            for pair in (self.STRAIGHT, self.SPIRAL):
+                self.assertEqual(mesh_warnings(replace(pair, profile_shift1=x, profile_shift2=-x)), [])
+        thinner = replace(self.STRAIGHT, profile_shift1=0.05, profile_shift2=0.05, thickness_modification1=-0.1,
+                          thickness_modification2=0.0)
+        self.assertLess(thickness_excess(thinner), 0.0)
+        self.assertEqual(mesh_warnings(thinner), [])
+
+    def test_report_opens_with_them(self):
+        for pair in (self.STRAIGHT, self.SPIRAL):
+            report = bevel_report.pair_report(replace(pair, profile_shift1=0.15, profile_shift2=0.15)).splitlines()
+            self.assertTrue(report[1].startswith("  Warning (mesh): Tip interference"))
+            self.assertTrue(report[2].startswith("  Warning (mesh): Flank interference"))
+            self.assertNotIn("Warning", bevel_report.pair_report(pair))
+
+
 class MeshTests(unittest.TestCase):
 
     def _gaps(self, pair, roll, side):
@@ -276,6 +329,26 @@ class MeshTests(unittest.TestCase):
             return abs(rel) - s2.half_thickness(float(theta))
 
         return gap, s1.flank_rolls
+
+    def test_thickness_sum_and_the_teeth(self):
+        """The sum of the thicknesses says whether the generated flanks cut into each other."""
+
+        for x2, clear in ((-0.1, True), (0.0, True), (0.05, False), (0.125, False)):
+            pair = replace(PAIR, profile_shift1=0.0, profile_shift2=x2)
+            gaps = []
+            for roll in np.linspace(-0.08, 0.08, 9):
+                gap, rolls = self._gaps(pair, roll, 'right')
+                gaps += [g for k in range(-2, 3) for r in np.linspace(*rolls, 60) if (g := gap(r, k)) is not None]
+            closest = min(gaps) * blank(pair, 2).outer_cone_distance * math.sin(blank(pair, 2).pitch_angle)
+            excess = thickness_excess(pair)
+            with self.subTest(x2=x2):
+                self.assertAlmostEqual(excess, 2 * 3.0 * x2 * math.tan(math.radians(20)), delta=1e-9)
+                if clear:
+                    self.assertGreater(closest, -1e-6)
+                    self.assertEqual(mesh_warnings(pair), [])
+                else:  # each flank takes half of it
+                    self.assertAlmostEqual(closest, -excess / 2, delta=0.15 * excess)
+                    self.assertTrue(any("Flank interference" in w for w in mesh_warnings(pair)))
 
     def test_conjugate_without_backlash(self):
         # At every roll both flanks of gear 1 touch gear 2 (on some pair of teeth) and

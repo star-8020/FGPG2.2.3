@@ -706,6 +706,18 @@ class TestGearAppGui(unittest.TestCase):
         self.assertEqual(len(self.errors), 1)
         self.assertIn('tapered depth', self.errors[0])
 
+    def test_bevel_mesh_warnings(self):
+        self._bevel_inputs(offset_factor_x='0.15', bevel_x2='0.15')
+        self.app.run_calculation()
+        self.assertEqual(self.errors, [])  # the files are written all the same
+        self.assertIn("\u26a0 Warning (mesh): Tip interference", self.app.warning_var.get())
+        self.assertIn("\u26a0 Warning (mesh): Flank interference", self.app.warning_var.get())
+        self.assertIn("Interference, see the warnings", self.app.status_var.get())
+        self._bevel_inputs(bevel_x2='')
+        self.app.run_calculation()
+        self.assertNotIn("Warning", self.app.warning_var.get())
+        self.assertIn("Run: OK", self.app.status_var.get())
+
     def test_bevel_face_hobbing(self):
         self.assertEqual(self.app.vars['bevel_cutting'].get(), 'face_milling')
         self._bevel_inputs(teeth_number_z='12', teeth_number_z2='20', face_width='6', bevel_spiral_angle='35',

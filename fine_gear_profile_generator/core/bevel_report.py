@@ -6,7 +6,7 @@ import math
 from typing import Union
 
 from . import bevel, bevel_drawing, spiral_bevel, spiral_bevel_contact
-from .bevel_blank import BevelGearPair, SpiralBevelPair
+from .bevel_blank import BevelGearPair, SpiralBevelPair, mesh_warnings
 
 
 def straight_report(pair: BevelGearPair) -> str:
@@ -74,4 +74,7 @@ def normal_section_lines(pair: Union[BevelGearPair, SpiralBevelPair]) -> str:
 
 def pair_report(pair: Union[BevelGearPair, SpiralBevelPair]) -> str:
     report = spiral_report(pair) if isinstance(pair, SpiralBevelPair) else straight_report(pair)
-    return report + "\n" + normal_section_lines(pair)
+    # Where the user looks first: right under the title line.
+    title, rest = report.split("\n", 1)
+    warnings = "".join(f"\n  Warning (mesh): {w}" for w in mesh_warnings(pair))
+    return title + warnings + "\n" + rest + "\n" + normal_section_lines(pair)
