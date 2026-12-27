@@ -6,7 +6,8 @@ import math
 from typing import Union
 
 from . import bevel, bevel_drawing, spiral_bevel, spiral_bevel_contact
-from .bevel_blank import BevelGearPair, SpiralBevelPair, mesh_warnings
+from .bevel_blank import BevelGearPair, SpiralBevelPair
+from .bevel_fit import mesh_warnings
 
 
 def straight_report(pair: BevelGearPair) -> str:

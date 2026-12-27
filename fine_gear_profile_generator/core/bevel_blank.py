@@ -43,7 +43,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass, field
-from typing import List, Optional, Tuple, Union
+from typing import Optional, Tuple, Union
 
 GEARS = (1, 2)
 # Tip cone of tapered teeth: through the apex (FGPG's default) or parallel to the mate's root cone.
@@ -687,29 +687,3 @@ def thickness_excess(pair: Union[BevelGearPair, SpiralBevelPair]) -> float:
     if isinstance(pair, SpiralBevelPair):
         return pair.tooth_thickness(1) + pair.tooth_thickness(2) - math.pi * pair.mean_normal_module
     return sum(b.outer_tooth_thickness for b in blanks(pair)) - math.pi * pair.module
-
-
-def mesh_warnings(pair: Union[BevelGearPair, SpiralBevelPair]) -> List[str]:
-    """Warnings for a pair whose teeth cannot mesh as drawn; the output is made all the same."""
-
-    spiral = isinstance(pair, SpiralBevelPair)
-    module = pair.mean_normal_module if spiral else pair.module
-    limit = 1e-9 * module
-    where = "at the mean point" if spiral else "at the heel"
-    out = []
-    clearances = tip_clearances(pair)
-    if min(clearances) <= limit:
-        along = where if pair.tip_cone == "apex" and not (spiral and pair.depth == "uniform") else \
-            "along the whole face"
-        values = ", ".join(f"gear {gear} tip {0.0 if abs(c) <= limit else c:.4f} mm"
-                           for gear, c in zip(GEARS, clearances, strict=True))
-        what = "Tip interference: the tips cut into" if min(clearances) < -limit else "No tip clearance: the tips touch"
-        out.append(f"{what} the mate's root cone (clearance {along}: {values}). Reduce the addendum or x1 + x2, "
-                   f"or increase the dedendum.")
-    excess = thickness_excess(pair)
-    if excess > limit:
-        names = "s_mn1 + s_mn2 - pi m_mn" if spiral else "s_e1 + s_e2 - pi m"
-        out.append(f"Flank interference: the tooth thicknesses add up to more than the pitch ({names} = "
-                   f"{excess:.4f} mm {where}), so the flanks cut into each other. A bevel pair has no centre "
-                   f"distance to take up the profile shifts: x2 = -x1 gives a pair without backlash.")
-    return out

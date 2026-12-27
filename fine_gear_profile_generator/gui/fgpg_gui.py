@@ -761,7 +761,7 @@ class GearApp(tk.Tk):
     def _run_bevel(self) -> None:
         """Run with the bevel pair on: report, drawing, preview and (on request) STEP."""
 
-        from ..core.bevel_blank import SpiralBevelPair, mesh_warnings
+        from ..core.bevel_blank import SpiralBevelPair
         from ..io import bevel_exporter
 
         try:
@@ -807,7 +807,7 @@ class GearApp(tk.Tk):
         for key in INSPECTION_RESULTS:
             self.vars[key].set("--")
         saved = " ".join(f".{k}" for k in ('txt', 'dxf', 'png') if k in paths) + (" .step" if 'step' in paths else "")
-        run_state = "Interference, see the warnings" if mesh_warnings(pair) else "OK"
+        run_state = "Interference, see the warnings" if "Warning (mesh)" in report else "OK"
         self.status_var.set(f"Run: {run_state} ({'spiral' if spiral else 'straight'} bevel pair). "
                             f"Saved {base} ({saved} .json)")
         lines = [(f"\u26a0 {line.strip()}" if line.strip().startswith(("Note:", "Warning")) else f"\u2139 {line}")
