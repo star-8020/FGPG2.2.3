@@ -11,7 +11,8 @@ from scipy.optimize import minimize_scalar
 from fine_gear_profile_generator.core import bevel
 from fine_gear_profile_generator.core import bevel_report
 from fine_gear_profile_generator.core.bevel_blank import (
-    BevelGearPair, SpiralBevelPair, blank, mesh_warnings, pitch_angles, thickness_excess, tip_clearances)
+    BevelGearPair, SpiralBevelPair, blank, pitch_angles, thickness_excess, tip_clearances)
+from fine_gear_profile_generator.core.bevel_fit import mesh_warnings, tip_fillet_depths
 
 PAIR = BevelGearPair(teeth1=20, teeth2=40, module=3.0, face_width=22.0)
 # Pinion with undercut (virtual teeth about 10.5 at 20 deg).
@@ -270,7 +271,9 @@ class WarningTests(unittest.TestCase):
             yield replace(pair, profile_shift1=x, profile_shift2=x, **more)
 
     def test_tip_clearance(self):
-        for x, expected in ((0.0, None), (0.1, None), (0.125, "No tip clearance"), (0.15, "Tip interference")):
+        # At 0.1 the clearance is 0.05 m, but the higher tips already reach the root fillets.
+        for x, expected in ((0.0, None), (0.1, "Tip interference: the tips clear"), (0.125, "No tip clearance"),
+                            (0.15, "Tip interference: the tips cut into the mate's root cone")):
             for pair in self._pairs(x):
                 with self.subTest(x=x, pair=pair):
                     tips = [w for w in mesh_warnings(pair) if "tips" in w]
@@ -288,6 +291,31 @@ class WarningTests(unittest.TestCase):
                 self.assertAlmostEqual(clearance, blank(pair, gear).tip_clearance, delta=1e-12)
         for clearance in tip_clearances(replace(self.STRAIGHT, profile_shift1=0.15, profile_shift2=0.15)):
             self.assertAlmostEqual(clearance, -0.15, delta=1e-12)
+
+    def test_tip_in_the_root_fillet(self):
+        # The tips clear the root cone by 0.05 m, but reach deeper than the straight part of the
+        # crown tooth that cut the space.
+        for pair in (self.STRAIGHT, replace(self.STRAIGHT, tip_cone='parallel'), self.SPIRAL,
+                     replace(self.SPIRAL, depth='tapered'), replace(self.SPIRAL, cutting='face_hobbing')):
+            pair = replace(pair, addendum_factor=1.2, edge_radius_factor=0.3)
+            with self.subTest(pair=pair):
+                self.assertGreater(min(tip_clearances(pair)), 0.0)
+                depth = tip_fillet_depths(pair)[2]
+                self.assertTrue(0.05 < depth < 0.08, depth)
+                warning, = mesh_warnings(pair)
+                self.assertTrue(warning.startswith("Tip interference: the tips clear the mate's root cone but cut"))
+                self.assertIn(f"gear 2 by up to {depth:.4f} mm", warning)
+
+    def test_no_warning_with_the_defaults(self):
+        for z1, z2 in ((20, 40), (12, 20), (10, 30), (15, 41), (30, 30)):
+            pairs = [BevelGearPair(z1, z2, 3.0, 10.0), BevelGearPair(z1, z2, 3.0, 10.0, tip_cone='parallel')]
+            if z1 in (12, 20):
+                pairs += [SpiralBevelPair(z1, z2, 3.0, 10.0, 35.0, **more) for more in (
+                    {}, {'depth': 'tapered'}, {'depth': 'tapered', 'tip_cone': 'parallel'}, {'cutting': 'face_hobbing'})]
+            for pair in pairs:
+                with self.subTest(pair=pair):
+                    self.assertEqual(tip_fillet_depths(pair), {1: 0.0, 2: 0.0})
+                    self.assertEqual(mesh_warnings(pair), [])
 
     def test_opposite_shifts_do_not_warn(self):
         for x in (-0.3, 0.0, 0.3):
@@ -329,6 +357,29 @@ class MeshTests(unittest.TestCase):
             return abs(rel) - s2.half_thickness(float(theta))
 
         return gap, s1.flank_rolls
+
+    def test_tip_in_the_fillet_by_the_exact_section(self):
+        """The depth against gear 1's tooth found by root finding at each roll: the corner is that
+        far in along the azimuth, and at most that far square to the fillet."""
+
+        for addendum, radius, hits in ((1.0, 0.38, False), (1.2, 0.2, True), (1.2, 0.3, True)):
+            pair = replace(PAIR, addendum_factor=addendum, edge_radius_factor=radius)
+            s1, s2 = bevel.tooth_section(pair, 1), bevel.tooth_section(pair, 2)
+            corner = s2.flank_points(s2.flank_rolls[1])
+            into = 0.0
+            for roll in np.linspace(-0.3, 0.3, 1201):
+                theta, phi = bevel.polar_azimuth(bevel.gear_to_mesh(pair, 1, roll).T @ bevel.gear_to_mesh(pair, 2, roll)
+                                                 @ corner)
+                if s1.blank.root_angle < theta < s1.blank.pitch_angle:
+                    pitch = 2 * math.pi / s1.teeth
+                    inside = s1.half_thickness(float(theta)) - abs((phi + pitch / 2) % pitch - pitch / 2)
+                    into = max(into, inside * s1.blank.outer_cone_distance * math.sin(theta))
+            depth = tip_fillet_depths(pair)[2]
+            with self.subTest(addendum=addendum, radius=radius):
+                self.assertEqual(depth > 0, hits)
+                self.assertEqual(into > 1e-9, hits)
+                if hits:
+                    self.assertTrue(0.7 * into < depth <= into * 1.001, (depth, into))
 
     def test_thickness_sum_and_the_teeth(self):
         """The sum of the thicknesses says whether the generated flanks cut into each other."""

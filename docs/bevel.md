@@ -64,12 +64,20 @@ line through the apex) and a constant ratio. `gear_to_mesh` places both gears fo
 
 ### Warnings: tip clearance and tooth thickness
 
-Two checks open the report (console, `.txt`, GUI) with a `Warning (mesh)` line. Files are written all
-the same and no shape changes (`mesh_warnings` in `core/bevel_blank.py`):
+Three checks open the report (console, `.txt`, GUI) with a `Warning (mesh)` line. Files are written all
+the same and no shape changes (`mesh_warnings` in `core/bevel_fit.py`):
 
 - **Tip clearance of 0 or less**: h_f of the mate less h_a, m (h_f* − h_a* − x1 − x2), at the heel
   (straight) or the mean point with m_mn (spiral); with parallel cones their distance, the same
   along the face. The sign is the same at every cone distance and for both tip cones.
+- **Tips in the mate's root fillets** although they clear its root cone: the tip corner reaches
+  deeper than the straight part of the crown tooth that cut the space. Checked on the generated
+  teeth at toe, mean point and heel over one mesh with the flanks in contact (`tip_fillet_depths`);
+  depths above 0.0001 mm are reported. Not with the defaults (h_a* 1, h_f* 1.25, ρ_a0* 0.2). Examples
+  for 20/40, m 3, b 22: h_a* 1.2 gives 0.003 mm, with ρ_a0* 0.3 it is 0.063 mm (straight) and 0.072 mm
+  (spiral 35°). With tapered depth the tip clearance shrinks toward the toe while a spiral
+  cutter's edge radius does not: ρ_a0* 0.38 gives 0.001 mm there. Cylindrical pairs have this check
+  as a contact caution ("below the start of its drawn involute").
 - **Teeth too thick for the pitch**: s_e1 + s_e2 − π m = m (2 (x1 + x2) tan α + x_s1 + x_s2) > 0. The
   apexes fix a bevel pair, so there is no centre distance to take up x1 + x2 as in a cylindrical
   pair: any x1 + x2 > 0 without thinner teeth makes the flanks cut into each other. With the
