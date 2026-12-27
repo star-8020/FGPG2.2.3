@@ -296,7 +296,7 @@ class TestPair(unittest.TestCase):
 class TestInputs(unittest.TestCase):
     def test_validation(self):
         for extra, message in (({'tip_relief': -0.01}, "must not be negative"),
-                               ({'root_relief': 0.01}, "start diameter d_Cf"),
+                               ({'root_relief': 0.01}, "start diameter d_C_alpha_f"),
                                ({'driven_tip_relief': 0.01}, "gear 2")):
             with self.subTest(extra=extra):
                 with self.assertRaisesRegex(ValueError, message):

@@ -111,7 +111,7 @@ class ResolvedTooth:
     # circle starts after the chamfer (and its tip round).
     chamfer: Optional[tip_chamfer_generator.TipChamfer] = None
     # Tip and root relief (ISO 21771-1, 8.3.2), profile slope (8.3.3) and
-    # profile crowning (8.3.4) as given, (C_alpha_a, d_Ca, C_alpha_f, d_Cf,
+    # profile crowning (8.3.4) as given, (C_alpha_a, d_C_alpha_a, C_alpha_f, d_C_alpha_f,
     # C_H_alpha, C_alpha, crowning centre diameter) in mm; None without any.
     # Resolved on the flank by generate_tooth_profile(), where the root form
     # diameter is known.
@@ -133,7 +133,7 @@ def resolve_tooth(params: GearPairParameters, gear_type: str) -> ResolvedTooth:
         gear_spec.teeth, gear_spec.profile_shift, params.backlash_factor, rack_a,
         rack_d, rack_c, rack_e
     )
-    # The backlash comes from the tool moving in (ISO 21771-1, 9.6): the same
+    # The backlash comes from the tool moving in (ISO 21771-1, 9.5): the same
     # thinned flanks, a deeper root, the tip circle unchanged.
     shift_calc, backlash_calc, addendum_calc, dedendum_calc = gear_math.apply_tool_infeed(
         gear_spec.teeth > 0, shift_calc, backlash_calc, addendum_calc, dedendum_calc,
@@ -158,7 +158,7 @@ def resolve_tooth(params: GearPairParameters, gear_type: str) -> ResolvedTooth:
     )
     notes.extend(tip_notes)
 
-    # Machining allowance (ISO 21771-1, 9.2.2 and 9.3): a protuberance hob roughs
+    # Machining allowance (ISO 21771-1, 9.2.1, 9.3 and 9.5): a protuberance hob roughs
     # with the allowance q left on each flank, i.e. at a profile shift larger by
     # q / (m_n sin(alpha_n)); its tip line, and so the root it leaves, stands that
     # much higher than a hob at the finishing position.
@@ -299,11 +299,11 @@ def _profile_relief(tooth: ResolvedTooth, base_radius: float, roll_start: float,
                 f"involute flank, between d_Ff = {d_ff:.4f} mm and d_Fa = {d_fa:.4f} mm.")
         return float(np.sqrt((0.5 * diameter) ** 2 - rb * rb))
 
-    rho_ca = roll(d_ca, "d_Ca") if tip > 0 else rho_fa
-    rho_cf = roll(d_cf, "d_Cf") if root > 0 else rho_ff
+    rho_ca = roll(d_ca, "d_C_alpha_a") if tip > 0 else rho_fa
+    rho_cf = roll(d_cf, "d_C_alpha_f") if root > 0 else rho_ff
     if tip > 0 and root > 0 and rho_cf > rho_ca:
-        raise ValueError(f"{label}: the root relief (from d_Cf = {d_cf:g} mm) and the tip relief "
-                         f"(from d_Ca = {d_ca:g} mm) overlap: d_Cf must not be above d_Ca.")
+        raise ValueError(f"{label}: the root relief (from d_C_alpha_f = {d_cf:g} mm) and the tip relief "
+                         f"(from d_C_alpha_a = {d_ca:g} mm) overlap: d_C_alpha_f must not be above d_C_alpha_a.")
     rho_c = 0.5 * (rho_ff + rho_fa)
     half = 0.5 * (rho_fa - rho_ff)
     if crowning > 0:
@@ -312,11 +312,11 @@ def _profile_relief(tooth: ResolvedTooth, base_radius: float, roll_start: float,
         half = max(rho_c - rho_ff, rho_fa - rho_c)
     parts = []
     if tip > 0:
-        parts.append(f"tip relief C_alpha_a = {tip:.4f} mm from d_Ca = {d_ca:.4f} mm "
-                     f"(L_Ca = {rho_fa - rho_ca:.4f} mm to d_Fa = {d_fa:.4f} mm)")
+        parts.append(f"tip relief C_alpha_a = {tip:.4f} mm from d_C_alpha_a = {d_ca:.4f} mm "
+                     f"(L_C_alpha_a = {rho_fa - rho_ca:.4f} mm to d_Fa = {d_fa:.4f} mm)")
     if root > 0:
-        parts.append(f"root relief C_alpha_f = {root:.4f} mm from d_Cf = {d_cf:.4f} mm "
-                     f"(L_Cf = {rho_cf - rho_ff:.4f} mm to d_Ff = {d_ff:.4f} mm)")
+        parts.append(f"root relief C_alpha_f = {root:.4f} mm from d_C_alpha_f = {d_cf:.4f} mm "
+                     f"(L_C_alpha_f = {rho_cf - rho_ff:.4f} mm to d_Ff = {d_ff:.4f} mm)")
     if tip > 0 or root > 0:
         notes.append(f"{label}: " + ", ".join(parts) + ", linear along the line of action, "
                      "transverse (ISO 21771-1, 8.3.2).")

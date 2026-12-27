@@ -6,7 +6,7 @@ Part of the FGPG documentation; start with the [README](../README.md).
 
 `center_distance_aw` (mm; GUI: *Centre Distance, a_w* under the mating gear; headless:
 `--center-distance`) sets the centre distance instead of the profile shift of gear 2
-(ISO 21771-1, 5.3.4). The sum of the shifts follows from
+(ISO 21771-1, 5.4). The sum of the shifts follows from
 `cos αw = a_d·cos α / a_w` and `x1 + x2 = (z1 + z2)(inv αw − inv α) / (2 tan α)`, with
 `a_d = m (z1 + z2) / 2`; gear 2 gets `x2 = (x1 + x2) − x1`, and the `x2` field is not used.
 For a ring gear the signed convention applies (`z2 < 0`, `a_w` entered as a positive value).
@@ -46,6 +46,8 @@ Profile shift moves the gears apart by `y·m` but lengthens each tip by `x·m`. 
 `k = x1 + x2 − y`, which restores that clearance (KHK Gear Technical Reference, table 4.3;
 ISO 21771). The contact ratio then uses the shortened tips. `k` is 0 when `x1 + x2 = 0` and is
 never negative, so a pair without profile shift is unchanged. Internal pairs are not shortened.
+ISO 21771-1 (5.3.9) counts the tip alteration with the opposite sign: a shortened tip has a
+negative `k` there.
 
 The value of `k` is shown in the GUI analysis panel, in the headless output and as
 `tip_shortening_k` in the run record. Example: z = 12 / 24 with x = 0.6 / 0.36 (KHK table 4.3)
@@ -94,7 +96,7 @@ own values; blank uses the gear 1 values.
 
 FGPG draws the **finished** flank: the involute is the one after finishing, and the root is the
 one the hob leaves. The hob roughs with the allowance `q` left on each flank, that is at a profile
-shift larger by `q / (m_n sin α_n)` (ISO 21771-1, 9.2.2 and 9.3), so its tip line and the root
+shift larger by `q / (m_n sin α_n)` (ISO 21771-1, 9.2.1, 9.3 and 9.5), so its tip line and the root
 circle stand `q / sin α_n` higher (radially) than a hob at the finishing position; a note gives the
 change of the root diameter. Measured from the finished flank, the protuberance flank stands
 `pr − q` inside it, and the undercut left on the finished gear is `q_Fs ≈ pr − q` (8.2.1). So
@@ -148,7 +150,7 @@ it is refused for now, since that fillet is generated against the mate's tip rou
 ## Tip and root relief
 
 Tip and root relief (ISO 21771-1, 8.3.2) take material off the involute flank, more and more
-towards the tip from the start diameter `d_Ca`, and towards the root from `d_Cf`. Here the relief
+towards the tip from the start diameter `d_Cαa`, and towards the root from `d_Cαf`. Here the relief
 grows linearly along the line of action and reaches its amount where the involute flank ends:
 `C_αa` at the tip form diameter `d_Fa` (where the tip round, or the tip circle, starts) and
 `C_αf` at the root form diameter `d_Ff` (where the root fillet starts). The amounts are normal to
@@ -157,9 +159,9 @@ the involute in the transverse plane, the plane in which a profile tester measur
 | Key (GUI field, headless flag) | Meaning |
 |---|---|
 | `tip_relief_caa` (*Tip Relief, C_alpha_a*, `--tip-relief`) | Tip relief `C_αa` in mm (0 = none, the default). |
-| `tip_relief_dca` (*Tip Relief Start, d_Ca*, `--tip-relief-diameter`) | Diameter `d_Ca` in mm where the tip relief starts, between `d_Ff` and `d_Fa`. |
+| `tip_relief_dca` (*Tip Relief Start, d_Cαa*, `--tip-relief-diameter`) | Diameter `d_Cαa` in mm where the tip relief starts, between `d_Ff` and `d_Fa`. |
 | `root_relief_caf` (*Root Relief, C_alpha_f*, `--root-relief`) | Root relief `C_αf` in mm (0 = none, the default). |
-| `root_relief_dcf` (*Root Relief Start, d_Cf*, `--root-relief-diameter`) | Diameter `d_Cf` in mm where the root relief starts, between `d_Ff` and `d_Ca`. |
+| `root_relief_dcf` (*Root Relief Start, d_Cαf*, `--root-relief-diameter`) | Diameter `d_Cαf` in mm where the root relief starts, between `d_Ff` and `d_Cαa`. |
 
 Gear 2 has its own four values (`tip_relief_caa2`, …, flags ending in `-2`), since the
 diameters belong to one gear; they are not copied from gear 1.
@@ -171,14 +173,14 @@ short relief) from the tooth deflection; see
 The tip round `e` is drawn tangent to the relieved flank and the tip circle. The root fillet is
 turned with the root relief (as the tool that relieves the root generates it), so it still meets
 the flank and the root is `C_αf` thinner on each side; `Y_F·Y_S` is estimated on this drawn root.
-A note gives the amounts, the start diameters and the relief lengths `L_Ca`, `L_Cf` on the line of
+A note gives the amounts, the start diameters and the relief lengths `L_Cαa`, `L_Cαf` on the line of
 action. The drawn contact ratio still counts the relieved parts as flank, since the relief is meant
 to come into contact under load. The span and pin measurements must touch the unrelieved part
-(between `d_Cf` and `d_Ca`), and a note says so when no anvil position or pin does. A start diameter off the flank, overlapping reliefs
+(between `d_Cαf` and `d_Cαa`), and a note says so when no anvil position or pin does. A start diameter off the flank, overlapping reliefs
 and a relief that makes the tooth pointed are refused.
 
-Example: the default pair with `C_αa = 0.01` mm from `d_Ca = 19.8` mm and `C_αf = 0.005` mm from
-`d_Cf = 18.0` mm on gear 1 gives `L_Ca = 0.475` mm and `L_Cf = 2.899` mm; the drawn contact ratio
+Example: the default pair with `C_αa = 0.01` mm from `d_Cαa = 19.8` mm and `C_αf = 0.005` mm from
+`d_Cαf = 18.0` mm on gear 1 gives `L_Cαa = 0.475` mm and `L_Cαf = 2.899` mm; the drawn contact ratio
 stays 1.478 and `Y_F·Y_S` of gear 1 goes from 3.589 to 3.611.
 
 The relief applies to external gears, spur or helical, with the rack, protuberance or shaper

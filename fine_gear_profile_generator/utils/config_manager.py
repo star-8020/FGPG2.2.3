@@ -120,7 +120,7 @@ FALLBACK_DEFAULTS = {
     'tip_chamfer_hk2': None,
     'tip_chamfer_angle2': None,
     # Tip and root relief (ISO 21771-1, 8.3.2): amounts C_alpha_a, C_alpha_f and
-    # start diameters d_Ca, d_Cf in mm (0 = none); each gear has its own values.
+    # start diameters d_C_alpha_a, d_C_alpha_f in mm (0 = none); each gear has its own values.
     'tip_relief_caa': 0.0,
     'tip_relief_dca': 0.0,
     'root_relief_caf': 0.0,

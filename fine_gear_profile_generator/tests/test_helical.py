@@ -56,7 +56,7 @@ class RackSweep:
         self.r = spec.teeth * m_n * self.stretch / 2
         self.a_n = a_n
         # The standard rack, moved in by b m_n / (2 sin alpha_n) for the backlash
-        # (ISO 21771-1 9.6): generating profile shift x_E.
+        # (ISO 21771-1 9.5): generating profile shift x_E.
         x_e = spec.profile_shift - params.backlash_factor / (2 * np.sin(a_n))
         self.h_ref = x_e * m_n
         self.h_tip = (x_e - params.dedendum_factor) * m_n

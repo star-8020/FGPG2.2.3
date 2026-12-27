@@ -176,7 +176,7 @@ class TestGearAppGui(unittest.TestCase):
         self.app.vars['tip_relief_dca'].set('')
         self.app.run_calculation()
         self.assertEqual(len(self.errors), 1)
-        self.assertIn('d_Ca', self.errors[0])
+        self.assertIn('d_C_alpha_a', self.errors[0])
 
     def test_invalid_input_shows_error(self):
         self.app.vars['root_fillet_method'].set('shaper_trochoid')

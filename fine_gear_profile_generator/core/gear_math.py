@@ -94,7 +94,7 @@ def shift_sum_for_center_distance(
     alpha_deg: float,
     center_distance: float,
 ) -> float:
-    """Sum of the profile shifts ``x1 + x2`` that gives a centre distance (ISO 21771-1, 5.3.4).
+    """Sum of the profile shifts ``x1 + x2`` that gives a centre distance (ISO 21771-1, 5.4).
 
     ``cos(alpha_w) = a_d cos(alpha) / a_w`` with ``a_d = m (z1 + z2) / 2``, then
     ``x1 + x2 = (z1 + z2) (inv alpha_w - inv alpha) / (2 tan alpha)``.  Signed
@@ -788,7 +788,7 @@ def tool_infeed(backlash_factor: float, pressure_angle_deg: float) -> float:
 
 def generating_shift(profile_shift: float, backlash_factor: float,
                      pressure_angle_deg: float) -> float:
-    """Generating profile shift ``x_E`` (ISO 21771-1, 9.6) of a gear thinned by ``b``.
+    """Generating profile shift ``x_E`` (ISO 21771-1, 9.5) of a gear thinned by ``b``.
 
     Signed convention: for an internal gear (``z < 0``, ``x`` as entered) the
     same formula moves the ring's root circle outward.

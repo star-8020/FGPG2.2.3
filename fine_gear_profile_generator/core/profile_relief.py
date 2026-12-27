@@ -3,7 +3,7 @@
 
 A relief is a continuously increasing removal of material from the transverse
 profile, from a start diameter towards the tip (tip relief ``C_alpha_a``, from
-``d_Ca``) or towards the root (root relief ``C_alpha_f``, from ``d_Cf``).  Here
+``d_C_alpha_a``) or towards the root (root relief ``C_alpha_f``, from ``d_C_alpha_f``).  Here
 it grows linearly along the line of action (the roll length
 ``rho = sqrt(r**2 - r_b**2)``) and reaches its amount where the involute flank
 ends: at the tip form diameter ``d_Fa`` for the tip relief and at the root form
@@ -42,10 +42,10 @@ class ProfileRelief:
     base_radius: float
     start_angle: float     # polar angle of the involute on the base circle
     tip_amount: float      # C_alpha_a [mm]
-    tip_start: float       # roll length of d_Ca [mm]
+    tip_start: float       # roll length of d_C_alpha_a [mm]
     tip_end: float         # roll length of d_Fa, where C_alpha_a is reached [mm]
     root_amount: float     # C_alpha_f [mm]
-    root_start: float      # roll length of d_Cf [mm]
+    root_start: float      # roll length of d_C_alpha_f [mm]
     root_end: float        # roll length of d_Ff, where C_alpha_f is reached [mm]
     slope_amount: float = 0.0     # C_H_alpha [mm], signed (8.3.3)
     crowning_amount: float = 0.0  # C_alpha [mm] (8.3.4)

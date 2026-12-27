@@ -29,7 +29,7 @@ class TestTipRootClearance(unittest.TestCase):
             self.assertEqual(warnings, [])
 
     def test_backlash_deepens_the_root(self):
-        # ISO 21771-1 9.6: the root circles follow x_E = x - b / (2 sin alpha).
+        # ISO 21771-1 9.5: the root circles follow x_E = x - b / (2 sin alpha).
         delta = 0.05 / (2 * np.sin(np.deg2rad(20.0)))
         (c1, c2), _ = gear_math.tip_root_clearance(1.0, 18, 36, 0.0, 0.0, 20.0, 1.0, 1.25,
                                                    backlash_factor=0.05)

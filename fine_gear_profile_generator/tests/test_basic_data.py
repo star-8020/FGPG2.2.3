@@ -10,17 +10,19 @@ used for the tip thickness of 9.10).
 
 from __future__ import annotations
 
+import functools
 import io
 import json
 import os
 import tempfile
 import unittest
 from contextlib import redirect_stdout
+from unittest import mock
 
 import numpy as np
 
 from fine_gear_profile_generator import main as fgpg_main
-from fine_gear_profile_generator.core import gear_core
+from fine_gear_profile_generator.core import basic_data, gear_core
 from fine_gear_profile_generator.core.models import (
     GearPairParameters,
     GearSpec,
@@ -114,7 +116,7 @@ class DiameterTest(unittest.TestCase):
 
     def test_tip_clearance_of_unshifted_pair(self):
         # 5.3.8 with x1 = x2 = 0: c = (d* - a*) m, plus the tool infeed
-        # b m / (2 sin alpha) of the backlash (9.6), which deepens the root.
+        # b m / (2 sin alpha) of the backlash (9.5), which deepens the root.
         c = (0.25 + 0.05 / (2 * np.sin(np.deg2rad(20.0)))) * 2.0
         for z2 in (40, -60):
             with self.subTest(z2=z2):
@@ -128,7 +130,7 @@ class DiameterTest(unittest.TestCase):
                 self.assertAlmostEqual(zero.gear2.tip_clearance, 0.5, places=9)
 
     def test_root_circle_follows_the_generating_shift(self):
-        # 9.6: x_E = x - b / (2 sin alpha); d_f = d - 2 m (d* - x_E), for a ring
+        # 9.5: x_E = x - b / (2 sin alpha); 9.6: d_f = d - 2 m (d* - x_E), for a ring
         # (outer circle, signed x) d_f = |d| + 2 m (d* - x_E).  The tip follows x.
         for z2, x2, b in ((36, 0.0, 0.05), (36, 0.3, 0.1), (-60, 0.0, 0.05), (-60, -0.2, 0.0)):
             with self.subTest(z2=z2, x2=x2, b=b):
@@ -228,6 +230,71 @@ class PathOfContactAndSlidingTest(unittest.TestCase):
                 mesh = gear_core.generate_gear_pair(make_params(**case)).basic.mesh
                 self.assertGreater(mesh.sliding_factor_a, 0.0)
                 self.assertGreater(mesh.sliding_factor_e, 0.0)
+
+    def test_undercut_ends_the_path_of_contact(self):
+        # 5.5.2, Formulas 81, 82, 88 and 89: where the mate's tip reaches past the end
+        # of the involute, d_Nf = d_Ff and the mate's active tip diameter follows from
+        # it.  The path then covers the drawn flanks only (5.5.9).
+        for case in (dict(z1=8, x1=0.0, z2=60, x2=0.0, module=2.5, backlash=0.0),
+                     dict(z1=10, x1=0.0, z2=40, x2=0.0),
+                     dict(z1=10, x1=0.0, z2=40, x2=0.0, beta=20.0),
+                     dict(z1=60, x1=0.0, z2=8, x2=0.0),
+                     dict(z1=9, x1=0.0, z2=9, x2=0.0),
+                     dict(z1=10, x1=0.0, z2=-60, x2=0.0)):
+            with self.subTest(**case):
+                result = gear_core.generate_gear_pair(make_params(**case))
+                b = result.basic
+                gears = (b.gear1, b.gear2)
+                limited = [g.mate_tip_past_involute is not None for g in gears]
+                self.assertTrue(any(limited))
+                a_wt = np.radians(b.mesh.working_pressure_angle_deg)
+                span = abs(result.analysis.center_distance) * np.sin(a_wt)
+                ring = b.gear2.teeth < 0
+
+                def roll(diameter, gear):
+                    return np.sqrt((diameter / 2) ** 2 - (gear.base_diameter / 2) ** 2)
+
+                for gear, mate, hit in zip(gears, gears[::-1], limited, strict=True):
+                    if not hit:
+                        self.assertGreaterEqual(gear.form_over_dimension, 0.0)
+                        self.assertAlmostEqual(mate.active_tip_diameter, mate.tip_form_diameter, places=10)
+                        continue
+                    self.assertAlmostEqual(gear.active_root_diameter, gear.root_form_diameter, places=9)
+                    self.assertAlmostEqual(gear.form_over_dimension, 0.0, places=9)
+                    self.assertGreater(gear.mate_tip_past_involute, 0.0)
+                    start = roll(gear.root_form_diameter, gear)
+                    self.assertAlmostEqual(roll(mate.active_tip_diameter, mate),
+                                           span + start if ring else span - start, places=9)
+                    self.assertAlmostEqual(
+                        abs(roll(mate.tip_form_diameter, mate) - roll(mate.active_tip_diameter, mate)),
+                        gear.mate_tip_past_involute, places=9)
+                    self.assertTrue(any("d_Ff limits" in line for line in gear.lines(1.0)))
+                section = result.section
+                p_bt = np.pi * section.module * np.cos(np.radians(section.pressure_angle_deg))
+                self.assertAlmostEqual(b.mesh.path_of_contact / p_bt,
+                                       result.analysis.contact_ratio_drawn, places=9)
+
+    def test_undercut_example_values(self):
+        # m 2.5, z 8/60, x 0, b 0.05: worked out apart from FGPG, with d_Ff of the
+        # pinion from the trochoid (clause 10), then 5.5.2 and 5.7.6.
+        b = gear_core.generate_gear_pair(make_params(
+            z1=8, x1=0.0, z2=60, x2=0.0, module=2.5)).basic
+        self.assertAlmostEqual(b.gear1.active_root_diameter, 19.18074, places=4)
+        self.assertAlmostEqual(b.mesh.path_of_contact, 6.19227, places=4)
+        self.assertAlmostEqual(b.gear2.active_tip_diameter, 151.05503, places=4)
+        self.assertAlmostEqual(b.mesh.sliding_factor_a, 0.170419, places=5)
+
+    def test_undercut_keeps_the_stress_estimates(self):
+        # The stress estimates keep the path from tip form to tip form circle until
+        # they are checked against the ISO 6336 texts.
+        params = make_params(z1=10, x1=0.0, z2=40, x2=0.0, face_width=10.0, torque_t1=5.0)
+        result = gear_core.generate_gear_pair(params)
+        full = functools.partial(basic_data.pair_basic_data, limit_to_involute=False)
+        with mock.patch.object(basic_data, "pair_basic_data", full):
+            unlimited = gear_core.generate_gear_pair(params)
+        self.assertEqual(result.contact, unlimited.contact)
+        self.assertEqual(result.rating, unlimited.rating)
+        self.assertNotEqual(result.basic.mesh.path_of_contact, unlimited.basic.mesh.path_of_contact)
 
     def test_matches_mating_fillet_form_over_dimension(self):
         result = gear_core.generate_gear_pair(make_params(method="mating_optimized"))
