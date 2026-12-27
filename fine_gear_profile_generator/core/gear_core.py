@@ -173,9 +173,14 @@ def generate_gear_pair(
     for gear_type in ('driver', 'driven'):  # bore and rim of the 3D model
         model3d.check_body(given, gear_type, profiles[gear_type][0])
 
-    basic = basic_data.pair_basic_data(
-        given, p, (profiles['driver'][0], profiles['driven'][0]), center_dist, _clearances)
-    contact = contact_stress.pair_contact_stress(given, p, basic)
+    pair = (given, p, (profiles['driver'][0], profiles['driven'][0]), center_dist, _clearances)
+    basic = basic_data.pair_basic_data(*pair)
+    # The stress estimates keep the path of contact from tip form to tip form circle
+    # until they are checked against the ISO 6336 texts (issue #44).
+    loaded = basic
+    if any(g.mate_tip_past_involute is not None for g in (basic.gear1, basic.gear2)):
+        loaded = basic_data.pair_basic_data(*pair, limit_to_involute=False)
+    contact = contact_stress.pair_contact_stress(given, p, loaded)
     return GearPairResult(
         analysis=GearPairAnalysis(
             contact_ratio=contact_ratio, center_distance=center_dist, mesh_warnings=mesh_warnings,
@@ -194,6 +199,6 @@ def generate_gear_pair(
         basic=basic,
         contact=contact,
         rating=load_capacity.pair_load_capacity(
-            given, basic, contact,
+            given, loaded, contact,
             tuple(getattr(profiles[g][0], 'root_strength', None) for g in ('driver', 'driven'))),
     )

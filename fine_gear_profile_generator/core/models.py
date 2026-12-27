@@ -593,9 +593,11 @@ class FlankLineModification:
             ``xi_Ta`` (deg, at face I) and grows linearly with the roll angle of
             the lines of contact to ``C_Ta`` at the corner of the usable flank
             that the last line reaches (FGPG's choice of the linear growth and
-            of where ``C_Ta`` is given).
+            of where ``C_Ta`` is given).  ISO 21771-1 (Figure 44) names the
+            amount at the corner ``C_Ea`` and places it by diameter, length and
+            facewidth; the roll angle ``xi_Ta`` is FGPG's own input.
         triangular_root, triangular_root_angle: The same, ``C_Tf`` from
-            ``xi_Tf`` towards the start of roll (the root).
+            ``xi_Tf`` towards the start of roll (the root; ``C_Ef`` in ISO).
     """
 
     helix_slope: float = 0.0
@@ -618,9 +620,10 @@ class FlankLineModification:
     # Shapes that ISO 21771-1 allows (8.4.3 crowning, 8.4.1 end relief); the first is the default.
     CROWNING_SHAPES = ("parabolic", "arc")
     END_RELIEF_SHAPES = ("linear", "parabolic")
-    # Keys of the parameter files: ISO symbols for the amounts, plain names for the shapes.
+    # Keys of the parameter files: symbols for the amounts, plain names for the shapes.
     SHAPE_KEYS = (("crowning_shape", "crowning_shape"), ("end_relief_shape", "end_relief_shape"))
-    # Keys of the parameter files (ISO symbols).
+    # Keys of the parameter files: ISO symbols, except the triangular end reliefs
+    # (C_Ta, C_Tf are C_Ea, C_Ef in ISO 21771-1; xi_Ta, xi_Tf are FGPG's own).
     KEYS = (("helix_slope", "C_H_beta"), ("crowning", "C_beta"),
             ("crowning_centre", "b_C_beta"), ("end_relief_I", "C_beta_I"),
             ("end_relief_length_I", "L_C_beta_I"), ("end_relief_II", "C_beta_II"),
@@ -937,7 +940,7 @@ class GearPairParameters:
     bending_other_factors: Optional[float] = None
     min_safety_contact: Optional[float] = None
     min_safety_bending: Optional[float] = None
-    # Given centre distance a_w (mm, magnitude; ISO 21771-1, 5.3.4).  When set,
+    # Given centre distance a_w (mm, magnitude; ISO 21771-1, 5.4).  When set,
     # the profile shift of gear 2 is derived from it (the sum of the shifts
     # follows from a_w), and the gear 2 shift given above is not used.  ``None``
     # (the default) keeps both shifts as given.
@@ -978,7 +981,7 @@ class GearPairParameters:
     driven_tip_chamfer_angle_deg: Optional[float] = None
     # Tip and root relief (ISO 21771-1, 8.3.2): amounts C_alpha_a, C_alpha_f in mm,
     # normal to the involute in the transverse plane, growing linearly along the
-    # line of action from the start diameters d_Ca, d_Cf (mm) to the tip and root
+    # line of action from the start diameters d_C_alpha_a, d_C_alpha_f (mm) to the tip and root
     # form diameters.  0 (the default): no relief.  Each gear has its own values,
     # since the diameters belong to one gear.
     tip_relief: float = 0.0
@@ -1320,9 +1323,9 @@ class GearPairParameters:
     @staticmethod
     def _check_relief(gear: str, tip: float, tip_diameter: float, root: float,
                       root_diameter: float) -> None:
-        for name, amount, diameter, symbols in (("Tip", tip, tip_diameter, ("C_alpha_a", "d_Ca")),
+        for name, amount, diameter, symbols in (("Tip", tip, tip_diameter, ("C_alpha_a", "d_C_alpha_a")),
                                                 ("Root", root, root_diameter,
-                                                 ("C_alpha_f", "d_Cf"))):
+                                                 ("C_alpha_f", "d_C_alpha_f"))):
             if not amount >= 0:
                 raise ValueError(f"{name} relief {symbols[0]} of {gear} must not be negative "
                                  f"(got {amount:g}).")
@@ -1331,7 +1334,7 @@ class GearPairParameters:
                                  f"in mm (got {diameter:g}).")
 
     def profile_relief(self, gear_type: str) -> Tuple[float, float, float, float]:
-        """Relief ``(C_alpha_a, d_Ca, C_alpha_f, d_Cf)`` in mm of ``'driver'`` or ``'driven'``."""
+        """Relief ``(C_alpha_a, d_C_alpha_a, C_alpha_f, d_C_alpha_f)`` in mm of ``'driver'`` or ``'driven'``."""
 
         if gear_type == 'driven':
             values = (self.driven_tip_relief, self.driven_tip_relief_diameter,
@@ -1609,7 +1612,7 @@ class GearPairAnalysis:
     overlap_ratio: Optional[float] = None
     total_contact_ratio: Optional[float] = None
     # Profile shift of gear 2 derived from a given centre distance (None when
-    # the centre distance was not given; ISO 21771-1, 5.3.4).
+    # the centre distance was not given; ISO 21771-1, 5.4).
     driven_shift_from_center_distance: Optional[float] = None
 
     @property

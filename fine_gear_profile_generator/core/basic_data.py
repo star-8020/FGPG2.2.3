@@ -12,7 +12,8 @@ Diameters are given as positive numbers; for an internal gear (ring) the tip
 circle is the inner and the root circle the outer circle.
 
 ISO 21771-1:2024 clauses: 4.6 (diameters), 5.3.5 (working pitch diameters),
-5.3.8 (tip clearance), 5.5.5 (form over dimension), 5.5.6 (path of contact),
+5.3.8 (tip clearance), 5.5.2 (active tip and root diameters), 5.5.5 (form over
+dimension), 5.5.6 (path of contact), 9.5 (generating profile shift),
 5.6 (backlash), 5.7.6 (sliding factor), 5.7.7 (specific sliding), 9.7 (tip and
 root form diameters), 9.10 (tooth thickness at the tip); and 4.4.6 to 4.4.11
 (lead, base helix angle, length of roll, length of the involute), 4.5
@@ -54,14 +55,14 @@ class GearBasicData:
     tip_form_diameter: float  # d_Fa (end of the drawn involute towards the tip)
     root_form_diameter: float  # d_Ff (start of the drawn involute towards the root)
     active_tip_diameter: float  # d_Na
-    active_root_diameter: Optional[float]  # d_Nf; None when the mate's tip passes the base circle
+    active_root_diameter: Optional[float]  # d_Nf (None only past the base circle, see pair_basic_data)
     tip_thickness: float  # s_at, transverse arc on the tip circle
     tip_thickness_normal: float  # s_an (= s_at for a spur gear)
     tip_clearance: float  # c: this gear's tip to the mate's root circle, at a_w
     specific_sliding_root: Optional[float]  # zeta at d_Nf (None at the base circle)
     specific_sliding_tip: Optional[float]  # zeta at d_Na
     notes: List[str] = field(default_factory=list)
-    # x_E = x - b / (2 sin alpha_n) (ISO 21771-1, 9.6): the tool infeed of the backlash.
+    # x_E = x - b / (2 sin alpha_n) (ISO 21771-1, 9.5): the tool infeed of the backlash.
     generating_shift: float = 0.0
     # s_aK: transverse tip thickness left by a tip chamfer (8.2.2), None without one.
     tip_thickness_chamfered: Optional[float] = None
@@ -86,6 +87,10 @@ class GearBasicData:
     # and 11.4.5) and the diameter where it lies; None where not given.
     fillet_curvature_min: Optional[float] = None
     fillet_curvature_diameter: Optional[float] = None
+    # How far (mm along the line of action) the mate's tip form circle passes the
+    # end of this gear's involute at d_Ff, when d_Ff limits the active flank
+    # (5.5.2, Formulas 81 and 88); None when the mate's tip limits it.
+    mate_tip_past_involute: Optional[float] = None
 
     @property
     def is_internal(self) -> bool:
@@ -95,7 +100,8 @@ class GearBasicData:
     def form_over_dimension(self) -> Optional[float]:
         """``c_F = (d_Nf - d_Ff) / 2`` (ISO 21771-1, 5.5.5); for a ring ``(d_Ff - d_Nf) / 2``.
 
-        Negative when the mating tip reaches below the involute (into the fillet).
+        0 when ``d_Ff`` limits the active flank (5.5.2); ``mate_tip_past_involute``
+        then says how far the mating tip goes past the involute.
         """
         if self.active_root_diameter is None:
             return None
@@ -119,6 +125,9 @@ class GearBasicData:
             f"d_Fa = {self.tip_form_diameter:.4f}, d_Na = {self.active_tip_diameter:.4f}, "
             f"d_Nf = {nf}, d_Ff = {self.root_form_diameter:.4f} mm"
             + ("" if cf is None else f", c_F = {cf:.4f} mm")
+            + ("" if self.mate_tip_past_involute is None else
+               f" (d_Ff limits the active flank: the mating tip passes it by "
+               f"{self.mate_tip_past_involute:.4f} mm along the line of action)")
         )
         thickness = f"s_a = {self.tip_thickness:.4f} mm"
         if helical:
@@ -166,6 +175,7 @@ class GearBasicData:
             "active_tip_diameter_mm": self.active_tip_diameter,
             "active_root_diameter_mm": self.active_root_diameter,
             "form_over_dimension_mm": self.form_over_dimension,
+            "mate_tip_past_involute_mm": self.mate_tip_past_involute,
             "tip_thickness_transverse_mm": self.tip_thickness,
             "tip_thickness_normal_mm": self.tip_thickness_normal,
             "tip_clearance_mm": self.tip_clearance,
@@ -349,6 +359,7 @@ def pair_basic_data(
     profiles: Tuple[object, object],
     centre_distance: float,
     tip_clearances: Tuple[float, float],
+    limit_to_involute: bool = True,
 ) -> PairBasicData:
     """Basic data of the pair.
 
@@ -359,6 +370,11 @@ def pair_basic_data(
         centre_distance: Operating centre distance (signed, negative internal).
         tip_clearances: ``(clearance at gear 2's root, clearance at gear 1's
             root)`` from :func:`gear_math.tip_root_clearance`.
+        limit_to_involute: End the path of contact where either gear's involute
+            ends (ISO 21771-1, 5.5.2): the active root diameter ``d_Nf`` is not
+            below ``d_Ff``, and the mate's active tip diameter follows (Formulas
+            79 to 82 and 86 to 89).  ``False`` takes it from tip form circle to
+            tip form circle, as the stress estimates still do.
     """
 
     p = section
@@ -406,9 +422,23 @@ def pair_basic_data(
     def mate_rho(u):  # distance of the point u from the other gear's base tangent point
         return u + span if internal else span - u
 
+    def pinion_u(rho):  # the point u where the other gear's length of roll is rho
+        return rho - span if internal else span - rho
+
     active_tip = [forms[i][0] for i in range(2)]
     u_e = roll(active_tip[pi], rb[pi])  # pinion tip
-    u_a = (roll(active_tip[gi], rb[gi]) - span) if internal else (span - roll(active_tip[gi], rb[gi]))
+    u_a = pinion_u(roll(active_tip[gi], rb[gi]))  # tip of the other gear
+    past_involute: List[Optional[float]] = [None, None]
+    if limit_to_involute:
+        # 5.5.2: the involutes end at d_Ff, so contact cannot go past it.
+        start = roll(forms[pi][1], rb[pi])
+        end = pinion_u(roll(forms[gi][1], rb[gi]))
+        if start - u_a > 1e-9 * m:
+            past_involute[pi], u_a = float(start - u_a), start
+            active_tip[gi] = float(np.hypot(rb[gi], mate_rho(u_a)))
+        if u_e - end > 1e-9 * m:
+            past_involute[gi], u_e = float(u_e - end), end
+            active_tip[pi] = float(np.hypot(rb[pi], u_e))
     ratio = z[pi] / abs(z[gi])  # omega_other / omega_pinion
 
     def zeta_pinion(u):
@@ -440,7 +470,7 @@ def pair_basic_data(
     cos_beta_b = np.sqrt(1 - (np.sin(beta) * np.cos(np.deg2rad(given.pressure_angle_deg))) ** 2)
     mesh = MeshBasicData(
         working_pressure_angle_deg=float(np.rad2deg(alpha_w)),
-        path_of_contact=float(u_e - u_a),
+        path_of_contact=float(max(u_e - u_a, 0.0)),
         backlash_transverse=float(j_bt),
         backlash_normal=float(j_bt * cos_beta_b),
         backlash_circumferential=float(j_wt),
@@ -550,6 +580,7 @@ def pair_basic_data(
             root_form_diameter=2 * forms[i][1],
             active_tip_diameter=2 * active_tip[i],
             active_root_diameter=active_root[i],
+            mate_tip_past_involute=past_involute[i],
             tip_thickness=float(s_at),
             tip_thickness_normal=float(s_an),
             tip_clearance=float(tip_clearances[0] if i == 0 else tip_clearances[1]),

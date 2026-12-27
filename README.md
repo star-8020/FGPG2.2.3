@@ -491,7 +491,8 @@ conventions.
   `xi_Ta` (deg, at face I) towards the tip and `C_Tf` from `xi_Tf` towards the root (constant
   along the lines of contact, growing linearly with their roll angle to `C_Ta`/`C_Tf` at the
   corner of the usable flank that the last line reaches; the linear growth and where the amount
-  is given are FGPG's choice, as ISO describes the relief without numbers), and the twists `S_alpha =
+  is given are FGPG's choice; ISO 21771-1, Figure 44, calls the amounts at the corners `C_Ea` and
+  `C_Ef` and places the relief by diameter, length and facewidth), and the twists `S_alpha =
   C_H_alpha_I - C_H_alpha_II` and `S_beta = C_H_beta_Na - C_H_beta_Nf` (ISO leaves the sign of a
   twist open; FGPG's is set by these formulas). `left`/`right` are the flanks of ISO 21771-1,
   4.2.8.2 seen from the datum face; `both` gives both. The 2D section is not changed: these values

@@ -12,9 +12,9 @@ transverse section that is drawn, so they hold for spur and helical pairs.
 | Value | Symbol | Clause |
 |---|---|---|
 | Reference, base, tip, root, working pitch diameter | `d`, `d_b`, `d_a`, `d_f`, `d_w` | 4.6, 5.3.5 |
-| Generating profile shift (root circle follows it, see [Backlash `b`](inputs.md#backlash-b)) | `x_E` | 9.6 |
+| Generating profile shift (root circle follows it, see [Backlash `b`](inputs.md#backlash-b)) | `x_E` | 9.5 |
 | Tip and root form diameter (ends of the drawn involute) | `d_Fa`, `d_Ff` | 9.7 |
-| Active tip and root diameter, form over dimension | `d_Na`, `d_Nf`, `c_F = (d_Nf − d_Ff)/2` | 5.5.5, 5.5.6 |
+| Active tip and root diameter, form over dimension | `d_Na`, `d_Nf`, `c_F = (d_Nf − d_Ff)/2` | 5.5.2, 5.5.5 |
 | Tooth thickness on the tip circle (transverse; normal for helical) | `s_at`, `s_an` | 9.10 |
 | Tip clearance of each tip over the mating root circle | `c` | 5.3.8 |
 | Working transverse pressure angle, length of path of contact | `α_wt`, `g_α` | 5.3.4, 5.5.6 |
@@ -40,10 +40,17 @@ Notes:
 - `d_a` and `d_f` are the circles as drawn (after tip shortening, a fitted pointed tip or a
   mating-optimised root). For a ring gear the tip circle is the inner and the root circle the
   outer circle, and `c_F = (d_Ff − d_Nf)/2`.
-- The active tip diameter `d_Na` is taken as the tip form diameter `d_Fa`, where the tip round
-  starts. The contact cautions use the tip circle itself, so a caution can appear while `c_F` is
-  still positive. `g_α` divided by the transverse base pitch is the contact ratio over the drawn
-  flanks.
+- The active tip diameter `d_Na` is the tip form diameter `d_Fa`, where the tip round starts, as
+  long as the mate's involute reaches that far. Where it does not (an undercut pinion, for
+  example), the mate's `d_Ff` ends the contact (5.5.2): the mate gets `d_Nf = d_Ff` and `c_F = 0`,
+  `d_Na` is the diameter that touches there, and the output says how far the tip goes past the
+  involute along the line of action. Example: m 2.5, z 8 / 60, x = 0, b = 0.05 has `g_α` = 6.19 mm and
+  `d_Na2` = 151.06 mm (`d_Fa2` = 154.71 mm). The stress and load capacity estimates still use the
+  path from tip form circle to tip form circle.
+- The contact cautions use the tip circle itself, so a caution can appear while `c_F` is still
+  positive. `g_α` divided by the transverse base pitch is the contact ratio over the drawn flanks;
+  this is the transverse contact ratio of ISO 21771-1 (5.5.9), which counts the active diameters.
+  The nominal contact ratio, from tip circle to tip circle, is larger.
 - The backlash follows from the tooth thicknesses on the working pitch circles at the reported
   centre distance, so it is `j_bn = 2·b·m_n` (see [Backlash `b`](inputs.md#backlash-b)).
 - ISO 21771-1 leaves the minimum tip thickness to the material and heat treatment. FGPG adds a

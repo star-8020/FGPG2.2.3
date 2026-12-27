@@ -92,7 +92,8 @@ class TestGeometry(unittest.TestCase):
 
     def test_tip_thickness(self):
         # s_aK from the tooth thickness on the tip circle and the two involutes
-        # (ISO 21771-1, Formula 242).
+        # (ISO 21771-1, 9.10).  Formula 242 as printed in the 2024 edition does not
+        # give the thickness of the drawn tip; this is the derivation written out.
         for x in (0.0, 0.3):
             with self.subTest(x=x):
                 params = make_params(x1=x, tip_chamfer_height=0.2, tip_chamfer_angle_deg=35.0)

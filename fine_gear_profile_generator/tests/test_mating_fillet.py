@@ -121,7 +121,7 @@ class TestMatingFillet(unittest.TestCase):
         self.assertAlmostEqual(info.fillet_radius, 0.584, places=3)
         self.assertAlmostEqual(info.form_diameter, 17.014, places=3)
         self.assertAlmostEqual(info.strength, 2.71, places=2)
-        # Rack root cut 0.073 m deeper by the backlash infeed (ISO 21771-1 9.6).
+        # Rack root cut 0.073 m deeper by the backlash infeed (ISO 21771-1 9.5).
         self.assertAlmostEqual(info.rack_strength, 3.59, places=2)
         self.assertGreater(info.tip_clearance, self.params.mating_allowance)
 

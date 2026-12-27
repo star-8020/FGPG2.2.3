@@ -12145,7 +12145,7 @@
     10.1550119687
    ],
    "notes": [
-    "Gear 1: tip relief C_alpha_a = 0.0100 mm from d_Ca = 19.8000 mm (L_Ca = 0.4750 mm to d_Fa = 20.3100 mm), root relief C_alpha_f = 0.0080 mm from d_Cf = 17.6000 mm (L_Cf = 2.2529 mm to d_Ff = 16.9183 mm), linear along the line of action, transverse (ISO 21771-1, 8.3.2).",
+    "Gear 1: tip relief C_alpha_a = 0.0100 mm from d_C_alpha_a = 19.8000 mm (L_C_alpha_a = 0.4750 mm to d_Fa = 20.3100 mm), root relief C_alpha_f = 0.0080 mm from d_C_alpha_f = 17.6000 mm (L_C_alpha_f = 2.2529 mm to d_Ff = 16.9183 mm), linear along the line of action, transverse (ISO 21771-1, 8.3.2).",
     "Gear 1: profile slope C_H_alpha = -0.0050 mm (material off towards the root, linear from d_Ff = 16.9183 to d_Fa = 20.3100 mm, 8.3.3), profile crowning C_alpha = 0.0040 mm (parabolic from d = 17.8814 mm, C_alpha reached 2.7211 mm of roll away, 8.3.4); transverse, normal to the involute (ISO 21771-1)."
    ],
    "outline": [
@@ -12452,7 +12452,7 @@
    ],
    "notes": [
     "Gear 2: tip chamfer h_K = 0.1500 mm, tip form diameter d_Fa = 37.7000 mm, tip thickness s_aK = 0.6054 mm (transverse), chamfering base diameter d_bK = 29.4895 mm, tool form height h_FfP0 = 0.8131 mm (ISO 21771-1, 8.2.2).",
-    "Gear 2: root relief C_alpha_f = 0.0060 mm from d_Cf = 34.8000 mm (L_Cf = 1.4091 mm to d_Ff = 34.2486 mm), linear along the line of action, transverse (ISO 21771-1, 8.3.2).",
+    "Gear 2: root relief C_alpha_f = 0.0060 mm from d_C_alpha_f = 34.8000 mm (L_C_alpha_f = 1.4091 mm to d_Ff = 34.2486 mm), linear along the line of action, transverse (ISO 21771-1, 8.3.2).",
     "Gear 2: profile slope C_H_alpha = -0.0050 mm (material off towards the root, linear from d_Ff = 34.2486 to d_Fa = 37.7000 mm, 8.3.3); transverse, normal to the involute (ISO 21771-1)."
    ],
    "outline": [

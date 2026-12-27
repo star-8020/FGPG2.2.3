@@ -1,4 +1,4 @@
-"""A given centre distance a_w sets the profile shift of gear 2 (ISO 21771-1, 5.3.4)."""
+"""A given centre distance a_w sets the profile shift of gear 2 (ISO 21771-1, 5.4)."""
 
 from __future__ import annotations
 
@@ -46,7 +46,7 @@ class TestShiftSum(unittest.TestCase):
                 gear_math.shift_sum_for_center_distance(2.0, 18, z2, 20.0, a_d), 0.0, places=12)
 
     def test_inverse_of_the_operating_pressure_angle(self):
-        # Sum of shifts from a_w, then a_w from the shifts (5.3.4), back to the start.
+        # Sum of shifts from a_w, then a_w from the shifts (5.4), back to the start.
         for z1, z2, a_w in ((18, 36, 27.5), (12, 24, 17.6), (16, -24, 4.2), (20, -60, 19.3)):
             total = gear_math.shift_sum_for_center_distance(1.0, z1, z2, 20.0, a_w)
             alpha_w = gear_math.calculate_operating_pressure_angle(z1, z2, total, 0.0, 20.0)

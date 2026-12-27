@@ -152,7 +152,7 @@ def write_run_record(
         "files": files,
     }
     if result.analysis.driven_shift_from_center_distance is not None:
-        # The centre distance was given; x2 was derived from it (ISO 21771-1, 5.3.4).
+        # The centre distance was given; x2 was derived from it (ISO 21771-1, 5.4).
         record["results"]["x2_from_center_distance"] = result.analysis.driven_shift_from_center_distance
     if result.analysis.helix_angle_deg:
         section = result.section

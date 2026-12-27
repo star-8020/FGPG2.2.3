@@ -320,7 +320,7 @@ def run_headless_mode(
     print(f"Center distance : {abs(analysis.center_distance):.4f} mm{internal}")
     if analysis.driven_shift_from_center_distance is not None:
         print(f"Profile shift x2: {analysis.driven_shift_from_center_distance:.6f} "
-              f"(from the given centre distance; ISO 21771-1, 5.3.4)")
+              f"(from the given centre distance; ISO 21771-1, 5.4)")
     if params.tip_shortening:
         print(f"Tip shortening  : k = {analysis.tip_shortening:.4f} (x m), both tips")
     print(f"Mesh check      : {analysis.mesh_status}")
@@ -499,7 +499,7 @@ def main(argv: Optional[list[str]] = None) -> None:
                                  f'{rating.label} {rating.unit}.'.replace('%', '%%'))
     parser.add_argument('--center-distance', type=float,
                         help='Headless: given centre distance a_w [mm]; sets the profile shift of '
-                             'gear 2 (x2 is then not used). ISO 21771-1, 5.3.4.')
+                             'gear 2 (x2 is then not used). ISO 21771-1, 5.4.')
     for flag, key, what in (('--addendum-2', 'a2', 'addendum factor a'),
                             ('--dedendum-2', 'd2', 'dedendum factor d'),
                             ('--hob-edge-2', 'c2', 'hob edge radius factor c'),
@@ -538,10 +538,10 @@ def main(argv: Optional[list[str]] = None) -> None:
                             help=f'Headless: {what} of {gear}. ISO 21771-1, 8.2.2.')
     for flag, key, what in (('--tip-relief', 'tip_relief', 'tip relief C_alpha_a [mm]'),
                             ('--tip-relief-diameter', 'tip_relief_d',
-                             'tip relief start diameter d_Ca [mm]'),
+                             'tip relief start diameter d_C_alpha_a [mm]'),
                             ('--root-relief', 'root_relief', 'root relief C_alpha_f [mm]'),
                             ('--root-relief-diameter', 'root_relief_d',
-                             'root relief start diameter d_Cf [mm]')):
+                             'root relief start diameter d_C_alpha_f [mm]')):
         for suffix, gear in (('', 'gear 1'), ('-2', 'gear 2')):
             parser.add_argument(flag + suffix, dest=key + suffix[1:], type=float,
                                 help=f'Headless: {what} of {gear}. ISO 21771-1, 8.3.2.')

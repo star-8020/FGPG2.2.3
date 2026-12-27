@@ -131,7 +131,7 @@ class TestPair(unittest.TestCase):
                                       outline(same.gear1.profile))
 
     def test_allowance_raises_the_root(self):
-        # ISO 21771-1, 9.2.2 and 9.3: the hob roughs with q left on each flank, i.e.
+        # ISO 21771-1, 9.2.1, 9.3 and 9.5: the hob roughs with q left on each flank, i.e.
         # at a profile shift larger by q / (m_n sin(alpha_n)); only the root moves out.
         for beta in (0.0, 15.0):
             with self.subTest(beta=beta):
