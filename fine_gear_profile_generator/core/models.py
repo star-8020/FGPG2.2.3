@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from itertools import pairwise
-from typing import Dict, List, Optional, Tuple, Union
+from typing import Dict, List, Optional, Sequence, Tuple, Union
 
 import numpy as np
 
@@ -53,6 +53,9 @@ class ProfileSegment:
         start_tangent, end_tangent: Unit tangents in the direction of travel.
         reverse: Arc only: travel from ``end_angle`` to ``start_angle`` (clockwise).
         smooth: The curve is tangent-continuous (G1) with the previous one.
+        parameters: Spline only: the parameter of each vertex, for a curve that shares
+            its knots with the same curve of other sections
+            (:func:`.outline.with_common_parameters`); ``None``: chord length.
     """
 
     role: str
@@ -62,6 +65,7 @@ class ProfileSegment:
     end_tangent: Tuple[float, float]
     reverse: bool = False
     smooth: bool = False
+    parameters: Optional[Tuple[float, ...]] = None
 
     def points(self, arc_points: int = 24) -> np.ndarray:
         """The curve as an ``(n, 2)`` array in the direction of travel."""
@@ -82,6 +86,25 @@ class ProfileSegment:
     @property
     def end(self) -> np.ndarray:
         return self.points(2)[-1]
+
+
+class InfoNote(str):
+    """A note that only informs: a value, a result or a check that passed.
+
+    The ``notes`` lists of a run hold both kinds in the order they came up.  A plain ``str``
+    there is a warning, so a note whose kind nobody thought about is not played down."""
+
+
+def warning_notes(notes: Sequence[str]) -> List[str]:
+    """The warnings among ``notes``: everything that is not an :class:`InfoNote`."""
+
+    return [note for note in notes if not isinstance(note, InfoNote)]
+
+
+def labelled_notes(notes: Sequence[str]) -> List[Tuple[str, str]]:
+    """``[("Warning" or "Note", text)]`` in the order of ``notes``, for the reports."""
+
+    return [("Note" if isinstance(note, InfoNote) else "Warning", str(note)) for note in notes]
 
 
 @dataclass

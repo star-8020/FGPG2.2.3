@@ -20,8 +20,8 @@ from .. import cad
 from ..core import gear_core, inspection, model3d, segmentation
 from ..core.models import (DEFAULT_MATING_ALLOWANCE, FILLET_METHODS, HELIX_HANDS, RATING_FIELDS,
                            TOOL_ENTRIES, TOOL_MACHINES,
-                           GearPairParameters, GearSpec, SegmentationSettings, optional_float, parse_flag,
-                           parse_flank_lines)
+                           GearPairParameters, GearSpec, SegmentationSettings, labelled_notes,
+                           optional_float, parse_flag, parse_flank_lines)
 from ..io import dxf_exporter, image_exporter, step_exporter, toolpath_exporter
 from ..utils import config_manager, output_naming
 
@@ -1213,12 +1213,12 @@ class GearApp(tk.Tk):
                 self.vars[key].set("\n".join(gear_dims.summary_lines(label)) or f"{label}: --")
             warnings = ([f"Mesh: {w}" for w in analysis.mesh_warnings]
                         + [f"Contact: {w}" for w in analysis.contact_warnings]
-                        + [f"Assembly: {w}" for w in analysis.assembly_warnings]
-                        + [f"Gear 1: {n}" for n in gear1.notes] + [f"Gear 2: {n}" for n in gear2.notes]
-                        + [f"Gear 1: {n}" for n in result.basic.gear1.notes]
-                        + [f"Gear 2: {n}" for n in result.basic.gear2.notes]
-                        + [f"Gear 1 inspection: {n}" for n in dims[0].notes]
-                        + [f"Gear 2 inspection: {n}" for n in dims[1].notes])
+                        + [f"Assembly: {w}" for w in analysis.assembly_warnings])
+            for label, found in (("Gear 1", gear1.notes), ("Gear 2", gear2.notes),
+                                 ("Gear 1", result.basic.gear1.notes), ("Gear 2", result.basic.gear2.notes),
+                                 ("Gear 1 inspection", dims[0].notes), ("Gear 2 inspection", dims[1].notes)):
+                for kind, note in labelled_notes(found):
+                    (warnings if kind == "Warning" else notes).append(f"{label}: {note}")
             lines = [f"\u26a0 {w}" for w in warnings] + [f"\u2139 {n}" for n in notes]
             for label, data in (("Gear 1", result.basic.gear1), ("Gear 2", result.basic.gear2)):
                 lines += [f"\u2139 {label}: {line}"

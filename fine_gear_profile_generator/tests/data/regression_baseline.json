@@ -21,7 +21,8 @@
     "span_W_mm": 7.786555765788,
     "span_note": null,
     "span_teeth_k": 3,
-    "tooth_thickness_mm": 1.888673557371
+    "tooth_thickness_mm": 1.888673557371,
+    "warnings": []
    },
    "involute_radii": [
     6.435479508224,
@@ -288,7 +289,8 @@
     "span_W_mm": 10.73945022023,
     "span_note": null,
     "span_teeth_k": 4,
-    "tooth_thickness_mm": 1.79541202574
+    "tooth_thickness_mm": 1.79541202574,
+    "warnings": []
    },
    "involute_radii": [
     9.795630753496,
@@ -566,7 +568,8 @@
     "span_W_mm": 7.719236354239,
     "span_note": null,
     "span_teeth_k": 3,
-    "tooth_thickness_mm": 1.663175531878
+    "tooth_thickness_mm": 1.663175531878,
+    "warnings": []
    },
    "involute_radii": [
     8.459132577571,
@@ -851,7 +854,8 @@
     "span_W_mm": 10.78665944268,
     "span_note": null,
     "span_teeth_k": 4,
-    "tooth_thickness_mm": 1.517587438171
+    "tooth_thickness_mm": 1.517587438171,
+    "warnings": []
    },
    "involute_radii": [
     17.12431806903,
@@ -1222,7 +1226,8 @@
     "span_W_mm": 7.768102515095,
     "span_note": null,
     "span_teeth_k": 3,
-    "tooth_thickness_mm": 1.663175531878
+    "tooth_thickness_mm": 1.663175531878,
+    "warnings": []
    },
    "involute_radii": [
     8.959569853883,
@@ -1509,7 +1514,8 @@
     "span_W_mm": 13.83652319848,
     "span_note": null,
     "span_teeth_k": 5,
-    "tooth_thickness_mm": 1.517587438171
+    "tooth_thickness_mm": 1.517587438171,
+    "warnings": []
    },
    "involute_radii": [
     18.22518897018,
@@ -1814,7 +1820,8 @@
     "span_W_mm": 7.768102515095,
     "span_note": null,
     "span_teeth_k": 3,
-    "tooth_thickness_mm": 1.663175531878
+    "tooth_thickness_mm": 1.663175531878,
+    "warnings": []
    },
    "involute_radii": [
     8.959569853883,
@@ -2101,7 +2108,8 @@
     "span_W_mm": 13.83652319848,
     "span_note": null,
     "span_teeth_k": 5,
-    "tooth_thickness_mm": 1.517587438171
+    "tooth_thickness_mm": 1.517587438171,
+    "warnings": []
    },
    "involute_radii": [
     18.22518897018,
@@ -2388,9 +2396,7 @@
    "center_distance": -30.58030758718,
    "contact_ratio": 1.533665199467,
    "contact_ratio_drawn": 1.437892821806,
-   "contact_warnings": [
-    "The tip of gear 2 meets gear 1 at d = 28.7851, below the start of its drawn involute (d = 28.8248); that part of the path is not involute contact."
-   ],
+   "contact_warnings": [],
    "mesh_warnings": [],
    "tip_shortening": 0.0
   },
@@ -2421,7 +2427,8 @@
     "span_W_mm": 11.01594886385,
     "span_note": null,
     "span_teeth_k": 4,
-    "tooth_thickness_mm": 1.799934775589
+    "tooth_thickness_mm": 1.799934775589,
+    "warnings": []
    },
    "involute_radii": [
     14.41239968136,
@@ -2620,7 +2627,8 @@
     "span_W_mm": null,
     "span_note": "not applicable to an internal gear (the anvils cannot reach across the teeth); use the measurement between pins",
     "span_teeth_k": null,
-    "tooth_thickness_mm": 1.015506126698
+    "tooth_thickness_mm": 1.015506126698,
+    "warnings": []
    },
    "involute_radii": [
     44.96641375577,
@@ -3068,7 +3076,8 @@
     "span_W_mm": 7.768102515095,
     "span_note": null,
     "span_teeth_k": 3,
-    "tooth_thickness_mm": 1.663175531878
+    "tooth_thickness_mm": 1.663175531878,
+    "warnings": []
    },
    "involute_radii": [
     8.959569853883,
@@ -3355,7 +3364,8 @@
     "span_W_mm": 13.83652319848,
     "span_note": null,
     "span_teeth_k": 5,
-    "tooth_thickness_mm": 1.517587438171
+    "tooth_thickness_mm": 1.517587438171,
+    "warnings": []
    },
    "involute_radii": [
     18.22518897018,
@@ -3789,7 +3799,8 @@
     "span_W_mm": 7.768102515095,
     "span_note": null,
     "span_teeth_k": 3,
-    "tooth_thickness_mm": 1.663175531878
+    "tooth_thickness_mm": 1.663175531878,
+    "warnings": []
    },
    "involute_radii": [
     9.050710176828,
@@ -4001,7 +4012,8 @@
     "span_W_mm": 13.83652319848,
     "span_note": null,
     "span_teeth_k": 5,
-    "tooth_thickness_mm": 1.517587438171
+    "tooth_thickness_mm": 1.517587438171,
+    "warnings": []
    },
    "involute_radii": [
     18.46105362551,
@@ -4218,7 +4230,8 @@
     "span_W_mm": 7.768102515095,
     "span_note": null,
     "span_teeth_k": 3,
-    "tooth_thickness_mm": 1.663175531878
+    "tooth_thickness_mm": 1.663175531878,
+    "warnings": []
    },
    "involute_radii": [
     8.987608106722,
@@ -4505,7 +4518,8 @@
     "span_W_mm": 13.83652319848,
     "span_note": null,
     "span_teeth_k": 5,
-    "tooth_thickness_mm": 1.517587438171
+    "tooth_thickness_mm": 1.517587438171,
+    "warnings": []
    },
    "involute_radii": [
     18.28623094655,
@@ -4881,7 +4895,8 @@
     "span_W_mm": 10.93993483585,
     "span_note": null,
     "span_teeth_k": 4,
-    "tooth_thickness_mm": 1.799934775589
+    "tooth_thickness_mm": 1.799934775589,
+    "warnings": []
    },
    "involute_radii": [
     13.3798087016,
@@ -5166,7 +5181,8 @@
     "span_W_mm": null,
     "span_note": "not applicable to an internal gear (the anvils cannot reach across the teeth); use the measurement between pins",
     "span_teeth_k": null,
-    "tooth_thickness_mm": 1.015506126698
+    "tooth_thickness_mm": 1.015506126698,
+    "warnings": []
    },
    "involute_radii": [
     42.23993993238,
@@ -5537,7 +5553,8 @@
     "span_W_mm": 10.93993483585,
     "span_note": null,
     "span_teeth_k": 4,
-    "tooth_thickness_mm": 1.799934775589
+    "tooth_thickness_mm": 1.799934775589,
+    "warnings": []
    },
    "involute_radii": [
     13.3798087016,
@@ -5822,7 +5839,8 @@
     "span_W_mm": null,
     "span_note": "not applicable to an internal gear (the anvils cannot reach across the teeth); use the measurement between pins",
     "span_teeth_k": null,
-    "tooth_thickness_mm": 1.015506126698
+    "tooth_thickness_mm": 1.015506126698,
+    "warnings": []
    },
    "involute_radii": [
     42.23993993238,
@@ -6232,9 +6250,7 @@
    "center_distance": -13.1999522279,
    "contact_ratio": 1.659249123664,
    "contact_ratio_drawn": 1.446358339245,
-   "contact_warnings": [
-    "The tip of gear 2 meets gear 1 at d = 45.1062, below the start of its drawn involute (d = 45.1303); that part of the path is not involute contact."
-   ],
+   "contact_warnings": [],
    "mesh_warnings": [],
    "tip_shortening": 0.0
   },
@@ -6250,7 +6266,8 @@
     "span_W_mm": 13.95685735122,
     "span_note": null,
     "span_teeth_k": 2,
-    "tooth_thickness_mm": 4.712388980385
+    "tooth_thickness_mm": 4.712388980385,
+    "warnings": []
    },
    "involute_radii": [
     22.56512981743,
@@ -6551,7 +6568,8 @@
     "span_W_mm": null,
     "span_note": "not applicable to an internal gear (the anvils cannot reach across the teeth); use the measurement between pins",
     "span_teeth_k": null,
-    "tooth_thickness_mm": 3.585537135097
+    "tooth_thickness_mm": 3.585537135097,
+    "warnings": []
    },
    "involute_radii": [
     34.91595942336,
@@ -6816,9 +6834,7 @@
    "center_distance": -20.0,
    "contact_ratio": 1.949662300052,
    "contact_ratio_drawn": 1.671540469547,
-   "contact_warnings": [
-    "The tip of gear 2 reaches gear 1 past its base circle (d = 18.7939), below the start of its drawn involute (d = 18.7940); that part of the path is not involute contact."
-   ],
+   "contact_warnings": [],
    "mesh_warnings": [
     "Involute interference: the ring gear tip reaches below the pinion base circle (z1/z2 < 1 - tan(alpha_a2)/tan(alpha_w)). Reduce the ring addendum, use a negative ring profile shift or more pinion teeth. The nominal contact ratio assumes involute contact over the full tip-to-tip path and is too high; use the contact ratio over the drawn flanks."
    ],
@@ -6836,7 +6852,8 @@
     "span_W_mm": 7.610439375984,
     "span_note": null,
     "span_teeth_k": 3,
-    "tooth_thickness_mm": 1.517587438171
+    "tooth_thickness_mm": 1.517587438171,
+    "warnings": []
    },
    "involute_radii": [
     9.396979147606,
@@ -7152,7 +7169,8 @@
     "span_W_mm": null,
     "span_note": "not applicable to an internal gear (the anvils cannot reach across the teeth); use the measurement between pins",
     "span_teeth_k": null,
-    "tooth_thickness_mm": 1.517587438171
+    "tooth_thickness_mm": 1.517587438171,
+    "warnings": []
    },
    "involute_radii": [
     29.17890601085,
@@ -7414,9 +7432,7 @@
    "center_distance": -20.0,
    "contact_ratio": 1.949662300052,
    "contact_ratio_drawn": 1.671540469547,
-   "contact_warnings": [
-    "The tip of gear 2 reaches gear 1 past its base circle (d = 18.7939), below the start of its drawn involute (d = 18.8033); that part of the path is not involute contact."
-   ],
+   "contact_warnings": [],
    "mesh_warnings": [
     "Involute interference: the ring gear tip reaches below the pinion base circle (z1/z2 < 1 - tan(alpha_a2)/tan(alpha_w)). Reduce the ring addendum, use a negative ring profile shift or more pinion teeth. The nominal contact ratio assumes involute contact over the full tip-to-tip path and is too high; use the contact ratio over the drawn flanks."
    ],
@@ -7434,7 +7450,8 @@
     "span_W_mm": 7.610439375984,
     "span_note": null,
     "span_teeth_k": 3,
-    "tooth_thickness_mm": 1.517587438171
+    "tooth_thickness_mm": 1.517587438171,
+    "warnings": []
    },
    "involute_radii": [
     9.40165564241,
@@ -7719,7 +7736,8 @@
     "span_W_mm": null,
     "span_note": "not applicable to an internal gear (the anvils cannot reach across the teeth); use the measurement between pins",
     "span_teeth_k": null,
-    "tooth_thickness_mm": 1.517587438171
+    "tooth_thickness_mm": 1.517587438171,
+    "warnings": []
    },
    "involute_radii": [
     29.17890601085,
@@ -8087,7 +8105,8 @@
     "span_W_mm": 10.93993483585,
     "span_note": null,
     "span_teeth_k": 4,
-    "tooth_thickness_mm": 1.799934775589
+    "tooth_thickness_mm": 1.799934775589,
+    "warnings": []
    },
    "involute_radii": [
     13.3798087016,
@@ -8372,7 +8391,8 @@
     "span_W_mm": null,
     "span_note": "not applicable to an internal gear (the anvils cannot reach across the teeth); use the measurement between pins",
     "span_teeth_k": null,
-    "tooth_thickness_mm": 1.015506126698
+    "tooth_thickness_mm": 1.015506126698,
+    "warnings": []
    },
    "involute_radii": [
     42.23993993238,
@@ -8683,7 +8703,8 @@
     "span_W_mm": 7.719236354239,
     "span_note": null,
     "span_teeth_k": 3,
-    "tooth_thickness_mm": 1.663175531878
+    "tooth_thickness_mm": 1.663175531878,
+    "warnings": []
    },
    "involute_radii": [
     8.50697727526,
@@ -8893,7 +8914,8 @@
     "span_W_mm": 10.78665944268,
     "span_note": null,
     "span_teeth_k": 4,
-    "tooth_thickness_mm": 1.517587438171
+    "tooth_thickness_mm": 1.517587438171,
+    "warnings": []
    },
    "involute_radii": [
     17.32757663164,
@@ -9101,7 +9123,8 @@
     "span_W_mm": 4.630296862815,
     "span_note": null,
     "span_teeth_k": 2,
-    "tooth_thickness_mm": 1.517587438171
+    "tooth_thickness_mm": 1.517587438171,
+    "warnings": []
    },
    "involute_radii": [
     8.459456429307,
@@ -9417,7 +9440,8 @@
     "span_W_mm": 10.78665944268,
     "span_note": null,
     "span_teeth_k": 4,
-    "tooth_thickness_mm": 1.517587438171
+    "tooth_thickness_mm": 1.517587438171,
+    "warnings": []
    },
    "involute_radii": [
     17.30241651221,
@@ -9625,7 +9649,8 @@
     "span_W_mm": 7.815651461979,
     "span_note": null,
     "span_teeth_k": 3,
-    "tooth_thickness_mm": 1.735969578731
+    "tooth_thickness_mm": 1.735969578731,
+    "warnings": []
    },
    "involute_radii": [
     9.468197953063,
@@ -9923,7 +9948,8 @@
     "span_W_mm": 13.79481303492,
     "span_note": null,
     "span_teeth_k": 5,
-    "tooth_thickness_mm": 1.517587438171
+    "tooth_thickness_mm": 1.517587438171,
+    "warnings": []
    },
    "involute_radii": [
     19.31868935292,
@@ -10131,7 +10157,8 @@
     "span_W_mm": 7.719236354239,
     "span_note": null,
     "span_teeth_k": 3,
-    "tooth_thickness_mm": 1.663175531878
+    "tooth_thickness_mm": 1.663175531878,
+    "warnings": []
    },
    "involute_radii": [
     8.474267436985,
@@ -10416,7 +10443,8 @@
     "span_W_mm": 10.78665944268,
     "span_note": null,
     "span_teeth_k": 4,
-    "tooth_thickness_mm": 1.517587438171
+    "tooth_thickness_mm": 1.517587438171,
+    "warnings": []
    },
    "involute_radii": [
     17.18455168742,
@@ -10785,7 +10813,8 @@
     "span_W_mm": 7.719236354239,
     "span_note": null,
     "span_teeth_k": 3,
-    "tooth_thickness_mm": 1.663175531878
+    "tooth_thickness_mm": 1.663175531878,
+    "warnings": []
    },
    "involute_radii": [
     8.459132577571,
@@ -11070,7 +11099,8 @@
     "span_W_mm": 10.78665944268,
     "span_note": null,
     "span_teeth_k": 4,
-    "tooth_thickness_mm": 1.517587438171
+    "tooth_thickness_mm": 1.517587438171,
+    "warnings": []
    },
    "involute_radii": [
     17.12431806903,
@@ -11439,7 +11469,8 @@
     "span_W_mm": 7.719236354239,
     "span_note": null,
     "span_teeth_k": 3,
-    "tooth_thickness_mm": 1.663175531878
+    "tooth_thickness_mm": 1.663175531878,
+    "warnings": []
    },
    "involute_radii": [
     8.459132577571,
@@ -11724,7 +11755,8 @@
     "span_W_mm": 10.78665944268,
     "span_note": null,
     "span_teeth_k": 4,
-    "tooth_thickness_mm": 1.517587438171
+    "tooth_thickness_mm": 1.517587438171,
+    "warnings": []
    },
    "involute_radii": [
     17.12431806903,
@@ -12138,7 +12170,8 @@
     "span_W_mm": 7.715005502435,
     "span_note": null,
     "span_teeth_k": 3,
-    "tooth_thickness_mm": 1.663175531878
+    "tooth_thickness_mm": 1.663175531878,
+    "warnings": []
    },
    "involute_radii": [
     8.459132577571,
@@ -12444,7 +12477,8 @@
     "span_W_mm": 10.78151386,
     "span_note": null,
     "span_teeth_k": 4,
-    "tooth_thickness_mm": 1.517587438171
+    "tooth_thickness_mm": 1.517587438171,
+    "warnings": []
    },
    "involute_radii": [
     17.12431806903,
@@ -12809,7 +12843,7 @@
    "contact_ratio": 1.61750748914,
    "contact_ratio_drawn": 1.438445833659,
    "contact_warnings": [
-    "The tip of gear 2 meets gear 1 at d = 45.8711, below the start of its drawn involute (d = 46.2187); that part of the path is not involute contact."
+    "The tip of gear 2 (d_Fa = 99.7702) meets gear 1 at d = 45.9715, below the start of its drawn involute (d = 46.2187); that part of the path is not involute contact."
    ],
    "mesh_warnings": [],
    "tip_shortening": 0.0
@@ -12826,7 +12860,8 @@
     "span_W_mm": 15.60653918293,
     "span_note": null,
     "span_teeth_k": 3,
-    "tooth_thickness_mm": 3.326351063755
+    "tooth_thickness_mm": 3.326351063755,
+    "warnings": []
    },
    "involute_radii": [
     23.10934442886,
@@ -13130,7 +13165,8 @@
     "span_W_mm": 33.71797757063,
     "span_note": null,
     "span_teeth_k": 6,
-    "tooth_thickness_mm": 3.035174876342
+    "tooth_thickness_mm": 3.035174876342,
+    "warnings": []
    },
    "involute_radii": [
     46.62557867064,
@@ -13430,7 +13466,7 @@
    "contact_ratio": 1.568104454406,
    "contact_ratio_drawn": 0.6988826176761,
    "contact_warnings": [
-    "The tip of gear 2 reaches gear 1 past its base circle (d = 11.2763), below the start of its drawn involute (d = 11.4758); that part of the path is not involute contact.",
+    "The tip of gear 2 (d_Fa = 32.9027) reaches gear 1 past its base circle (d = 11.2763), below the start of its drawn involute (d = 11.4758); that part of the path is not involute contact.",
     "The contact ratio over the drawn involute flanks is 0.6989, below 1 (nominal 1.5681): the involute contact is not continuous. Reduce the undercut (positive profile shift on the small gear) or the tip rounds."
    ],
    "mesh_warnings": [],
@@ -13450,7 +13486,8 @@
     "span_W_mm": 4.204243482265,
     "span_note": null,
     "span_teeth_k": 2,
-    "tooth_thickness_mm": 1.153617203905
+    "tooth_thickness_mm": 1.153617203905,
+    "warnings": []
    },
    "involute_radii": [
     5.737897079619,
@@ -13751,7 +13788,8 @@
     "span_W_mm": 13.99677778287,
     "span_note": null,
     "span_teeth_k": 5,
-    "tooth_thickness_mm": 1.881557672437
+    "tooth_thickness_mm": 1.881557672437,
+    "warnings": []
    },
    "involute_radii": [
     14.43408238635,
@@ -14032,7 +14070,7 @@
    "contact_ratio": 1.499695887555,
    "contact_ratio_drawn": 0.8390230443622,
    "contact_warnings": [
-    "The tip of gear 2 reaches gear 1 past its base circle (d = 7.5175), below the start of its drawn involute (d = 7.6723); that part of the path is not involute contact.",
+    "The tip of gear 2 (d_Fa = 37.8897) reaches gear 1 past its base circle (d = 7.5175), below the start of its drawn involute (d = 7.6723); that part of the path is not involute contact.",
     "The contact ratio over the drawn involute flanks is 0.8390, below 1 (nominal 1.4997): the involute contact is not continuous. Reduce the undercut (positive profile shift on the small gear) or the tip rounds."
    ],
    "mesh_warnings": [],
@@ -14050,7 +14088,8 @@
     "span_W_mm": 1.538110033347,
     "span_note": null,
     "span_teeth_k": 1,
-    "tooth_thickness_mm": 1.517587438171
+    "tooth_thickness_mm": 1.517587438171,
+    "warnings": []
    },
    "involute_radii": [
     3.836148351152,
@@ -14351,7 +14390,8 @@
     "span_W_mm": 10.78665944268,
     "span_note": null,
     "span_teeth_k": 4,
-    "tooth_thickness_mm": 1.517587438171
+    "tooth_thickness_mm": 1.517587438171,
+    "warnings": []
    },
    "involute_radii": [
     17.12431806903,

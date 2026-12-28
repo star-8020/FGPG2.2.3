@@ -15,7 +15,7 @@ from typing import Dict, Iterable, Optional, Sequence, Union
 
 from ..core.bevel_blank import BevelGearPair, SpiralBevelPair
 from ..core.inspection import InspectionDimensions
-from ..core.models import RATING_FIELDS, GearPairParameters, GearPairResult
+from ..core.models import RATING_FIELDS, GearPairParameters, GearPairResult, warning_notes
 
 # Every file a run may write is <base name> + one of these.
 RESULT_EXTENSIONS = ('.png', '.dxf', '.json', '.txt', '.step', '_gear1.step', '_gear2.step', '_sections.dxf',
@@ -148,6 +148,9 @@ def write_run_record(
             "gear2_undercut": result.gear2.undercut_status,
             "gear1_notes": result.gear1.notes,
             "gear2_notes": result.gear2.notes,
+            # Those of the notes that point to a problem; the others only inform.
+            "gear1_warnings": warning_notes(result.gear1.notes),
+            "gear2_warnings": warning_notes(result.gear2.notes),
         },
         "files": files,
     }

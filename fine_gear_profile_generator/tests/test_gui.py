@@ -83,6 +83,15 @@ class TestGearAppGui(unittest.TestCase):
         self.app.run_calculation()
         self.assertEqual(self.errors, [])
         self.assertIn("end mill r_T = 0.7000 mm", self.app.warning_var.get())
+        lines = [line for line in self.app.warning_var.get().splitlines() if "end mill r_T" in line]
+        self.assertTrue(all(line.startswith("\u26a0") for line in lines), lines)
+        # An end mill that fits is information, not a warning (issue #118).
+        self.app.vars['mating_tool_radius'].set('0.3')
+        self.app.run_calculation()
+        lines = [line for line in self.app.warning_var.get().splitlines() if "end mill" in line]
+        self.assertTrue(any("fits the end mill r_T = 0.3000 mm" in line for line in lines), lines)
+        self.assertTrue(all(line.startswith("\u2139") for line in lines), lines)
+        self.app.vars['mating_tool_radius'].set('0.7')
         self.assertEqual(self.app._ui_values()['mating_tool_radius'], '0.7')
         self.app.vars['root_fillet_method'].set('rack_trochoid')
         self.app._toggle_shaper_widgets()

@@ -20,7 +20,7 @@ from typing import Optional
 from . import cad
 from .core import gear_core, inspection, model3d, segmentation
 from .core.models import (FILLET_METHODS, HELIX_HANDS, RATING_FIELDS, TOOL_ENTRIES, TOOL_MACHINES,
-                          ShaperCutterParameters)
+                          ShaperCutterParameters, labelled_notes)
 from .io import dxf_exporter, image_exporter, step_exporter, toolpath_exporter
 from .utils import config_manager, option_checks, output_naming
 
@@ -157,6 +157,7 @@ def run_headless_mode(
     dxf_reference: bool = False,
     dxf_sections: bool = False,
     step: bool = False,
+    step_tolerance: float = 0.0,
 ) -> int:
     """Generate a gear pair without a GUI (config.json defaults or a parameter file).
 
@@ -188,6 +189,8 @@ def run_headless_mode(
         step: Also write the solids as STEP files: ``<name>.step`` (both gears in
             mesh), ``<name>_gear1.step`` and ``<name>_gear2.step``.  Needs the
             optional CAD layer and the face width.
+        step_tolerance: 0 for the full model; otherwise lighter STEP files whose tooth
+            surfaces stay within this distance (mm) of it.
 
     Returns:
         Process exit code (0 on success).
@@ -229,6 +232,7 @@ def run_headless_mode(
             # dataclasses.replace re-runs __post_init__, so the value is validated.
             params = replace(params, shaper_cutter=replace(base, teeth=cutter_teeth))
         option_checks.check_cylindrical(params, overrides or {}, cutter_teeth)
+        step_exporter.check_tolerance(step_tolerance)
 
         working_dir = config_manager.resolve_working_directory(
             output_dir or config_manager.get_default_working_directory(config_data)
@@ -278,9 +282,10 @@ def run_headless_mode(
                 print(f"Wrote {sections_path}")
             else:
                 print("Note: --dxf-sections applies to helical gears only; no section file written.")
-        step_paths = []
+        step_paths, step_report = [], []
         if step:
-            step_paths = step_exporter.export_gear_pair_to_step(working_dir, params, result, base)
+            step_paths = step_exporter.export_gear_pair_to_step(working_dir, params, result, base,
+                                                                step_tolerance, step_report)
             outputs['step'] = [os.path.basename(path) for path in step_paths]
         tool_path_files = toolpath_exporter.export_tool_paths(working_dir, result, base)
         if tool_path_files:
@@ -334,8 +339,8 @@ def run_headless_mode(
     for label, data in (("Gear 1", result.basic.gear1), ("Gear 2", result.basic.gear2)):
         for line in data.lines(params.module, helical_pair):
             print(f"Basic data ({label}): {line}")
-        for note in data.notes:
-            print(f"Warning ({label}): {note}")
+        for kind, note in labelled_notes(data.notes):
+            print(f"{kind} ({label}): {note}")
     for line in result.basic.mesh.lines():
         print(f"Basic data (mesh): {line}")
     if result.contact is not None:
@@ -349,8 +354,8 @@ def run_headless_mode(
     print(f"Gear 1 undercut : {result.gear1.undercut_status}")
     print(f"Gear 2 undercut : {result.gear2.undercut_status}")
     for label, gear in (("Gear 1", result.gear1), ("Gear 2", result.gear2)):
-        for note in gear.notes:
-            print(f"Warning ({label}): {note}")
+        for kind, note in labelled_notes(gear.notes):
+            print(f"{kind} ({label}): {note}")
         if gear.fillet_info is not None:
             for line in gear.fillet_info.lines(params.module):
                 print(f"Fillet ({label}): {line}")
@@ -363,8 +368,10 @@ def run_headless_mode(
     for label, gear_dims in (("Gear 1", dims[0]), ("Gear 2", dims[1])):
         for line in gear_dims.summary_lines(label):
             print(line)
-        for note in gear_dims.notes:
-            print(f"Note ({label} inspection): {note}")
+        for kind, note in labelled_notes(gear_dims.notes):
+            print(f"{kind} ({label} inspection): {note}")
+    for line in step_report:
+        print(f"STEP accuracy   : {line}")
     print(f"Wrote {image_path}")
     print(f"Wrote {dxf_path}")
     for path in step_paths + tool_path_files:
@@ -378,7 +385,7 @@ def run_bevel_headless(args, given: dict) -> int:
 
     Uses ``--z1``, ``--z2``, ``--module`` (outer transverse module), ``--face-width``,
     ``--shaft-angle``, ``--pressure-angle``, ``--addendum``, ``--dedendum``,
-    ``--hob-edge`` (edge radius of the crown gear's tooth), ``--x1``, ``--x2``,
+    ``--hob-edge`` (edge radius of the crown gear's tooth), ``--backlash``, ``--x1``, ``--x2``,
     ``--bore``, ``--bore-2``, ``--bevel-tip-cone``, ``--dxf-reference``, ``--name`` and ``--output-dir``;
     writes ``<name>.txt``, ``<name>.dxf`` (axial section and developed back and pitch
     cones, see ``core/bevel_drawing.py``), ``<name>.png`` and, with ``--step``,
@@ -391,7 +398,7 @@ def run_bevel_headless(args, given: dict) -> int:
     (:func:`.utils.option_checks.given_options`): one that this pair would not use is an error.
     """
 
-    from .core.bevel_blank import BevelGearPair, SpiralBevelPair
+    from .core.bevel_blank import BevelGearPair, SpiralBevelPair, backlash_thickness
     from .io import bevel_exporter
 
     spiral = args.spiral_angle is not None
@@ -410,6 +417,8 @@ def run_bevel_headless(args, given: dict) -> int:
                   'addendum_factor': args.a, 'dedendum_factor': args.d, 'edge_radius_factor': args.c,
                   'profile_shift1': args.x1, 'profile_shift2': args.x2, 'tip_cone': args.bevel_tip_cone}
         values = {k: v for k, v in values.items() if v is not None}
+        if args.backlash is not None:
+            values.update(backlash_thickness(args.backlash, values.get('pressure_angle_deg')))
         if spiral:
             extra = {'hand': args.spiral_hand, 'cutter_radius': args.cutter_radius,
                      'lengthwise_crowning1': args.lengthwise_crowning1,
@@ -438,7 +447,8 @@ def run_bevel_headless(args, given: dict) -> int:
             reserved = (working_dir, base, '.txt')
         bores = (args.bore or 0.0, args.bore2 or 0.0)
         report, paths = bevel_exporter.write_bevel_pair(pair, working_dir, base, bores, step=args.step,
-                                                        dxf_reference=args.dxf_reference)
+                                                        dxf_reference=args.dxf_reference,
+                                                        step_tolerance=args.step_tolerance)
         print(report)
         for kind in ('txt', 'dxf', 'png'):
             print(f"Wrote {paths[kind]}")
@@ -455,7 +465,7 @@ def run_bevel_headless(args, given: dict) -> int:
 def main(argv: Optional[list[str]] = None) -> None:
     """Parse command-line arguments and execute the requested mode."""
 
-    parser = argparse.ArgumentParser(
+    parser = option_checks.OptionParser(
         description="A fine gear profile generator for spur, helical and internal gears."
     )
     parser.add_argument('--headless', action='store_true',
@@ -633,7 +643,10 @@ def main(argv: Optional[list[str]] = None) -> None:
                                  'added on the other side of the pitch cone (default 0).')
     parser.add_argument('--pressure-angle', type=float,
                         help='Headless: pressure angle alpha [deg] (normal for helical gears).')
-    parser.add_argument('--backlash', type=float, help='Headless: backlash factor b.')
+    parser.add_argument('--backlash', type=float,
+                        help='Headless: backlash factor b: each flank of both gears moves in by b m / 2 '
+                             'normal to itself (bevel gears: default 0; with the module at the heel, for '
+                             'spiral teeth the mean normal module).')
     for flag, key, what in (('--addendum', 'a', 'addendum factor a'),
                             ('--dedendum', 'd', 'dedendum factor d'),
                             ('--hob-edge', 'c', 'hob edge radius factor c'),
@@ -693,6 +706,11 @@ def main(argv: Optional[list[str]] = None) -> None:
                         help='Headless: also write the gear solids as STEP files (mm): <name>.step '
                              '(both gears in mesh), <name>_gear1.step and <name>_gear2.step. Needs '
                              'the optional 3D layer (pip install -e ".[cad]") and --face-width.')
+    parser.add_argument('--step-tolerance', type=float, default=0.0, metavar='MM',
+                        help='Headless, with --step: lighter STEP files, for display and assembly: the '
+                             'tooth surfaces stay within this distance [mm] of the full model, for '
+                             'example 0.001 (default 0: the full model). The distance reached is '
+                             'measured and reported.')
     parser.add_argument('--dxf-reference', action='store_true',
                         help='Headless: add a REFERENCE layer to the DXF with the operating pitch '
                              'circles, the gear centres and the line of centres (bevel gears: the '
@@ -712,6 +730,8 @@ def main(argv: Optional[list[str]] = None) -> None:
     args = parser.parse_args(argv)
 
     given = option_checks.given_options(parser, args)
+    if 'step_tolerance' in given and not args.step:
+        parser.error("--step-tolerance is for STEP files: give --step too.")
     if args.headless and args.bevel:
         sys.exit(run_bevel_headless(args, given))
     bevel_flags = option_checks.flags(given, option_checks.BEVEL_ONLY)
@@ -777,7 +797,7 @@ def main(argv: Optional[list[str]] = None) -> None:
         sys.exit(run_headless_mode(args.output_dir, args.fillet_method, args.cutter_teeth, args.name,
                                    (args.pin_diameter, args.pin_diameter_2), args.tip_shortening,
                                    args.params, overrides, args.dxf_reference, args.dxf_sections,
-                                   args.step))
+                                   args.step, args.step_tolerance))
 
     try:
         import tkinter as tk

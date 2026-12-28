@@ -54,7 +54,7 @@ class BevelOptionTests(unittest.TestCase):
         self.refused(BEVEL + ('--spiral-angle', '35', '--blade-groups', '3'), '--bevel-cutting face-hobbing')
 
     def test_cylindrical_options(self):
-        for args in (('--backlash', '0.1'), ('--helix-angle', '20'), ('--params', 'missing.json'),
+        for args in (('--helix-angle', '20'), ('--params', 'missing.json'),
                      ('--fillet-method', 'shaper_trochoid'), ('--tip-relief', '0.02'), ('--addendum-2', '0.8'),
                      ('--shape-tolerance', '0.001'), ('--no-tip-shortening',), ('--dxf-sections',)):
             self.refused(BEVEL + args, 'not used by a bevel gear pair')
@@ -109,6 +109,43 @@ class CylindricalOptionTests(unittest.TestCase):
             with self.subTest(args=args), tempfile.TemporaryDirectory() as tmp:
                 code, err, files = run(tmp, *args)
                 self.assertEqual((code, len(files)), (0, 3), err)
+
+
+class ParserErrorTests(unittest.TestCase):
+    """A wrong option gives its reason in a few lines, not the usage of all options (issue #122)."""
+
+    def error(self, *args):
+        with tempfile.TemporaryDirectory() as tmp:
+            code, err, files = run(tmp, *args)
+        self.assertEqual((code, files), (2, []))
+        self.assertLessEqual(len(err.splitlines()), 3)
+        self.assertNotIn('usage', err)
+        self.assertIn('--help', err.splitlines()[-1])
+        return err.splitlines()
+
+    def test_unknown_option(self):
+        lines = self.error('--wrong', '3')
+        self.assertTrue(lines[0].endswith('error: unrecognized arguments: --wrong 3'))
+        self.assertEqual(len(lines), 2)
+
+    def test_nearest_option(self):
+        self.assertIn('Did you mean --backlash', self.error('--baklash', '0.05')[1])
+        self.assertIn('Did you mean --modul', self.error('--modle=2')[1])
+
+    def test_wrong_value(self):
+        self.assertIn("argument --z1: invalid int value: 'many'", self.error('--z1', 'many')[0])
+        self.assertIn('argument --spiral-hand: invalid choice', self.error(*BEVEL, '--spiral-hand', 'up')[0])
+
+    def test_step_tolerance_needs_step(self):
+        self.assertIn('give --step too', self.error('--step-tolerance', '0.001')[0])
+        self.assertIn('give --step too', self.error(*BEVEL, '--step-tolerance', '0.001')[0])
+
+    def test_help_still_lists_the_options(self):
+        out = StringIO()
+        with redirect_stdout(out), self.assertRaises(SystemExit) as stop:
+            main.main(['--help'])
+        self.assertEqual(stop.exception.code, 0)
+        self.assertIn('--step-tolerance MM', out.getvalue())
 
 
 class BevelNameTests(unittest.TestCase):

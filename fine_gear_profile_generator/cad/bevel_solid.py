@@ -36,6 +36,7 @@ from . import require
 
 require()
 
+from OCP.BRepAdaptor import BRepAdaptor_Curve  # noqa: E402
 from OCP.BRepAlgoAPI import BRepAlgoAPI_Common  # noqa: E402
 from OCP.BRepBuilderAPI import (BRepBuilderAPI_MakeEdge, BRepBuilderAPI_MakeFace,  # noqa: E402
                                 BRepBuilderAPI_MakePolygon, BRepBuilderAPI_MakeWire,
@@ -50,12 +51,15 @@ from OCP.TopoDS import TopoDS, TopoDS_Shape, TopoDS_Wire  # noqa: E402
 
 from ..core import bevel  # noqa: E402
 from ..core.bevel_blank import GEARS, BevelBlank, BevelGearPair  # noqa: E402
+from . import accuracy  # noqa: E402
 from .solid import write_named_step  # noqa: E402
 
 # Points per root fillet and flank; the interpolated curves are within about
 # 1e-9 of the outline's size (a few nm on a 100 mm gear).
 FILLET_POINTS = 80
 FLANK_POINTS = 120
+# Lighter models for a STEP tolerance, as parts of these counts, coarsest first.
+LIGHTER = (0.08, 0.12, 0.18, 0.27, 0.4, 0.6, 1.0)
 # How far beyond the tip cone the blank's outer cone lies (rad).
 OUTER_MARGIN = math.radians(3.0)
 # A tip cone that does not run through the apex is cut by the blank's outer cone: the teeth
@@ -91,10 +95,48 @@ def _arc_edge(points: np.ndarray):
     return BRepBuilderAPI_MakeEdge(GC_MakeArcOfCircle(_pnt(a), _pnt(b), _pnt(c)).Value()).Edge()
 
 
-def outline_wire(section: bevel.BevelToothSection, height: float) -> TopoDS_Wire:
-    """All teeth cut by the plane ``z = height`` (central projection of the sphere outline)."""
+def _planar_curves(section: bevel.BevelToothSection, height: float, counts: Tuple[int, int]) -> List[np.ndarray]:
+    """The fillets and flanks of one tooth in the plane ``z = height``, with ``counts`` points each."""
 
-    outline = section.outline(land_count=3, fillet_count=FILLET_POINTS, flank_count=FLANK_POINTS)
+    return [pts * (height / pts[:, 2:3]) for role, _, pts in
+            section.outline(land_count=3, fillet_count=counts[0], flank_count=counts[1])
+            if role not in ("bottom_land", "top_land")]
+
+
+def outline_deviation(section: bevel.BevelToothSection, height: float, counts: Tuple[int, int],
+                      exact_curves: Optional[List[np.ndarray]] = None) -> float:
+    """Largest distance (mm) in the plane ``z = height`` between the fillets and flanks of one
+    tooth drawn with ``counts`` points and the exact ones."""
+
+    if exact_curves is None:
+        exact_curves = _planar_curves(section, height, (accuracy.EXACT_POINTS,) * 2)
+    worst = 0.0
+    for drawn, exact in zip(_planar_curves(section, height, counts), exact_curves, strict=True):
+        curve = BRepAdaptor_Curve(_spline_edge(drawn))
+        params = np.linspace(curve.FirstParameter(), curve.LastParameter(), 8 * len(drawn))
+        points = np.array([(q.X(), q.Y(), q.Z()) for q in (curve.Value(float(u)) for u in params)])
+        worst = max(worst, float(accuracy.polyline_distance(points, exact).max()))
+    return worst
+
+
+def counts_within(section: bevel.BevelToothSection, height: float, tolerance: float
+                  ) -> Tuple[Tuple[int, int], accuracy.StepAccuracy]:
+    """The fewest points per fillet and flank that stay within ``tolerance`` (mm) of the exact
+    curves in the plane ``z = height`` (the heel, where the teeth are largest)."""
+
+    ladder = [(round(part * FILLET_POINTS), round(part * FLANK_POINTS)) for part in LIGHTER]
+    exact = _planar_curves(section, height, (accuracy.EXACT_POINTS,) * 2)
+    level, found = accuracy.coarsest(PART_NAMES[section.blank.gear], tolerance, len(ladder),
+                                     lambda k: outline_deviation(section, height, ladder[k], exact))
+    return ladder[level], found
+
+
+def outline_wire(section: bevel.BevelToothSection, height: float,
+                 counts: Tuple[int, int] = (FILLET_POINTS, FLANK_POINTS)) -> TopoDS_Wire:
+    """All teeth cut by the plane ``z = height`` (central projection of the sphere outline),
+    with ``counts`` points per fillet and flank."""
+
+    outline = section.outline(land_count=3, fillet_count=counts[0], flank_count=counts[1])
     z = section.teeth
     builder = BRepBuilderAPI_MakeWire()
     for k in range(z):
@@ -183,8 +225,12 @@ def _above_the_tip(pair: BevelGearPair, gear: int, section: bevel.BevelToothSect
 
 
 def gear_solid(pair: BevelGearPair, gear: int, bore: float = 0.0,
-               section: Optional[bevel.BevelToothSection] = None) -> TopoDS_Shape:
-    """The solid of gear 1 or 2 in its own frame (apex at the origin, axis +z)."""
+               section: Optional[bevel.BevelToothSection] = None, tolerance: float = 0.0,
+               accuracies: Optional[List[accuracy.StepAccuracy]] = None) -> TopoDS_Shape:
+    """The solid of gear 1 or 2 in its own frame (apex at the origin, axis +z).
+
+    With a ``tolerance`` (mm) the model is lighter (:func:`counts_within`), and what it keeps
+    is added to ``accuracies``."""
 
     section = section if section is not None else bevel.tooth_section(pair, gear)
     b = section.blank
@@ -204,7 +250,12 @@ def gear_solid(pair: BevelGearPair, gear: int, bore: float = 0.0,
 
     heights = [z for _, z in profile]
     near, far = min(heights) * (1 - PLANE_MARGIN), max(heights) * (1 + PLANE_MARGIN)
-    first = outline_wire(section, near)
+    counts = (FILLET_POINTS, FLANK_POINTS)
+    if tolerance > 0:
+        counts, found = counts_within(section, far, tolerance)
+        if accuracies is not None:
+            accuracies.append(found)
+    first = outline_wire(section, near, counts)
     scale = gp_Trsf()
     scale.SetScale(gp_Pnt(0, 0, 0), far / near)
     second = TopoDS.Wire_s(BRepBuilderAPI_Transform(first, scale, True).Shape())
@@ -231,20 +282,24 @@ def placed_solid(pair: BevelGearPair, gear: int, solid: TopoDS_Shape, roll: floa
     return BRepBuilderAPI_Transform(solid, trsf, True).Shape()
 
 
-def pair_solids(pair: BevelGearPair, bores: Sequence[float] = (0.0, 0.0)) -> List[Tuple[int, TopoDS_Shape]]:
-    return [(gear, gear_solid(pair, gear, bores[gear - 1])) for gear in GEARS]
+def pair_solids(pair: BevelGearPair, bores: Sequence[float] = (0.0, 0.0), tolerance: float = 0.0,
+                accuracies: Optional[List[accuracy.StepAccuracy]] = None) -> List[Tuple[int, TopoDS_Shape]]:
+    return [(gear, gear_solid(pair, gear, bores[gear - 1], None, tolerance, accuracies)) for gear in GEARS]
 
 
 def write_steps(pair: BevelGearPair, output_dir: str, base_name: str,
-                bores: Sequence[float] = (0.0, 0.0)) -> List[str]:
+                bores: Sequence[float] = (0.0, 0.0), tolerance: float = 0.0,
+                accuracies: Optional[List[accuracy.StepAccuracy]] = None) -> List[str]:
     """Write ``<base>.step`` (both gears in mesh), ``<base>_gear1.step`` and
-    ``<base>_gear2.step`` (each in its own frame) and return their paths."""
+    ``<base>_gear2.step`` (each in its own frame) and return their paths (``tolerance`` and
+    ``accuracies`` as for :func:`gear_solid`)."""
 
-    solids = dict(pair_solids(pair, bores))
+    solids = dict(pair_solids(pair, bores, tolerance, accuracies))
+    full = not tolerance > 0
     paths = [write_named_step([(PART_NAMES[g], placed_solid(pair, g, solids[g])) for g in GEARS],
-                              os.path.join(output_dir, f"{base_name}.step"))]
+                              os.path.join(output_dir, f"{base_name}.step"), full)]
     for g in GEARS:
         paths.append(write_named_step([(PART_NAMES[g], solids[g])],
-                                      os.path.join(output_dir, f"{base_name}_gear{g}.step")))
+                                      os.path.join(output_dir, f"{base_name}_gear{g}.step"), full))
     return paths
 

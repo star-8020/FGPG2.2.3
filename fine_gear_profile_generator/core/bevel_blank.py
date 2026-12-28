@@ -43,7 +43,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass, field
-from typing import Optional, Tuple, Union
+from typing import Dict, Optional, Tuple, Union
 
 GEARS = (1, 2)
 # Tip cone of tapered teeth: through the apex (FGPG's default) or parallel to the mate's root cone.
@@ -675,6 +675,34 @@ def tip_clearances(pair: Union[BevelGearPair, SpiralBevelPair]) -> Tuple[float, 
         tilts = [b.tip_tilt for b in gears]
     values = [(depths[1 - i][1] - depths[i][0]) * math.cos(tilts[i] or 0.0) for i in (0, 1)]
     return values[0], values[1]
+
+
+def backlash_thickness(factor: float, pressure_angle_deg: Optional[float] = None) -> Dict[str, float]:
+    """The thickness modifications ``x_s`` of both gears for the backlash factor ``b``.
+
+    The definition of the cylindrical gears: each flank moves in by ``b m / 2`` along its
+    normal, so each tooth is ``b m / cos(alpha)`` thinner on the pitch cone, with the
+    module ``m`` at the heel or, for spiral teeth, the mean normal module (FGPG's choice)."""
+
+    if not factor >= 0:
+        raise ValueError(f"The backlash factor b must not be negative (got {factor:g}).")
+    alpha = BevelGearPair.pressure_angle_deg if pressure_angle_deg is None else pressure_angle_deg
+    x_s = -factor / math.cos(math.radians(alpha)) + 0.0
+    return {'thickness_modification1': x_s, 'thickness_modification2': x_s}
+
+
+def backlash_line(pair: Union[BevelGearPair, SpiralBevelPair]) -> str:
+    """The pair's backlash on the pitch cone, for the report."""
+
+    spiral = isinstance(pair, SpiralBevelPair)
+    module = pair.mean_normal_module if spiral else pair.module
+    backlash = -thickness_excess(pair)
+    if backlash <= 1e-9 * module:
+        return ("Backlash: none; both flanks touch when the pair meshes as drawn (--backlash on the command line "
+                "makes the teeth thinner)")
+    where = "at the mean point, in the normal section" if spiral else "at the heel, along the pitch circle"
+    return (f"Backlash: {backlash:.4f} mm on the pitch cone {where}; normal to the flanks "
+            f"{backlash * math.cos(math.radians(pair.pressure_angle_deg)):.4f} mm")
 
 
 def thickness_excess(pair: Union[BevelGearPair, SpiralBevelPair]) -> float:

@@ -22,6 +22,7 @@ from OCP.GC import GC_MakeArcOfCircle, GC_MakeCircle  # noqa: E402
 from OCP.GeomAPI import GeomAPI_Interpolate  # noqa: E402
 from OCP.gp import gp_Ax2, gp_Circ, gp_Dir, gp_Pnt, gp_Vec  # noqa: E402
 from OCP.TColgp import TColgp_HArray1OfPnt  # noqa: E402
+from OCP.TColStd import TColStd_HArray1OfReal  # noqa: E402
 from OCP.TopoDS import TopoDS, TopoDS_Edge, TopoDS_Face, TopoDS_Wire  # noqa: E402
 
 from ..core.models import Arc, ProfileSegment  # noqa: E402
@@ -57,6 +58,8 @@ def segment_edge(seg: ProfileSegment, z: float = 0.0) -> TopoDS_Edge:
         clockwise = (span < 0) != bool(seg.reverse)
         return TopoDS.Edge_s(edge.Reversed()) if clockwise else edge
     pts = seg.points()
+    if seg.parameters is not None:
+        return _spline_edge_at(seg, pts, z)
     keep = np.concatenate([[True], np.hypot(*np.diff(pts, axis=0).T) > INTERPOLATION_TOLERANCE])
     pts = pts[keep]
     if len(pts) < 2:
@@ -72,15 +75,39 @@ def segment_edge(seg: ProfileSegment, z: float = 0.0) -> TopoDS_Edge:
     return BRepBuilderAPI_MakeEdge(interp.Curve()).Edge()
 
 
-def loop_wire(loop: Sequence[ProfileSegment], z: float = 0.0) -> TopoDS_Wire:
-    """A closed chain as a wire."""
+def _spline_edge_at(seg: ProfileSegment, pts: np.ndarray, z: float) -> TopoDS_Edge:
+    """The spline of ``seg`` with its vertices at ``seg.parameters`` (shared with other sections)."""
+
+    array, params = TColgp_HArray1OfPnt(1, len(pts)), TColStd_HArray1OfReal(1, len(pts))
+    for i, (p, u) in enumerate(zip(pts, seg.parameters, strict=True), 1):
+        array.SetValue(i, _pnt(p, z))
+        params.SetValue(i, float(u))
+    interp = GeomAPI_Interpolate(array, params, False, INTERPOLATION_TOLERANCE)
+    # The end tangents are derivatives by the parameter: as long as the curve is fast there.
+    speed = np.hypot(*np.diff(pts, axis=0).T) / np.diff(seg.parameters)
+    interp.Load(gp_Vec(*(speed[0] * np.asarray(seg.start_tangent)), 0.0),
+                gp_Vec(*(speed[-1] * np.asarray(seg.end_tangent)), 0.0), False)
+    interp.Perform()
+    if not interp.IsDone():
+        raise ValueError(f"The {seg.role} curve could not be interpolated.")
+    return BRepBuilderAPI_MakeEdge(interp.Curve()).Edge()
+
+
+def chain_wire(chain: Sequence[ProfileSegment], z: float = 0.0) -> TopoDS_Wire:
+    """A chain of curves, open or closed, as a wire."""
 
     builder = BRepBuilderAPI_MakeWire()
-    for seg in loop:
+    for seg in chain:
         builder.Add(segment_edge(seg, z))
         if not builder.IsDone():
             raise ValueError(f"The outline does not join at the {seg.role} curve.")
-    wire = builder.Wire()
+    return builder.Wire()
+
+
+def loop_wire(loop: Sequence[ProfileSegment], z: float = 0.0) -> TopoDS_Wire:
+    """A closed chain as a wire."""
+
+    wire = chain_wire(loop, z)
     if not wire.Closed():
         raise ValueError("The outline is not closed.")
     return wire

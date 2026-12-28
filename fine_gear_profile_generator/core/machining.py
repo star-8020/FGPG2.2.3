@@ -23,7 +23,7 @@ from typing import List, Optional
 
 import numpy as np
 
-from .models import Arc, Spline
+from .models import Arc, InfoNote, Spline
 
 # Largest tilt of the tool axis from the radius, either way, in the transverse plane.
 TILT_LIMIT = np.deg2rad(60.0)
@@ -64,13 +64,15 @@ class ToolAccess:
                 return "the whole flank"
             return f"the flank from d = {d:.4f} mm up only"
 
-        out = [f"end mill access (transverse section, tool axis in it): ball r_T = "
+        # Only what the tool cannot reach, tilted or not, is a problem.
+        kind = InfoNote if self.tilted_reach_diameter <= self.root_diameter + 1e-6 else str
+        out = [kind(f"end mill access (transverse section, tool axis in it): ball r_T = "
                f"{self.tool_radius:.4f} mm, neck d_N = {self.neck_diameter:.4f} mm reaches "
                f"{reach(self.radial_reach_diameter)} with a radial axis and "
                f"{reach(self.tilted_reach_diameter)} with the axis tilted up to "
-               f"{np.rad2deg(TILT_LIMIT):.0f} deg",
-               f"largest neck for the whole flank: {self.radial_neck_max:.4f} mm radial, "
-               f"{self.tilted_neck_max:.4f} mm tilted"]
+               f"{np.rad2deg(TILT_LIMIT):.0f} deg"),
+               InfoNote(f"largest neck for the whole flank: {self.radial_neck_max:.4f} mm radial, "
+                        f"{self.tilted_neck_max:.4f} mm tilted")]
         if self.gouge:
             out.append("the ball is larger than a concave part of the space outline and would "
                        "cut into the tooth there")
@@ -263,11 +265,11 @@ class ToolPath:
     def lines(self) -> List[str]:
         steps = self.step_overs()
         largest = float(self.scallops.max()) if len(self.scallops) else 0.0
-        out = [f"end mill path: {self.passes} passes along the face width for a scallop of at "
-               f"most {self.scallop_limit:.4f} mm (largest {largest:.4f} mm)"]
+        out = [InfoNote(f"end mill path: {self.passes} passes along the face width for a scallop of at "
+                        f"most {self.scallop_limit:.4f} mm (largest {largest:.4f} mm)")]
         if len(steps):
-            out.append(f"step-over between passes {steps.min():.4f} to {steps.max():.4f} mm "
-                       "along the profile")
+            out.append(InfoNote(f"step-over between passes {steps.min():.4f} to {steps.max():.4f} mm "
+                                "along the profile"))
         return out
 
     def rows(self) -> List[List[float]]:

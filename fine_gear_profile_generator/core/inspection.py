@@ -51,7 +51,8 @@ from scipy.optimize import brentq, minimize_scalar
 
 from . import gear_math, geometry_generator, helical
 from .gear_core import resolve_center_distance
-from .models import GearPairParameters, GearPairResult, GearProfileGeometry, Spline
+from .models import (GearPairParameters, GearPairResult, GearProfileGeometry, InfoNote, Spline,
+                     warning_notes)
 
 
 INTERNAL_SPAN_NOTE = ("not applicable to an internal gear (the anvils cannot reach across "
@@ -409,6 +410,7 @@ class InspectionDimensions:
             "pin_measurement": None if self.pins is None else self.pins.kind,
             "pin_M_mm": self.pins.measurement if self.pins else None,
             "notes": list(self.notes),
+            "warnings": warning_notes(self.notes),
         }
         if self.limits is not None:
             values["thickness_limits"] = self.limits.to_dict()
@@ -526,7 +528,7 @@ def inspect_gear(
         section = helical.transverse_parameters(params)
         _, _, db, cos_bb = _helix(m, z, alpha_deg, helix)
         rb = db / 2
-        notes.append(HELICAL_NOTE if z > 0 else INTERNAL_HELICAL_NOTE)
+        notes.append(InfoNote(HELICAL_NOTE if z > 0 else INTERNAL_HELICAL_NOTE))
 
     thickness = tooth_thickness(m, z, alpha_deg, x, b)
     # A profile slope or crowning (ISO 21771-1, 8.3.3, 8.3.4) changes the whole
@@ -614,8 +616,8 @@ def inspect_gear(
             middle = diameter_at((roll_lo + roll_hi) / 2)
             dp = (ideal_ball_diameter(m, z, alpha_deg, x, b, helix, contact_diameter=middle)
                   if helix else ideal_pin_diameter(m, z, alpha_deg, x, b, contact_diameter=middle))
-            notes.append(f"The circle d + 2xm lies inside the base circle, so the pin is sized "
-                         f"to touch the middle of the involute flank (d = {middle:.4f}).")
+            notes.append(InfoNote(f"The circle d + 2xm lies inside the base circle, so the pin is sized "
+                                  f"to touch the middle of the involute flank (d = {middle:.4f})."))
         measurement = pin_measurement(m, z, alpha_deg, x, b, dp, helix)
         phi = pin_centre_angle(m, z, alpha_deg, x, b, dp, helix)
     except ValueError as exc:
@@ -686,9 +688,9 @@ def inspect_gear(
         if parts:
             how = ("measured on the modified flank" if exact else
                    "first order in the modification's slope")
-            notes.append("With the profile slope / crowning, "
-                         + " and ".join(parts) + " smaller than for the unmodified involute ("
-                         + how + ").")
+            notes.append(InfoNote("With the profile slope / crowning, "
+                                  + " and ".join(parts) + " smaller than for the unmodified involute ("
+                                  + how + ")."))
 
     return InspectionDimensions(teeth=z, tooth_thickness=thickness, span=span, pins=pins,
                                 notes=notes, limits=limits)

@@ -70,6 +70,7 @@ import numpy as np
 from scipy.spatial import cKDTree
 
 from .machining import TILT_LIMIT, ToolPath, _chain, outline_points
+from .models import InfoNote
 MACHINE_NAMES = {'3+1': '3+1 axes', '3+2': '3+2 axes', '4axis': 'simultaneous 4 axes',
                  '5axis': 'simultaneous 5 axes'}
 # Set-ups whose tool axis stands still during a pass, and those whose axis may leave the
@@ -491,9 +492,11 @@ class Access:
 
     # -- text --------------------------------------------------------------
 
+    def _whole(self, d: float) -> bool:
+        return (d >= self.root_diameter - 1e-6) if self.internal else (d <= self.root_diameter + 1e-6)
+
     def _reach(self, d: float) -> str:
-        whole = (d >= self.root_diameter - 1e-6) if self.internal else (d <= self.root_diameter + 1e-6)
-        if whole:
+        if self._whole(d):
             return "the whole flank"
         if self.internal:
             return f"the flank from the tip out to d = {d:.4f} mm only"
@@ -515,6 +518,9 @@ class Access:
         return f"the axis tilted up to {limit} in the transverse plane"
 
     def lines(self) -> List[str]:
+        """What was found; what keeps the tool from the tooth is a plain ``str`` (a warning),
+        the rest :class:`.models.InfoNote`."""
+
         s = self.setup
         out = []
         if s.entry == 'radial':
@@ -524,26 +530,30 @@ class Access:
                        f"{np.rad2deg(2 * self.sweep):.2f} deg under it over b = {s.face_width:.4f} mm)")
             elif self.helical and s.machine in FIXED_AXIS:
                 ref = "a radial axis (face width not given: one section checked)"
-            out.append(f"end mill access ({self._setup_text()}): ball r_T = {s.radius:.4f} mm, neck "
-                       f"d_N = {s.neck:.4f} mm reaches {self._reach(self.reference_reach_diameter)} "
-                       f"with {ref} and {self._reach(self.best_reach_diameter)} with {self._tilt_text()}")
+            kind = InfoNote if self._whole(self.best_reach_diameter) else str
+            out.append(kind(
+                f"end mill access ({self._setup_text()}): ball r_T = {s.radius:.4f} mm, neck "
+                f"d_N = {s.neck:.4f} mm reaches {self._reach(self.reference_reach_diameter)} "
+                f"with {ref} and {self._reach(self.best_reach_diameter)} with {self._tilt_text()}"))
             more = " (at least; wider was not checked)" if self.capped else ""
-            out.append(f"largest neck for the whole flank: {self.reference_neck_max:.4f} mm radial, "
-                       f"{self.best_neck_max:.4f} mm tilted{more}")
+            out.append(InfoNote(f"largest neck for the whole flank: {self.reference_neck_max:.4f} mm radial, "
+                                f"{self.best_neck_max:.4f} mm tilted{more}"))
             if self.holder_length is not None:
                 text = (f"holder d_H = {s.holder:.4f} mm clears the teeth with a neck length of at "
                         f"least {self.holder_length:.4f} mm from the ball centre")
+                kind = InfoNote
                 if s.length > 0:
                     if self.holder_reach_diameter is None:
                         text += f"; l_N = {s.length:.4f} mm is enough"
                     else:
+                        kind = str
                         text += (f"; with l_N = {s.length:.4f} mm the holder lets the tool reach "
                                  f"{self._reach(self.holder_reach_diameter)}")
-                out.append(text)
+                out.append(kind(text))
             if self.bore_room is not None:
-                out.append(f"inside the bore the neck, the holder and the angle head have "
-                           f"{self.bore_room:.4f} mm along the tool axis from the ball centre to "
-                           "the tip circle on the far side")
+                out.append(InfoNote(f"inside the bore the neck, the holder and the angle head have "
+                                    f"{self.bore_room:.4f} mm along the tool axis from the ball centre to "
+                                    "the tip circle on the far side"))
         else:
             b = s.face_width
             depth = self.axial_depth if self.axial_depth is not None else 0.0
@@ -560,19 +570,19 @@ class Access:
                 ref_text = ("the whole face width" if not np.isfinite(ref) else
                             ("no depth" if ref <= 0 else f"{ref:.4f} mm"))
                 line += f" (axis along the gear axis: {ref_text})"
-            out.append(line)
+            out.append(line if depth <= 0 or depth < b / 2 else InfoNote(line))
             if b > 0 and np.isfinite(depth):
                 if depth >= b:
-                    out.append(f"the face width b = {b:.4f} mm can be cut from one face")
+                    out.append(InfoNote(f"the face width b = {b:.4f} mm can be cut from one face"))
                 elif depth >= b / 2:
-                    out.append(f"the face width b = {b:.4f} mm can be cut from both faces, "
-                               f"{b / 2:.4f} mm from each")
+                    out.append(InfoNote(f"the face width b = {b:.4f} mm can be cut from both faces, "
+                                        f"{b / 2:.4f} mm from each"))
                 else:
                     out.append(f"the face width b = {b:.4f} mm cannot be cut from the faces with "
                                "this neck")
             if s.length > 0 and np.isfinite(depth) and s.holder <= 0:
-                out.append(f"a neck length l_N = {s.length:.4f} mm puts the holder above the face "
-                           f"for a ball centre down to {s.length * 1.0:.4f} mm below it")
+                out.append(InfoNote(f"a neck length l_N = {s.length:.4f} mm puts the holder above the face "
+                                    f"for a ball centre down to {s.length * 1.0:.4f} mm below it"))
         if self.gouge:
             out.append("the ball is larger than a concave part of the space and would cut into "
                        "the tooth there")
@@ -912,8 +922,8 @@ class ToolPath3D(ToolPath):
     def lines(self) -> List[str]:
         out = super().lines()
         if self.omega != 0:
-            out.append(f"each pass follows the helix of its ball centre (the section turns "
-                       f"{np.rad2deg(self.omega):.4f} deg per mm along the gear axis)")
+            out.append(InfoNote(f"each pass follows the helix of its ball centre (the section turns "
+                                f"{np.rad2deg(self.omega):.4f} deg per mm along the gear axis)"))
         return out
 
     def rows(self) -> List[List[float]]:
@@ -1133,10 +1143,10 @@ class LevelPath:
 
     def lines(self) -> List[str]:
         faces = "face I" if not len(self.depths_ii) else "both faces"
-        out = [f"end mill path (entry from the face): {self.passes} levels from {faces}, "
-               f"{self.step:.4f} mm apart along the gear axis, for a scallop of at most "
-               f"{self.scallop_limit:.4f} mm (largest {self.scallop:.4f} mm); "
-               f"{len(self.centres)} points per level"]
+        out = [InfoNote(f"end mill path (entry from the face): {self.passes} levels from {faces}, "
+                        f"{self.step:.4f} mm apart along the gear axis, for a scallop of at most "
+                        f"{self.scallop_limit:.4f} mm (largest {self.scallop:.4f} mm); "
+                        f"{len(self.centres)} points per level")]
         if self.uncut > 1e-9:
             out.append(f"the neck lets no level reach the middle {self.uncut:.4f} mm of the face width")
         return out

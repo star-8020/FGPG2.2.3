@@ -25,7 +25,7 @@ from . import mating_fillet as mating_fillet_generator
 from . import internal_mating_fillet as internal_mating_generator
 from . import tip_chamfer as tip_chamfer_generator
 from . import profile_relief as profile_relief_generator
-from .models import (Arc, GearPairParameters, ShaperCutterParameters)
+from .models import (Arc, GearPairParameters, InfoNote, ShaperCutterParameters)
 
 
 def involute_curve(
@@ -165,11 +165,12 @@ def resolve_tooth(params: GearPairParameters, gear_type: str) -> ResolvedTooth:
     allowance_raise = _allowance_raise(params, gear_type, gear_spec.teeth, method)
     if allowance_raise > 0:
         dedendum_calc -= allowance_raise
-        notes.append(f"{'Gear 1' if gear_type == 'driver' else 'Gear 2'}: machining allowance "
-                     f"q = {params.protuberance(gear_type)[2]:g} mm: the hob roughs at a profile "
-                     f"shift larger by q / (m_n sin(alpha_n)), so the root circle is "
-                     f"{2 * allowance_raise * params.module:.4f} mm larger in diameter than at "
-                     "the finishing position (ISO 21771-1, 9.3).")
+        notes.append(InfoNote(
+            f"{'Gear 1' if gear_type == 'driver' else 'Gear 2'}: machining allowance "
+            f"q = {params.protuberance(gear_type)[2]:g} mm: the hob roughs at a profile "
+            f"shift larger by q / (m_n sin(alpha_n)), so the root circle is "
+            f"{2 * allowance_raise * params.module:.4f} mm larger in diameter than at "
+            "the finishing position (ISO 21771-1, 9.3)."))
 
     if method == 'rack_trochoid' or (method != 'rack_trochoid' and gear_spec.teeth < 0):
         # For an internal gear this is the ring's tip round, which the rack
@@ -247,11 +248,11 @@ def _tip_chamfer(params: GearPairParameters, gear_type: str, given_teeth: int, t
             m * tooth_edge, m * shift)
     except ValueError as exc:
         raise ValueError(f"{label}: {exc}") from None
-    notes.append(
+    notes.append(InfoNote(
         f"{label}: tip chamfer h_K = {chamfer.height:.4f} mm, tip form diameter d_Fa = "
         f"{2 * chamfer.form_radius:.4f} mm, tip thickness s_aK = {chamfer.tip_thickness:.4f} mm "
         f"(transverse), chamfering base diameter d_bK = {2 * chamfer.base_radius:.4f} mm, tool "
-        f"form height h_FfP0 = {chamfer.tool_form_height:.4f} mm (ISO 21771-1, 8.2.2).")
+        f"form height h_FfP0 = {chamfer.tool_form_height:.4f} mm (ISO 21771-1, 8.2.2)."))
     return chamfer
 
 
@@ -318,8 +319,8 @@ def _profile_relief(tooth: ResolvedTooth, base_radius: float, roll_start: float,
         parts.append(f"root relief C_alpha_f = {root:.4f} mm from d_C_alpha_f = {d_cf:.4f} mm "
                      f"(L_C_alpha_f = {rho_cf - rho_ff:.4f} mm to d_Ff = {d_ff:.4f} mm)")
     if tip > 0 or root > 0:
-        notes.append(f"{label}: " + ", ".join(parts) + ", linear along the line of action, "
-                     "transverse (ISO 21771-1, 8.3.2).")
+        notes.append(InfoNote(f"{label}: " + ", ".join(parts) + ", linear along the line of action, "
+                              "transverse (ISO 21771-1, 8.3.2)."))
     parts = []
     if slope != 0:
         towards = "tip" if slope > 0 else "root"
@@ -330,8 +331,8 @@ def _profile_relief(tooth: ResolvedTooth, base_radius: float, roll_start: float,
         parts.append(f"profile crowning C_alpha = {crowning:.4f} mm (parabolic from d = "
                      f"{d_c:.4f} mm, C_alpha reached {half:.4f} mm of roll away, 8.3.4)")
     if parts:
-        notes.append(f"{label}: " + ", ".join(parts) + "; transverse, normal to the involute "
-                     "(ISO 21771-1).")
+        notes.append(InfoNote(f"{label}: " + ", ".join(parts) + "; transverse, normal to the involute "
+                              "(ISO 21771-1)."))
     return profile_relief_generator.ProfileRelief(
         base_radius=float(rb), start_angle=float(tooth.involute_start_angle),
         tip_amount=float(tip), tip_start=rho_ca, tip_end=rho_fa,
@@ -376,9 +377,9 @@ def _protuberance(params: GearPairParameters, gear_type: str, teeth: int, method
                      f"{FILLET_NAMES.get(method, method)}.")
         return 0.0, 0.0
     if pr - q <= 0:
-        notes.append(f"{label}: protuberance pr = machining allowance q, so no undercut is left "
-                     "after finishing; the plain hob fillet is drawn, cut at the roughing "
-                     "position (ISO 21771-1, 9.3).")
+        notes.append(InfoNote(f"{label}: protuberance pr = machining allowance q, so no undercut is left "
+                              "after finishing; the plain hob fillet is drawn, cut at the roughing "
+                              "position (ISO 21771-1, 9.3)."))
         return 0.0, 0.0
     # pr and q are in mm; the rack tool takes normal factors of m_n (the module of
     # transverse parameters is m_n / cos(beta)).

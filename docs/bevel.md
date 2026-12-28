@@ -88,6 +88,22 @@ mesh at one position): 0 mm³ at x = 0, 9.9 mm³ at 0.05, 43.9 mm³ at 0.125, 66
 at toe and heel over one pitch the flanks go into each other by up to 0.11, 0.29 and 0.39 mm, and at
 0.15 the tips go 0.15 mm below the root cone, as calculated. Spiral pairs behave the same.
 
+### Backlash
+
+By default the pair has no backlash: x_s2 = −x_s1, so with x2 = −x1 the tooth thicknesses fill the pitch
+and both flanks touch. `--backlash b` (headless) takes the same factor as for cylindrical gears: each
+flank of both gears moves in by b m / 2 along its normal, so every tooth is b m / cos α thinner on
+the pitch cone (x_s1 = x_s2 = −b / cos α, `backlash_thickness` in `core/bevel_blank.py`). m is the module
+at the heel for straight teeth, where the thickness and so the backlash shrink toward the apex, and the
+mean normal module m_mn at the mean point for spiral teeth (FGPG's choice; ISO 23509-1 not checked).
+The report's second line, after any warnings, gives the backlash on the pitch cone and normal to the flanks (2 b m), or
+says that there is none. 18/36, m 2, b 11, `--backlash 0.05`: 0.2128 mm at the heel, 0.2000 mm normal.
+From Python, `thickness_modification1` and `thickness_modification2` set the two gears apart. The GUI has no field for it yet.
+
+With backlash the working flanks still touch, and the tips then stand nearer the opposite root fillets:
+the tip check above looks at the teeth in that position (spiral 12/20, m 2, b 6, 35°: 0.0036 mm at
+b = 0.05, none up to 0.02).
+
 ## Frames
 
 - Generating frame: apex at the origin, the crown gear's pitch plane z = 0 with its axis +z,
@@ -118,7 +134,7 @@ The blank is FGPG's: a real gear's drawing sets its hub, faces and mounting dist
 python -m fine_gear_profile_generator.main --headless --bevel --z1 20 --z2 40 --module 3 --face-width 22 --bore 10 --step
 ```
 
-writes `<name>.txt` (blank data, undercut note), `<name>.step` (both gears in mesh: the common
+writes `<name>.txt` (blank data, backlash, undercut note), `<name>.step` (both gears in mesh: the common
 pitch plane is z = 0 with the pitch line along +x, gear 1 below, gear 2 above),
 `<name>_gear1.step` and `<name>_gear2.step` (apex at the origin, axis +z). A gear takes a few
 seconds to some tens of seconds, mostly in the boolean.
@@ -472,7 +488,9 @@ just on the land side of that place (a bottom land of 0.2 µm, exact), each part
 spaced sections, and each tooth face there is two faces. A boolean result without exactly one
 solid is an error.
 
-Accuracy: exact tooth points lie on the solid within 0.01 µm, and within 0.1 µm next to where an
+Accuracy: exact tooth points lie on the solid within 0.01 µm, except in the last few per cent of a root
+fillet next to the flank, where its spline has no end tangent (up to 0.2 µm for 18/36, m 2, b 11), and
+within 0.1 µm next to where an
 undercut ends along the face (the trim's crease moves fast there) or where the root fillets
 meet. Localised flanks (below) go through the same sections and are as accurate, except that
 profile crowning can make a pinion undercut toward the toe, with a sharper turn of the flank's
@@ -484,6 +502,12 @@ gear 2's boolean, and writes 13 MB and 33 MB.
 ```
 python -m fine_gear_profile_generator.main --headless --bevel --z1 12 --z2 20 --module 2 --face-width 6 --spiral-angle 35 --bore 4 --step
 ```
+
+With `--step-tolerance` the model is lighter (`LIGHTER` in `cad/spiral_bevel_solid.py`): fewer points and
+sections, the top lands as splines too (one exact arc makes the loft raise every surface to rational
+pieces of a higher degree) and the fillets with their end tangents. One tooth is measured
+against the exact one between the sections before the gear is built. 18/36, m 2, b 11, 35° with
+0.001 mm: 0.0005 and 0.0007 mm reached, 19.1 MB → 6.0 MB for the pair, in about half the time.
 
 Checks (`tests/test_spiral_bevel_solid.py`): valid solid with 7 faces per tooth plus front and
 back cones and faces and bore; exact flank and fillet points from toe to heel on the surface

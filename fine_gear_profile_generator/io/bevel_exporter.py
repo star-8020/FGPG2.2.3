@@ -147,15 +147,21 @@ def view_lines(rows: List[List[View]]) -> List[str]:
 
 
 def write_bevel_pair(pair: Pair, working_dir: str, base: str, bores: Sequence[float] = (0.0, 0.0),
-                     step: bool = False, dxf_reference: bool = False) -> Tuple[str, dict]:
+                     step: bool = False, dxf_reference: bool = False,
+                     step_tolerance: float = 0.0) -> Tuple[str, dict]:
     """Report (``<base>.txt``), drawing (``<base>.dxf``), preview (``<base>.png``) and, with
     ``step``, the solids (``<base>.step``, ``<base>_gear1.step``, ``<base>_gear2.step``).
+
+    ``step_tolerance`` (mm, 0 for the full model) makes the STEP files lighter; the report
+    then says how close they stay.
 
     Returns the report and the written paths by kind (``txt``, ``dxf``, ``png``, ``step``).
     """
 
     from ..core import bevel_report
+    from . import step_exporter
 
+    step_exporter.check_tolerance(step_tolerance)
     os.makedirs(working_dir, exist_ok=True)
     rows = bevel_drawing.views(pair, bores)
     report = bevel_report.pair_report(pair)
@@ -172,5 +178,10 @@ def write_bevel_pair(pair: Pair, working_dir: str, base: str, bores: Sequence[fl
             from ..cad import spiral_bevel_solid as solids
         else:
             from ..cad import bevel_solid as solids
-        paths['step'] = list(solids.write_steps(pair, working_dir, base, bores))
+        accuracies = []
+        paths['step'] = list(solids.write_steps(pair, working_dir, base, bores, step_tolerance, accuracies))
+        if accuracies:
+            report += "".join(f"\nSTEP accuracy: {found.line()}" for found in accuracies)
+            with open(paths['txt'], 'w', encoding='utf-8') as handle:
+                handle.write(report + "\n")
     return report, paths

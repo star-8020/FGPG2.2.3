@@ -1,6 +1,7 @@
 """Tests for narrow/pointed tooth tips, tip-round arcs and internal gear pairs."""
 
 import unittest
+from dataclasses import replace
 from itertools import pairwise
 
 import numpy as np
@@ -216,25 +217,42 @@ class TestDrawnFlankContact(unittest.TestCase):
         a = self.analysis(z1=18, x1=0.0, z2=-60, x2=0.0)
         self.assertAlmostEqual(a.contact_ratio, 1.9361, places=4)
         self.assertAlmostEqual(a.contact_ratio_drawn, 1.6597, places=4)
-        self.assertEqual(len(a.contact_warnings), 1)
-        self.assertIn("The tip of gear 2 reaches gear 1 past its base circle", a.contact_warnings[0])
-        self.assertIn("d = 16.9189", a.contact_warnings[0])  # pinion start of involute
+        # The ring's involute ends at its tip round, above the pinion's start of involute;
+        # that its tip circle reaches past the pinion's base circle is a mesh warning.
+        self.assertEqual(a.contact_warnings, [])
+        self.assertIn("Involute interference", a.mesh_warnings[0])
 
-    def test_internal_pair_in_either_order(self):
-        a = self.analysis(z1=18, x1=0.0, z2=-60, x2=0.0)
-        b = self.analysis(z1=-60, x1=0.0, z2=18, x2=0.0)
+    def test_undercut_internal_pinion_in_either_order(self):
+        a = self.analysis(z1=12, x1=0.0, z2=-60, x2=0.0)
+        b = self.analysis(z1=-60, x1=0.0, z2=12, x2=0.0)
         self.assertAlmostEqual(a.contact_ratio_drawn, b.contact_ratio_drawn, places=12)
-        self.assertIn("The tip of gear 1 reaches gear 2", b.contact_warnings[0])
+        self.assertIn("The tip of gear 2 (d_Fa = 58.3578) reaches gear 1 past its base circle", a.contact_warnings[0])
+        self.assertIn("The tip of gear 1 (d_Fa = 58.3578) reaches gear 2", b.contact_warnings[0])
 
-    def test_24_tooth_pinion_still_gets_a_caution(self):
-        # No involute interference, but the ring tip meets the pinion below its SOI.
-        # Without backlash: the tool infeed of b = 0.05 brings the SOI below the
-        # ring tip's path.
-        a = self.analysis(z1=24, x1=0.0, z2=-60, x2=0.0, backlash=0.0)
-        self.assertEqual(a.mesh_warnings, [])
-        self.assertAlmostEqual(a.contact_ratio, 1.9722, places=4)
-        self.assertAlmostEqual(a.contact_ratio_drawn, 1.6912, places=4)
-        self.assertIn("meets gear 1 at d = 22.5897", a.contact_warnings[0])
+    def test_ring_tip_round_is_no_contact(self):
+        # Issue #119: the caution took the ring's tip circle (92.0000: contact at d = 27.4846,
+        # below the start of the involute), the basic data the end of its involute.
+        result = gear_core.generate_gear_pair(replace(
+            _params(z1=15, x1=0.2, z2=-48, x2=0.0, method='mating_optimized'), module=2.0, pressure_angle_deg=25.0))
+        gear1, gear2 = result.basic.gear1, result.basic.gear2
+        self.assertAlmostEqual(gear2.tip_form_diameter, 92.5844, places=4)
+        self.assertAlmostEqual(gear1.active_root_diameter, 27.7950, places=4)
+        self.assertAlmostEqual(gear1.root_form_diameter, 27.6564, places=4)
+        self.assertEqual(result.analysis.contact_warnings, [])
+
+    def test_caution_and_basic_data_agree(self):
+        # A caution for a tip exactly where the basic data end the path of contact early.
+        warned = 0
+        for z1, x1, z2, x2 in ((8, 0.0, 30, 0.0), (12, 0.0, 24, 0.0), (12, 0.3, 24, 0.0), (18, 0.2, 36, 0.0),
+                               (12, 0.0, -40, 0.0), (18, 0.0, -60, -0.3), (24, 0.0, -60, 0.0)):
+            for backlash in (0.0, 0.05):
+                with self.subTest(z1=z1, x1=x1, z2=z2, backlash=backlash):
+                    result = gear_core.generate_gear_pair(_params(z1=z1, x1=x1, z2=z2, x2=x2, backlash=backlash))
+                    tips = [w for w in result.analysis.contact_warnings if w.startswith("The tip of")]
+                    past = [g for g in (result.basic.gear1, result.basic.gear2) if g.mate_tip_past_involute is not None]
+                    self.assertEqual(len(tips), len(past))
+                    warned += len(tips)
+        self.assertGreater(warned, 3)
 
     def test_undercut_external_pinion(self):
         a = self.analysis(z1=12, x1=0.0, z2=24, x2=0.0)
@@ -262,22 +280,21 @@ class TestDrawnFlankContact(unittest.TestCase):
                 self.assertLessEqual(a.contact_ratio_drawn, a.contact_ratio + 1e-12)
 
     def test_pinion_tip_beyond_the_ring_flank(self):
-        # Synthetic flank radii and a short ring tip (inner radius 29.5): with a
-        # short ring flank the pinion tip passes its end.
+        # Synthetic flank radii: with a short ring flank the pinion tip passes its end.
         eps_full, cautions = gear_math.drawn_flank_contact(
-            1, 18, -60, 0.0, 0.0, 20.0, (8.4578, 9.99), (29.5, 31.13), tip_radius2=29.5)
+            1, 18, -60, 0.0, 0.0, 20.0, (8.4578, 9.99), (29.5, 31.13))
         self.assertEqual(cautions, [])
         eps, cautions = gear_math.drawn_flank_contact(
-            1, 18, -60, 0.0, 0.0, 20.0, (8.4578, 9.99), (29.5, 30.5), tip_radius2=29.5)
+            1, 18, -60, 0.0, 0.0, 20.0, (8.4578, 9.99), (29.5, 30.5))
         self.assertLess(eps, eps_full)
         self.assertEqual(len(cautions), 1)
-        self.assertIn("The tip of gear 1 meets gear 2", cautions[0])
+        self.assertIn("The tip of gear 1 (d_Fa = 19.9800) meets gear 2", cautions[0])
         self.assertIn("beyond the end of its drawn involute (d = 61.0000)", cautions[0])
 
     def test_to_dict(self):
-        result = gear_core.generate_gear_pair(_params(z1=18, x1=0.0, z2=-60, x2=0.0))
+        result = gear_core.generate_gear_pair(_params(z1=12, x1=0.0, z2=24, x2=0.0))
         data = result.to_dict()['analysis']
-        self.assertAlmostEqual(data['contact_ratio_drawn'], 1.6597, places=4)
+        self.assertAlmostEqual(data['contact_ratio_drawn'], 1.1799, places=4)
         self.assertEqual(len(data['contact_warnings']), 1)
 
 

@@ -32,7 +32,7 @@ from typing import Dict, List, Optional, Tuple
 import numpy as np
 
 from . import gear_math, model3d
-from .models import GearPairParameters, StructuredToothProfile
+from .models import GearPairParameters, StructuredToothProfile, warning_notes
 
 # Rule-of-thumb lower limit of the tooth thickness at the tip, as a factor of
 # the normal module.  ISO 21771-1 (9.10) leaves the limit to the material, the
@@ -205,6 +205,7 @@ class GearBasicData:
             "shaper_cutter_outside_diameter_mm": self.shaper_cutter_outside_diameter,
             "lead_p_z_mm": self.lead,
             "notes": list(self.notes),
+            "warnings": warning_notes(self.notes),
         }
 
 
