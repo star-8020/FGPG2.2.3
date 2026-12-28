@@ -698,7 +698,7 @@ def backlash_line(pair: Union[BevelGearPair, SpiralBevelPair]) -> str:
     module = pair.mean_normal_module if spiral else pair.module
     backlash = -thickness_excess(pair)
     if backlash <= 1e-9 * module:
-        return ("Backlash: none; both flanks touch when the pair meshes as drawn (--backlash on the command line "
+        return ("Backlash: none; both flanks touch when the pair meshes as drawn (a backlash factor b "
                 "makes the teeth thinner)")
     where = "at the mean point, in the normal section" if spiral else "at the heel, along the pitch circle"
     return (f"Backlash: {backlash:.4f} mm on the pitch cone {where}; normal to the flanks "

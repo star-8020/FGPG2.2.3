@@ -91,14 +91,14 @@ at toe and heel over one pitch the flanks go into each other by up to 0.11, 0.29
 ### Backlash
 
 By default the pair has no backlash: x_s2 = −x_s1, so with x2 = −x1 the tooth thicknesses fill the pitch
-and both flanks touch. `--backlash b` (headless) takes the same factor as for cylindrical gears: each
+and both flanks touch. `--backlash b` (GUI: *Backlash Factor, b (bevel)* in frame 1.6, blank = none) takes the same factor as for cylindrical gears: each
 flank of both gears moves in by b m / 2 along its normal, so every tooth is b m / cos α thinner on
 the pitch cone (x_s1 = x_s2 = −b / cos α, `backlash_thickness` in `core/bevel_blank.py`). m is the module
 at the heel for straight teeth, where the thickness and so the backlash shrink toward the apex, and the
 mean normal module m_mn at the mean point for spiral teeth (FGPG's choice; ISO 23509-1 not checked).
 The report's second line, after any warnings, gives the backlash on the pitch cone and normal to the flanks (2 b m), or
 says that there is none. 18/36, m 2, b 11, `--backlash 0.05`: 0.2128 mm at the heel, 0.2000 mm normal.
-From Python, `thickness_modification1` and `thickness_modification2` set the two gears apart. The GUI has no field for it yet.
+From Python, `thickness_modification1` and `thickness_modification2` set the two gears apart.
 
 With backlash the working flanks still touch, and the tips then stand nearer the opposite root fillets:
 the tip check above looks at the teeth in that position (spiral 12/20, m 2, b 6, 35°: 0.0036 mm at
@@ -593,13 +593,13 @@ degree off β_m (35.019° for the 15/41, β_m 35° pair), since β_m is set on t
 
 **GUI.** Frame **1.6. Bevel Gear Pair**: with *Bevel gear pair* ticked, Run makes the bevel pair
 from m (outer transverse module m_et), z1, z2, α, x1, a, d, the face width and the bores of the
-frames above, and the frame's shaft angle, x2 (blank = −x1, as on the command line), edge radius
+frames above, and the frame's shaft angle, x2 (blank = −x1, as on the command line), backlash factor (blank = none), edge radius
 ρ_a0* (blank = 0.2), spiral angle (blank = straight bevel), spiral hand, cutter radius (blank =
 R_m), blade groups (face hobbing), tooth depth (spiral: uniform or tapered), tip cone (straight or tapered: through the apex or parallel
 to the mate's root cone), cutting (face milling or hobbing) and the folded contact localisation (lengthwise
 and profile crowning, bias, blade angle change; 0 = none). It writes `<name>.txt` (the report, as on
 the command line, with the list of drawing views), `.dxf`, `.png` (preview, shown), `.json`
-(inputs and files, loads back with Load) and, with *STEP 3D Solids*, the STEP files. The
+(inputs and files, loads back with Load) and, with *STEP 3D Solids*, the STEP files (lighter with a *STEP Tolerance*). The
 cylindrical outputs and inputs are unchanged.
 
 **Checks (`tests/test_bevel_drawing.py`).**

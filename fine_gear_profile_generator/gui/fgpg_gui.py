@@ -8,7 +8,7 @@ import subprocess
 import sys
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
-from typing import Dict, Optional
+from typing import Dict, List, Optional
 
 try:
     from PIL import Image, ImageTk
@@ -85,9 +85,11 @@ HERRINGBONE_FIELDS = [
 
 # Bevel gear pair (issue #45): with "bevel" on, Run makes a bevel pair from these and from
 # m (outer transverse module m_et), z1, z2, alpha, x1, a, d, the face width and the bores above.
+# The backlash has its own field: by default a bevel pair has none, the cylindrical pair has.
 BEVEL_FIELDS = [
     ("bevel_shaft_angle", "Shaft Angle, Sigma", "[deg] (blank = 90)"),
     ("bevel_x2", "Offset Factor, x2 (bevel)", "(blank = -x1)"),
+    ("bevel_backlash", "Backlash Factor, b (bevel)", "x m (blank or 0 = none)"),
     ("bevel_edge_radius", "Edge Radius, rho_a0*", "x m (blank = 0.2)"),
     ("bevel_spiral_angle", "Spiral Angle, beta_m", "[deg] (blank = straight bevel)"),
     ("bevel_cutter_radius", "Cutter Radius, r_c", "[mm] (blank = R_m)"),
@@ -688,7 +690,8 @@ class GearApp(tk.Tk):
                         variable=var, onvalue='on', offvalue='off').grid(
             row=0, column=0, columnspan=3, sticky="w", pady=2)
         ttk.Label(frame, text="Uses m (outer transverse module at the heel), z1, z2, alpha, x1, a, d, "
-                              "the face width and the bores of the frames above.",
+                              "the face width and the bores of the frames above; the backlash "
+                              "factor of frame 1 is not used.",
                   wraplength=320, foreground="gray25").grid(row=1, column=0, columnspan=3, sticky="w")
         for i, (key, label, unit) in enumerate(BEVEL_FIELDS, 2):
             self.create_entry(frame, i, key, label, self.defaults.get(key), unit)
@@ -721,7 +724,7 @@ class GearApp(tk.Tk):
     def _bevel_pair_from_ui(self):
         """The bevel pair of the inputs (``BevelGearPair``, or ``SpiralBevelPair`` with a spiral angle)."""
 
-        from ..core.bevel_blank import BevelGearPair, SpiralBevelPair
+        from ..core.bevel_blank import BevelGearPair, SpiralBevelPair, backlash_thickness
 
         def text(key: str) -> str:
             return self.vars[key].get().strip()
@@ -736,6 +739,9 @@ class GearApp(tk.Tk):
             profile_shift1=float(text('offset_factor_x')), profile_shift2=optional_float(text('bevel_x2')),
             tip_cone=text('bevel_tip_cone') or 'apex',
         )
+        backlash = _float_or(text('bevel_backlash'), 0.0)
+        if backlash:
+            values.update(backlash_thickness(backlash, values['pressure_angle_deg']))
         if not values['face_width'] > 0:
             raise ValueError("a bevel gear pair needs a face width (frame 1).")
         spiral = optional_float(text('bevel_spiral_angle'))
@@ -758,7 +764,7 @@ class GearApp(tk.Tk):
                                cutter_radius=optional_float(text('bevel_cutter_radius')), **values,
                                **localisation)
 
-    def _run_bevel(self) -> None:
+    def _run_bevel(self, step_tolerance: float = 0.0) -> None:
         """Run with the bevel pair on: report, drawing, preview and (on request) STEP."""
 
         from ..core.bevel_blank import SpiralBevelPair
@@ -789,7 +795,7 @@ class GearApp(tk.Tk):
         try:
             report, paths = bevel_exporter.write_bevel_pair(
                 pair, working_dir, base, bores, step=step,
-                dxf_reference=parse_flag(self.vars['dxf_reference'].get()))
+                dxf_reference=parse_flag(self.vars['dxf_reference'].get()), step_tolerance=step_tolerance)
         except Exception as exc:  # pragma: no cover - UI feedback
             messagebox.showerror("Calculation Error", f"An error occurred: {exc}")
             self.status_var.set(f"Run: Failed. {exc}")
@@ -860,6 +866,18 @@ class GearApp(tk.Tk):
             self.vars[key] = var
             ttk.Checkbutton(frame, text=text, variable=var, onvalue='on', offvalue='off').grid(
                 row=i, column=0, columnspan=3, sticky="w", pady=2)
+        default_val = self.defaults.get('step_tolerance')  # as the CLI's --step-tolerance
+        self.create_entry(frame, len(GRAPHIC_FIELDS) + len(options), 'step_tolerance', "STEP Tolerance",
+                          default_val, "[mm] (blank or 0 = full model)")
+
+    def _step_tolerance_from_ui(self) -> float:
+        """The STEP tolerance (mm); 0, the full model, for a blank field or without STEP output."""
+
+        if not parse_flag(self.vars['step_output'].get()):
+            return 0.0
+        tolerance = _float_or(self.vars['step_tolerance'].get(), 0.0)
+        step_exporter.check_tolerance(tolerance)
+        return tolerance
 
     def create_inspection_widgets(self, parent: ttk.Frame) -> None:
         """Pin diameters and the inspection dimensions (span W, over/between pins M)."""
@@ -1104,6 +1122,11 @@ class GearApp(tk.Tk):
         params = None if bevel else self._params_from_ui()
         if not bevel and not params:
             return
+        try:
+            step_tolerance = self._step_tolerance_from_ui()
+        except ValueError as error:
+            messagebox.showerror("Input Error", f"Invalid or missing input value: {error}")
+            return
         self.run_button.state(["disabled"])
         self.status_var.set("Calculating...")
         self.warning_var.set("")
@@ -1111,14 +1134,14 @@ class GearApp(tk.Tk):
         self.update_idletasks()
         try:
             if bevel:
-                self._run_bevel()
+                self._run_bevel(step_tolerance)
             else:
-                self._run(params)
+                self._run(params, step_tolerance)
         finally:
             self.configure(cursor="")
             self.run_button.state(["!disabled"])
 
-    def _run(self, params: GearPairParameters) -> None:
+    def _run(self, params: GearPairParameters, step_tolerance: float = 0.0) -> None:
         """Generate, export and show the pair for ``params``."""
 
         working_dir = self._working_dir()
@@ -1174,13 +1197,16 @@ class GearApp(tk.Tk):
                     outputs['dxf_sections'] = os.path.basename(sections_path)
                     saved += " _sections.dxf"
             if parse_flag(self.vars['step_output'].get()):
+                accuracy: List[str] = []
                 try:
-                    step_paths = step_exporter.export_gear_pair_to_step(working_dir, params, result, base)
+                    step_paths = step_exporter.export_gear_pair_to_step(working_dir, params, result, base,
+                                                                        step_tolerance, accuracy)
                 except (ImportError, ValueError) as error:
                     notes.append(f"STEP: no STEP file was written. {error}")
                 else:
                     outputs['step'] = [os.path.basename(path) for path in step_paths]
                     saved += " .step"
+                    notes += [f"STEP accuracy: {line}" for line in accuracy]
             tool_path_files = toolpath_exporter.export_tool_paths(working_dir, result, base)
             if tool_path_files:
                 outputs['tool_path'] = [os.path.basename(path) for path in tool_path_files]
