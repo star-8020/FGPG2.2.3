@@ -6,7 +6,13 @@ from itertools import pairwise
 
 import numpy as np
 
-from fine_gear_profile_generator.core import gear_core, gear_math, geometry_generator
+from fine_gear_profile_generator.core import (
+    gear_core,
+    gear_math,
+    geometry_generator,
+    internal_mating_fillet,
+    outline,
+)
 from fine_gear_profile_generator.core.models import (
     Arc,
     GearPairParameters,
@@ -193,6 +199,92 @@ class TestTipShortening(unittest.TestCase):
         self.assertFalse(GearPairParameters.from_dict(data).tip_shortening)
 
 
+class TestRingTipRound(unittest.TestCase):
+    """The tip round of a ring tooth: an arc tangent to the tip circle and the involute, as on an
+    external tooth (ISO 21771-1, Annex A.3.1), whatever cuts the ring's root (issue #130)."""
+
+    CASES = {
+        "spur": dict(z1=24, x1=0.0, z2=-60, x2=0.0),
+        "shifted": dict(z1=28, x1=0.4, z2=-85, x2=-0.6),
+        "no backlash": dict(z1=24, x1=0.0, z2=-60, x2=0.0, backlash=0.0),
+        "shaper": dict(z1=24, x1=0.0, z2=-60, x2=0.0, method="shaper_trochoid"),
+        "mating": dict(z1=24, x1=0.0, z2=-60, x2=0.0, method="mating_optimized"),
+        "helical": dict(z1=24, x1=0.0, z2=-60, x2=0.0, beta=20.0),
+    }
+
+    @staticmethod
+    def ring(e, beta=0.0, **kw):
+        params = replace(_params(**kw), module=2.0, helix_angle_deg=beta, tooth_edge_radius=e)
+        result = gear_core.generate_gear_pair(params)
+        alpha_t = np.arctan(np.tan(np.deg2rad(20.0)) / np.cos(np.deg2rad(beta)))
+        rb = np.cos(alpha_t) * 2.0 * abs(kw["z2"]) / 2 / np.cos(np.deg2rad(beta))
+        return result, float(rb)
+
+    def test_form_diameter_and_arc(self):
+        for name, case in self.CASES.items():
+            for e in (0.05, 0.1, 0.25):
+                with self.subTest(name, e=e):
+                    result, rb = self.ring(e, **case)
+                    basic, chain = result.basic.gear2, result.gear2.profile.segments
+                    rho, ra = 2.0 * e, basic.tip_diameter / 2
+                    # A.3.1: the arc's centre at r_a + rho, on the flank's normal.
+                    form = np.hypot(np.sqrt((ra + rho) ** 2 - rb ** 2) - rho, rb)
+                    self.assertAlmostEqual(basic.tip_form_diameter / 2, form, places=9)
+                    arcs = [s for s in chain if s.role == "tip_round"]
+                    self.assertEqual(len(arcs), 2)
+                    for arc in arcs:
+                        self.assertIsInstance(arc.curve, Arc)
+                        self.assertAlmostEqual(arc.curve.radius, rho, places=12)
+                        self.assertAlmostEqual(np.hypot(*arc.curve.center), ra + rho, places=9)
+                    # Tangent to the flanks and to the tip circle, the land between the two arcs.
+                    first = next(i for i, s in enumerate(chain) if s.role == "tip_round")
+                    self.assertEqual([s.role for s in chain[first:first + 3]], ["tip_round", "top_land", "tip_round"])
+                    self.assertTrue(all(s.smooth for s in chain[first:first + 4]))
+                    self.assertLess(outline.chain_gap(chain), 1e-9)
+
+    def test_sharp_tip_keeps_the_involute_up_to_the_tip_circle(self):
+        for name, case in self.CASES.items():
+            with self.subTest(name):
+                result, rb = self.ring(0.0, **case)
+                basic, chain = result.basic.gear2, result.gear2.profile.segments
+                self.assertAlmostEqual(basic.tip_form_diameter, basic.tip_diameter, places=9)
+                self.assertNotIn("tip_round", {s.role for s in chain})
+                self.assertLess(outline.chain_gap(chain), 1e-9)
+                flank = next(s for s in chain if s.role == "flank" and s.side == "right").points()
+                r = np.hypot(*flank.T)
+                roll = np.sqrt((r / rb) ** 2 - 1)
+                turn = np.arctan2(flank[:, 1], flank[:, 0]) - roll + np.arctan(roll)
+                self.assertLess(np.ptp(turn), 1e-9)  # one involute, from the tip circle on
+
+    def test_contact_ratio_follows(self):
+        # Without tip rounds the drawn flanks give the nominal contact ratio.
+        analysis = self.ring(0.0, **self.CASES["spur"])[0].analysis
+        self.assertAlmostEqual(analysis.contact_ratio_drawn, analysis.contact_ratio, places=9)
+
+    def test_largest_round_and_pointed_tooth(self):
+        result, _ = self.ring(0.6, **self.CASES["spur"])
+        self.assertTrue(any("e reduced from 0.6 to 0.5762" in n for n in result.gear2.notes))
+        chain = result.gear2.profile.segments
+        self.assertNotIn("top_land", {s.role for s in chain})  # the two rounds meet
+        self.assertLess(outline.chain_gap(chain), 1e-9)
+        with self.assertRaisesRegex(ValueError, "ring tooth would be pointed"):
+            gear_math.fit_ring_tip(60, 20.0, 2.0, 0.0, 3.0, 0.1)
+        # A tip circle inside the base circle has no involute there: the rack model's curve stays.
+        self.assertIsNone(gear_math.ring_tip_round(24, 20.0, 0.0, 0.0, 1.0, 0.1))
+        result = gear_core.generate_gear_pair(_params(z1=12, x1=0.0, z2=-24, x2=0.0))
+        self.assertEqual(result.analysis.mesh_status, "Interference")
+        tips = [s for s in result.gear2.profile.segments if s.role == "tip_round"]
+        self.assertTrue(tips and all(isinstance(s.curve, Spline) for s in tips))
+
+    def test_ring_outline_runs_along_the_tooth(self):
+        # The mating-optimised pinion fillet clears this outline of the ring.
+        params = replace(_params(**self.CASES["spur"]), module=2.0)
+        half = internal_mating_fillet.ring_outline_half(
+            gear_core.generate_gear_pair(params).gear2.profile.elements)
+        self.assertTrue(np.all(np.diff(np.arctan2(half[:, 1], half[:, 0])) > 0))
+        self.assertTrue(np.all(np.diff(np.hypot(*half.T)) > -1e-9))
+
+
 class TestDrawnFlankContact(unittest.TestCase):
     """Contact ratio over the involute flanks as drawn, and its cautions."""
 
@@ -216,18 +308,19 @@ class TestDrawnFlankContact(unittest.TestCase):
     def test_internal_pair_18_60(self):
         a = self.analysis(z1=18, x1=0.0, z2=-60, x2=0.0)
         self.assertAlmostEqual(a.contact_ratio, 1.9361, places=4)
-        self.assertAlmostEqual(a.contact_ratio_drawn, 1.6597, places=4)
-        # The ring's involute ends at its tip round, above the pinion's start of involute;
-        # that its tip circle reaches past the pinion's base circle is a mesh warning.
-        self.assertEqual(a.contact_warnings, [])
+        self.assertAlmostEqual(a.contact_ratio_drawn, 1.7115, places=4)
+        # The ring's involute, which ends at its tip round, meets the pinion just below the
+        # start of its involute; that the tip circle does too is a mesh warning.
+        self.assertEqual(len(a.contact_warnings), 1)
+        self.assertIn("d = 16.9145", a.contact_warnings[0])
         self.assertIn("Involute interference", a.mesh_warnings[0])
 
     def test_undercut_internal_pinion_in_either_order(self):
         a = self.analysis(z1=12, x1=0.0, z2=-60, x2=0.0)
         b = self.analysis(z1=-60, x1=0.0, z2=12, x2=0.0)
         self.assertAlmostEqual(a.contact_ratio_drawn, b.contact_ratio_drawn, places=12)
-        self.assertIn("The tip of gear 2 (d_Fa = 58.3578) reaches gear 1 past its base circle", a.contact_warnings[0])
-        self.assertIn("The tip of gear 1 (d_Fa = 58.3578) reaches gear 2", b.contact_warnings[0])
+        self.assertIn("The tip of gear 2 (d_Fa = 58.1507) reaches gear 1 past its base circle", a.contact_warnings[0])
+        self.assertIn("The tip of gear 1 (d_Fa = 58.1507) reaches gear 2", b.contact_warnings[0])
 
     def test_ring_tip_round_is_no_contact(self):
         # Issue #119: the caution took the ring's tip circle (92.0000: contact at d = 27.4846,
@@ -235,9 +328,9 @@ class TestDrawnFlankContact(unittest.TestCase):
         result = gear_core.generate_gear_pair(replace(
             _params(z1=15, x1=0.2, z2=-48, x2=0.0, method='mating_optimized'), module=2.0, pressure_angle_deg=25.0))
         gear1, gear2 = result.basic.gear1, result.basic.gear2
-        self.assertAlmostEqual(gear2.tip_form_diameter, 92.5844, places=4)
-        self.assertAlmostEqual(gear1.active_root_diameter, 27.7950, places=4)
-        self.assertAlmostEqual(gear1.root_form_diameter, 27.6564, places=4)
+        self.assertAlmostEqual(gear2.tip_form_diameter, 92.2661, places=4)
+        self.assertAlmostEqual(gear1.active_root_diameter, 27.6145, places=4)
+        self.assertAlmostEqual(gear1.root_form_diameter, 27.5163, places=4)
         self.assertEqual(result.analysis.contact_warnings, [])
 
     def test_caution_and_basic_data_agree(self):

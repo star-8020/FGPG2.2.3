@@ -202,7 +202,7 @@ def ring_outline_half(elements, samples_per_arc: int = 200) -> np.ndarray:
 
     ``elements`` are those of a :class:`~.models.StructuredToothProfile`: the
     elements of the +y side (root arc, fillet, flank, tip round, tip arc) are
-    taken in their order; arcs are sampled counter-clockwise from start to end.
+    taken in their order, each run head to tail (the ring's tip round is a clockwise arc).
     """
 
     from .models import Arc, Spline
@@ -220,8 +220,10 @@ def ring_outline_half(elements, samples_per_arc: int = 200) -> np.ndarray:
                 parts.append(v)
     if not parts:  # pragma: no cover - defensive
         raise ValueError("the ring outline is empty")
-    half = parts[0]
+    half = parts[0] if abs(parts[0][0, 1]) <= abs(parts[0][-1, 1]) else parts[0][::-1]
     for p in parts[1:]:
+        if np.hypot(*(p[-1] - half[-1])) < np.hypot(*(p[0] - half[-1])):
+            p = p[::-1]
         half = np.vstack([half, p[1:]])
     return half
 
