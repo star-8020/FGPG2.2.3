@@ -478,7 +478,7 @@ def _involute_roll_range(profile_geometry: GearProfileGeometry, params: GearPair
         # Undercut by a rack: the flank starts where the path of the rack's tip
         # round crosses the involute.  Taken from the calculation the geometry
         # generator uses, not read from the outline.
-        low = max(low, _rack_undercut_roll(params, tooth))
+        low = max(low, _rack_undercut_roll(params, tooth) if tooth.ring_tip is None else tooth.ring_tip[0])
     return low, float(max(rolls))
 
 

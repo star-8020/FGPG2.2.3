@@ -120,6 +120,11 @@ class ResolvedTooth:
     # (ISO 21771-1, 9.3), a factor of the module, already taken off ``dedendum``;
     # 0 without one.
     allowance_raise: float = 0.0
+    # Internal gear: roll (tan alpha) where the ring's tip round leaves the involute and the
+    # polar angle of the arc's centre (gear_math.ring_tip_round), its radius being
+    # ``hob_edge`` x m; None for an external gear and for a ring whose tip circle lies
+    # inside its base circle, which keeps the rack model's curve there.
+    ring_tip: Optional[Tuple[float, float]] = None
 
 
 def resolve_tooth(params: GearPairParameters, gear_type: str) -> ResolvedTooth:
@@ -172,9 +177,15 @@ def resolve_tooth(params: GearPairParameters, gear_type: str) -> ResolvedTooth:
             f"{2 * allowance_raise * params.module:.4f} mm larger in diameter than at "
             "the finishing position (ISO 21771-1, 9.3)."))
 
-    if method == 'rack_trochoid' or (method != 'rack_trochoid' and gear_spec.teeth < 0):
-        # For an internal gear this is the ring's tip round, which the rack
-        # model also draws when its root is shaper-cut or mating-optimised.
+    ring_tip = None
+    if gear_spec.teeth < 0:
+        # The ring's tip round: an arc of radius e tangent to the tip circle and the
+        # involute, as on an external tooth (ISO 21771-1, A.3.1), whatever cuts the root.
+        hob_edge_calc, ring_tip, tip_notes = gear_math.fit_ring_tip(
+            teeth_calc, params.pressure_angle_deg, shift_calc, backlash_calc, dedendum_calc, hob_edge_calc)
+        notes.extend(tip_notes)
+    if ring_tip is None and (method == 'rack_trochoid' or gear_spec.teeth < 0):
+        # (A ring whose tip circle lies inside its base circle: the rack model's tip.)
         # A rack tip round that does not fit makes the two root fillets cross
         # before the space centre line (issue #14): reduce it to a full round root.
         if params.transverse:
@@ -220,7 +231,7 @@ def resolve_tooth(params: GearPairParameters, gear_type: str) -> ResolvedTooth:
         involute_theta_end=involute_theta_end, edge_angle=edge_angle, pitch_angle=pitch_angle,
         alignment_angle=alignment_angle, protuberance=protuberance,
         protuberance_angle=protuberance_angle, chamfer=chamfer, relief=relief,
-        allowance_raise=allowance_raise,
+        allowance_raise=allowance_raise, ring_tip=ring_tip,
     )
 
 
@@ -490,7 +501,7 @@ def _ring_tooth(params: GearPairParameters, gear_type: str,
     from .geometry_generator import generate_tooth_profile  # drawing needs the set-up
     from .models import SegmentationSettings
 
-    # The ring tip is drawn by the rack model whatever the ring's own fillet method.
+    # The ring tip does not depend on the ring's own fillet method.
     if gear_type == 'driver':
         rack = replace(params, root_fillet_method='rack_trochoid',
                        driven_fillet_method=params.fillet_method_for('driven'))

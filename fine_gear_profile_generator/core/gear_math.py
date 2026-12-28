@@ -702,6 +702,68 @@ def fit_tooth_tip(
     return float(new_addendum), 0.0, notes
 
 
+def ring_tip_round(teeth: int, pressure_angle_deg: float, profile_shift: float, backlash_factor: float,
+                   dedendum_factor: float, tip_radius: float) -> Optional[Tuple[float, float]]:
+    """Tip round of a ring tooth: ``(roll, centre)`` of the arc of radius ``tip_radius`` tangent to
+    the ring's tip circle and its involute (ISO 21771-1, Annex A.3.1).
+
+    The other arguments are those of the ring's complement (:func:`handle_internal_gear_parameters`,
+    :func:`apply_tool_infeed`), lengths x m.  ``roll`` is ``tan(alpha)`` of the involute where the
+    arc leaves it, the ring's tip form circle, and ``centre`` the polar angle of the arc's centre
+    from the middle of the ring tooth: negative when the arcs of the two flanks overlap.  Without
+    a radius the involute ends at the tip circle.  ``None`` when the tip circle lies so far inside
+    the base circle that the arc meets no involute.
+    """
+
+    alpha = np.deg2rad(pressure_angle_deg)
+    z = float(teeth)
+    rb = z * np.cos(alpha) / 2
+    start = (alpha + np.pi / (2 * z) + backlash_factor / (z * np.cos(alpha))
+             - (1 + 2 * profile_shift / z) * np.tan(alpha))
+    r_centre = z / 2 + profile_shift - dedendum_factor + tip_radius
+    if r_centre <= rb:
+        return None
+    # The centre lies on the involute's normal, tip_radius beyond the flank.
+    unwound = np.sqrt((r_centre / rb) ** 2 - 1)
+    roll = unwound - tip_radius / rb
+    if roll < 0:
+        return None
+    return float(roll), float(start + roll - np.arctan(unwound))
+
+
+def fit_ring_tip(teeth: int, pressure_angle_deg: float, profile_shift: float, backlash_factor: float,
+                 dedendum_factor: float, tip_radius: float
+                 ) -> Tuple[float, Optional[Tuple[float, float]], List[str]]:
+    """The tip round of a ring tooth that fits: ``(tip_radius, (roll, centre), notes)``.
+
+    A round too large for the tooth tip is reduced until the two rounds meet in the middle of
+    the tooth, and a note says so.  The arguments are those of :func:`ring_tip_round`; its
+    ``None`` (a tip circle inside the base circle) is passed on.
+
+    Raises:
+        ValueError: If the two flanks meet before the tip circle (the tooth is pointed).
+    """
+
+    def fitted(radius):
+        return ring_tip_round(teeth, pressure_angle_deg, profile_shift, backlash_factor,
+                              dedendum_factor, radius)
+
+    found = fitted(tip_radius)
+    if found is None or found[1] >= 0:
+        return tip_radius, found, []
+    sharp = fitted(0.0)
+    if sharp is None:
+        return tip_radius, None, []
+    if sharp[1] < 0:
+        raise ValueError(
+            "The ring tooth would be pointed: its flanks meet before the tip circle. Reduce the "
+            "addendum a or the profile shift of the internal gear.")
+    limit = float(brentq(lambda r: fitted(r)[1], 0.0, tip_radius, xtol=1e-14))
+    return limit, (fitted(limit)[0], 0.0), [
+        f"Tip round too large for the ring tooth tip: e reduced from {tip_radius:g} to {limit:.4f} (x m), "
+        "the largest that fits."]
+
+
 def max_rack_tip_radius(pressure_angle_deg: float, backlash_factor: float,
                         dedendum_factor: float) -> float:
     """Largest tip radius (in module units) that fits on the tip of the rack.

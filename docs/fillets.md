@@ -123,7 +123,7 @@ above, with the internal mesh:
 3. **Protuberance** relief cuts into the ring involute above the root; the profile follows the
    tip round until it meets the involute again and the status is "Undercut (profile corrected)",
    as for an external gear.
-4. **Ring tip.** Only the root changes. The ring tip and its tip round are drawn as before.
+4. **Ring tip.** Only the root changes. The ring tip and its tip round are the same with every fillet method.
 5. **Cutter tip radius.** Unless the cutter spec gives one, it is the ring's hob edge radius `c`.
 
 The generation is checked for the interferences that limit internal gear shaping. They are shown
@@ -242,9 +242,9 @@ Internal pair (m = 1, z = 28/−85, x = 0.4098/−0.6678, b = 0.065, Δa = 0.05,
 
 | | Rack fillet | Mating-optimised |
 |---|---|---|
-| Pinion `Y_F·Y_S` | 3.32 | 2.49 (−25%) |
-| Pinion fillet | trochoid | full root radius ρ_f = 0.527 mm, d_Ff = 27.062 mm |
-| Pinion root diameter | 26.130 mm | 26.274 mm |
+| Pinion `Y_F·Y_S` | 3.31 | 2.49 (−25%) |
+| Pinion fillet | trochoid | full root radius ρ_f = 0.526 mm, d_Ff = 27.055 mm |
+| Pinion root diameter | 26.130 mm | 26.268 mm |
 | Ring fillet | trochoid | full root radius ρ_f = 0.497 mm, d_Ff = 88.065 mm |
 | Ring root diameter | 89.026 mm | 88.645 mm (shallower space) |
 
