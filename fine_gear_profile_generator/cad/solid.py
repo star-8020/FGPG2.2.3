@@ -13,7 +13,8 @@ over its face width.
   :func:`core.model3d.section_turn` for a helical gear.  A section is put at
   least every ``SECTION_TURN_STEP`` of turn, at least ``MIN_SECTIONS`` in a
   piece, and the face width is lofted in pieces between the kinks of the
-  modifications (the ends of the end reliefs).  The solid's sections lie within
+  modifications (the ends of the end reliefs, and where the start line of a triangular
+  end relief leaves the flank).  The solid's sections lie within
   about 0.01 um of the true ones.  The modified sections share the knots of their
   splines (:func:`core.outline.with_common_parameters`), which keeps the surfaces small.
 * A bore (external gear) or the rim (internal gear) is a loop of the same
@@ -71,6 +72,10 @@ SECTION_TURN_STEP = math.radians(5.0)
 MIN_SECTIONS = 5
 # Least number of sections over each side of a herringbone gear's rounded middle zone.
 ROUND_SECTIONS = 9
+# Least facewidth (mm) of a piece that ends at the start line of a triangular end relief.
+LEAST_PIECE = 0.01
+# Pieces narrower than this (x m_n) next to it are lofted through three sections.
+NARROW_PIECE = 0.2
 # Gap (mm) up to which the faces of a solid are sewn together.
 SEWING_TOLERANCE = 1e-6
 
@@ -113,11 +118,13 @@ def lighter_detail(level: int, tolerance: float, tip_radius: float) -> Detail:
                   turn_step=min(MAX_TURN_STEP, max(SECTION_TURN_STEP, step)), round_sections=round_sections)
 
 
-def section_pieces(params: GearPairParameters, gear_type: str, detail: Detail = FULL_DETAIL) -> List[np.ndarray]:
+def section_pieces(params: GearPairParameters, gear_type: str, detail: Detail = FULL_DETAIL,
+                   geometry=None) -> List[np.ndarray]:
     """Depths (mm from face I) of the sections a gear is lofted through, piece by piece.
 
     The face width is split where a flank line modification has a kink (the ends
-    of the end reliefs), and each piece is lofted on its own.  Only the two faces
+    of the end reliefs), and each piece is lofted on its own; a triangular end relief
+    needs the gear's ``geometry`` for that (:func:`model3d.triangular_breaks`).  Only the two faces
     for a spur gear without flank line modifications; otherwise enough sections
     that the turn between two of them is at most ``SECTION_TURN_STEP``, and at
     least ``MIN_SECTIONS`` in a piece.
@@ -130,6 +137,10 @@ def section_pieces(params: GearPairParameters, gear_type: str, detail: Detail = 
         return [np.array([0.0, width])]
     herringbone = model3d.herringbone_breaks(params, gear_type)
     edges = sorted(set([0.0] + model3d.modification_breaks(params, gear_type) + herringbone + [width]))
+    starts = [] if geometry is None else model3d.triangular_breaks(params, gear_type, geometry.profile)
+    for depth in starts:
+        if min(abs(depth - edge) for edge in edges) > LEAST_PIECE:
+            edges = sorted([*edges, depth])
     gap = (herringbone[0], herringbone[1]) if params.herringbone and params.herringbone_gap else None
     rounding = float(params.herringbone_round) if params.herringbone and not gap else 0.0
     middle = 0.5 * width
@@ -138,17 +149,19 @@ def section_pieces(params: GearPairParameters, gear_type: str, detail: Detail = 
         if gap is not None and abs(start - gap[0]) < 1e-12 and abs(end - gap[1]) < 1e-12:
             continue  # the gap: no teeth
         piece_turn = abs(float(np.diff(model3d.section_turn(params, gear_type, [start, end]))[0]))
-        count = max(MIN_SECTIONS, math.ceil(piece_turn / detail.turn_step) + 1)
+        # Three do in the narrow pieces where a start line of a triangular end relief leaves the flank.
+        least = 3 if starts and end - start < NARROW_PIECE * params.module else MIN_SECTIONS
+        count = max(least, math.ceil(piece_turn / detail.turn_step) + 1)
         if rounding and abs(start - middle) < rounding + 1e-12 and abs(end - middle) < rounding + 1e-12:
             count = max(count, detail.round_sections)
         pieces.append(np.linspace(start, end, count))
     return pieces
 
 
-def section_depths(params: GearPairParameters, gear_type: str) -> np.ndarray:
+def section_depths(params: GearPairParameters, gear_type: str, geometry=None) -> np.ndarray:
     """All the depths of :func:`section_pieces`, each once."""
 
-    pieces = section_pieces(params, gear_type)
+    pieces = section_pieces(params, gear_type, geometry=geometry)
     return np.concatenate([pieces[0]] + [p[1:] for p in pieces[1:]])
 
 
@@ -229,11 +242,11 @@ def _is_swept(pieces: Sequence[np.ndarray]) -> bool:
     return len(pieces) == 1 and len(pieces[0]) == 2
 
 
-def _loft_depths(params: GearPairParameters, gear_type: str, detail: Detail) -> List[np.ndarray]:
+def _loft_depths(params: GearPairParameters, gear_type: str, detail: Detail, geometry=None) -> List[np.ndarray]:
     """The depths of each loft of the gear: its pieces, for a rounded herringbone middle the
     two next to the middle plane as one."""
 
-    pieces = section_pieces(params, gear_type, detail)
+    pieces = section_pieces(params, gear_type, detail, geometry)
     if not (params.herringbone and params.herringbone_round and not params.herringbone_gap):
         return pieces
     middle = 0.5 * params.gear_face_width(gear_type)
@@ -245,7 +258,7 @@ def tooth_deviation(params: GearPairParameters, gear_type: str, geometry, detail
     """Largest distance found between one lofted tooth and the full model's sections (mm);
     see :mod:`.accuracy`."""
 
-    depths = _loft_depths(params, gear_type, detail)
+    depths = _loft_depths(params, gear_type, detail, geometry)
     teeth = abs(int(geometry.teeth))
     if _is_swept(depths):
         shape = model3d.section_outline(params, gear_type, geometry)
@@ -301,7 +314,7 @@ def gear_solid(params: GearPairParameters, gear_type: str, result: Optional[Gear
     geometry = result.gear2 if gear_type == "driven" else result.gear1
     if params.herringbone:
         return _herringbone_solid(params, gear_type, geometry, label, detail)
-    pieces = section_pieces(params, gear_type, detail)
+    pieces = section_pieces(params, gear_type, detail, geometry)
     width = float(pieces[-1][-1])
     if _is_swept(pieces):
         shape = model3d.section_outline(params, gear_type, geometry)
@@ -348,7 +361,7 @@ def _herringbone_solid(params: GearPairParameters, gear_type: str, geometry, lab
 
     width = params.gear_face_width(gear_type)
     middle = 0.5 * width
-    pieces = [p for p in section_pieces(params, gear_type, detail) if p[-1] <= middle + 1e-9]
+    pieces = [p for p in section_pieces(params, gear_type, detail, geometry) if p[-1] <= middle + 1e-9]
 
     def placed(shape, depth):
         return _moved(shape, float(model3d.section_turn(params, gear_type, depth)), middle - float(depth))

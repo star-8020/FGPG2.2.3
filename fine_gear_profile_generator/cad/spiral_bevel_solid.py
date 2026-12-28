@@ -267,10 +267,9 @@ def section_wire(gear: spiral_bevel.SpiralBevelGear, radius: float, detail: Deta
                  teeth: Optional[int] = None) -> TopoDS_Wire:
     """All teeth (or the first ``teeth``) on the sphere of ``radius`` about the apex, as one wire."""
 
-    # A lighter model takes the fillets' end tangents from points FINE times closer: with few
-    # points the ends, where the fillet meets the flank, would be farthest off without them.
-    fine = FINE if detail.splines_only else 1
-    outline = gear.section(radius).outline(land_count=detail.land, fillet_count=(detail.fillet - 1) * fine + 1,
+    # The fillets' end tangents come from points FINE times closer: without them the ends,
+    # where the fillet meets the flank, are farthest off (up to 0.6 um, issue #129).
+    outline = gear.section(radius).outline(land_count=detail.land, fillet_count=(detail.fillet - 1) * FINE + 1,
                                            flank_count=detail.flank)
     builder = BRepBuilderAPI_MakeWire()
     for k in range(gear.teeth if teeth is None else teeth):
@@ -281,8 +280,8 @@ def section_wire(gear: spiral_bevel.SpiralBevelGear, radius: float, detail: Deta
             # fillet, and the loft wants the same kind of curve on every sphere.
             if role == "top_land" and not detail.splines_only:
                 edge = _arc_edge(pts)
-            elif role == "root_fillet" and fine > 1:
-                edge = _uniform_spline_edge(pts[::fine], _end_derivatives(pts))
+            elif role == "root_fillet":
+                edge = _uniform_spline_edge(pts[::FINE], _end_derivatives(pts))
             else:
                 edge = _uniform_spline_edge(pts)
             builder.Add(edge)

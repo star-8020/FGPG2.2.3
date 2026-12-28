@@ -271,8 +271,8 @@ What follows the tolerance:
 |---|---|
 | DXF and STEP of spur, helical, herringbone and internal gears, every fillet method | yes, in the transverse section |
 | `--dxf-sections` (transverse, normal and axial section) | yes, each section on its own |
-| STEP with flank line modifications | yes for crowning, slope, end relief and twist; a triangular end relief or a topographical modification has a corner inside the flank, which its spline rounds by up to about 0.6 µm for 10 to 20 µm of modification |
-| STEP between the lofted sections | no: sections at fixed steps (about 0.01 µm, see `cad/solid.py`; next to the slanted kink of a triangular end relief of 10 µm up to about 1.3 µm) |
+| STEP with flank line modifications | yes for crowning, slope, end relief, triangular end relief (the flank is two splines that meet where it starts) and twist; a topographical modification has a corner inside the flank, which its spline rounds by up to about 0.6 µm for 10 to 20 µm of modification |
+| STEP between the lofted sections | no: sections at fixed steps (about 0.01 µm, see `cad/solid.py`; with a triangular end relief within 0.1 µm, measured up to 0.07 µm for 30 µm of relief) |
 | STEP with `--step-tolerance` | its own tolerance, on top of the shape tolerance |
 | End mill check and tool path | no: their own steps, on the tooth drawn with 1000 points |
 | Bevel gears | no: fixed counts, `--shape-tolerance` is refused. Their DXF splines are within about 0.05 µm; at the toe of an undercut pinion up to 0.4 µm at m = 10 |
@@ -529,8 +529,13 @@ conventions.
   space blends the two flanks' turns. The modifications of a flank add up (8.6). A line of
   contact is where the roll angle plus (or minus, as the involute unwinds) the section's helix
   turn is the same; `tests/test_model3d.py` checks that these are straight lines tangent to the
-  base cylinder. The kink where a triangular end relief starts runs slanted across the sections,
-  so the loft smooths it: near it the solid is within about 0.3 µm of the true flank. A
+  base cylinder. A triangular end relief starts with a corner along such a slanted line, which one
+  surface over the flank would round off by several µm between the sections (issue #127). So the
+  flank is two curves in every section, split at that line, and the face width is lofted in pieces
+  between the depths where the line leaves the flank (`model3d.triangular_breaks`). There a last strip of
+  `0.025·m_n` of the flank stays split so that every section has the same curves. The STEP file is
+  larger for it: module 2, 18 teeth, 16 mm, 30 µm of relief: 21 MB instead of 8 MB, 3.5 MB with
+  `--step-tolerance 0.0001`. A
   modification that changes along the profile (a twist, a topographical modification, a
   triangular end relief) turns the flank's tangent where it meets the fillet and the tip round
   (by about 1.2° at the fillet for `S_alpha` = 10 µm on a module 1, 18-tooth gear). The fillet
@@ -556,7 +561,8 @@ checks that.
   is its face I section swept along -z over its face width; otherwise the gear is lofted through
   its transverse sections, each the face I section with the flank line modifications of its depth
   (`model3d.modified_section`) and turned along the helix (a section at least every 5° of turn, at
-  least 5 sections in each piece of the face width between the ends of the end reliefs; the
+  least 5 sections in each piece of the face width between the ends of the end reliefs, or 3 in the
+  narrow pieces where a triangular end relief leaves the flank; the
   solid's sections lie within 0.01 µm of the true ones). Modified sections share the knots of their
   splines (`outline.with_common_parameters`): otherwise the loft puts the knots of every section into
   one surface. The bore or rim is a loop of the same section, so each gear is one
@@ -588,8 +594,8 @@ checks that.
 
 ## Known limitations
 
-- 3D model: near the start line of a triangular end relief the solid is within about 0.3 µm of the
-  true flank (elsewhere 0.01 µm).
+- 3D model: with a triangular end relief the solid is within 0.1 µm of the true flank, fillet and
+  tip round (elsewhere 0.01 µm).
 - `Y_F·Y_S` is an estimate for comparing fillets of one tooth and is not given for an internal
   gear. The ISO 6336 load capacity report built on it gives reference values only: its formulas
   are written without the standard at hand and wait for the checks in

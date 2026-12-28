@@ -2,11 +2,28 @@
 
 from __future__ import annotations
 
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from itertools import pairwise
-from typing import Dict, List, Optional, Sequence, Tuple, Union
+from typing import Dict, Iterator, List, Optional, Sequence, Tuple, Union
 
 import numpy as np
+
+_unchecked: ContextVar[bool] = ContextVar("unchecked", default=False)
+
+
+@contextmanager
+def unchecked_parameters() -> Iterator[None]:
+    """Inside this block :class:`GearPairParameters` are not checked, so that values of several
+    sources can be put together one after the other (a file's values may fit only with those of
+    the command line, issue #128).  ``dataclasses.replace(params)`` after it checks the result."""
+
+    token = _unchecked.set(True)
+    try:
+        yield
+    finally:
+        _unchecked.reset(token)
 
 
 @dataclass
@@ -1036,8 +1053,10 @@ class GearPairParameters:
     transverse: bool = False
 
     def __post_init__(self) -> None:
-        """Validate scalar configuration values."""
+        """Validate scalar configuration values (not inside :func:`unchecked_parameters`)."""
 
+        if _unchecked.get():
+            return
         if self.module <= 0:
             raise ValueError("Module must be positive.")
         if not 0 < self.pressure_angle_deg < 90:

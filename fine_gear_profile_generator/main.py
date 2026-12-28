@@ -20,7 +20,7 @@ from typing import Optional
 from . import cad
 from .core import gear_core, inspection, model3d, segmentation
 from .core.models import (FILLET_METHODS, HELIX_HANDS, RATING_FIELDS, TOOL_ENTRIES, TOOL_MACHINES,
-                          ShaperCutterParameters, labelled_notes)
+                          ShaperCutterParameters, labelled_notes, unchecked_parameters)
 from .io import dxf_exporter, image_exporter, step_exporter, toolpath_exporter
 from .utils import config_manager, option_checks, output_naming
 
@@ -215,22 +215,24 @@ def run_headless_mode(
                 given if given is not None else from_file
                 for given, from_file in zip(pin_diameters, file_pins, strict=True)
             )
-        params = config_manager.get_default_gear_pair_parameters(config_data)
-        if fillet_method is not None:
-            params = replace(params, root_fillet_method=fillet_method)
-        if (overrides or {}).get('fillet_method_2') is not None:
-            params = replace(params, driven_fillet_method=overrides['fillet_method_2'])
-        if params.shaper_cutter is None and 'shaper_trochoid' in (
-                params.fillet_method_for('driver'), params.fillet_method_for('driven')):
-            params = replace(params, shaper_cutter=config_manager.build_shaper_cutter_parameters(
-                config_manager.get_shaper_defaults(config_data)))
-        params = _apply_overrides(params, overrides or {})
-        if tip_shortening is not None:
-            params = replace(params, tip_shortening=tip_shortening)
-        if cutter_teeth is not None:
-            base = params.shaper_cutter or ShaperCutterParameters()
-            # dataclasses.replace re-runs __post_init__, so the value is validated.
-            params = replace(params, shaper_cutter=replace(base, teeth=cutter_teeth))
+        # The values of the file and of the command line are checked together (issue #128).
+        with unchecked_parameters():
+            params = config_manager.get_default_gear_pair_parameters(config_data)
+            if fillet_method is not None:
+                params = replace(params, root_fillet_method=fillet_method)
+            if (overrides or {}).get('fillet_method_2') is not None:
+                params = replace(params, driven_fillet_method=overrides['fillet_method_2'])
+            if params.shaper_cutter is None and 'shaper_trochoid' in (
+                    params.fillet_method_for('driver'), params.fillet_method_for('driven')):
+                params = replace(params, shaper_cutter=config_manager.build_shaper_cutter_parameters(
+                    config_manager.get_shaper_defaults(config_data)))
+            params = _apply_overrides(params, overrides or {})
+            if tip_shortening is not None:
+                params = replace(params, tip_shortening=tip_shortening)
+            if cutter_teeth is not None:
+                base = params.shaper_cutter or ShaperCutterParameters()
+                params = replace(params, shaper_cutter=replace(base, teeth=cutter_teeth))
+        params = replace(params)
         option_checks.check_cylindrical(params, overrides or {}, cutter_teeth)
         step_exporter.check_tolerance(step_tolerance)
 

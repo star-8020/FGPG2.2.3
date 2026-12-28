@@ -399,6 +399,10 @@ class ModifiedSectionTests(unittest.TestCase):
         expected = 0.01 * np.clip((eps - np.deg2rad(30.0)) / (eps_a - np.deg2rad(30.0)), 0.0, None)
         np.testing.assert_allclose(_dense_distance(pts, self._flank(plain.gear1.profile.segments, 'right')),
                                    expected, atol=2e-5)
+        # The flank is two curves that meet at the corner where the relief starts.
+        curves = [s for s in flank if s.role == 'flank' and s.side == 'right']
+        self.assertEqual([s.smooth for s in curves][1:], [False])
+        self.assertAlmostEqual(np.sqrt(np.hypot(*curves[1].start) ** 2 - rb ** 2) / rb, np.deg2rad(30.0), places=6)
         with self.assertRaisesRegex(ValueError, 'usable flank'):
             model3d.modified_pitch(replace(spur, flank_lines={'gear1': {'right': {'C_Ta': 0.01, 'xi_Ta': 60.0}}}),
                                    'driver', geometry.profile, 0.0)
@@ -407,6 +411,32 @@ class ModifiedSectionTests(unittest.TestCase):
                 'C_Ta': 0.01, 'xi_Ta': 15.0, 'C_Tf': 0.01, 'xi_Tf': 30.0}}}), 'driver', geometry.profile, 0.0)
         with self.assertRaisesRegex(ValueError, 'xi_Ta'):
             replace(spur, flank_lines={'gear1': {'right': {'C_Ta': 0.01}}})
+
+    def test_triangular_end_relief_sections_have_the_same_curves(self):
+        # A loft needs the same curves in every section, also where the start line has left the flank;
+        # the breaks are where it reaches an end of the flank or the last strip before it.
+        mods = {'both': {'C_Ta': 0.03, 'xi_Ta': 32.0, 'C_Tf': 0.01, 'xi_Tf': 14.0}}
+        params = replace(HELICAL, module=2.0, face_width=30.0, flank_lines={'gear1': mods})
+        geometry = gear_core.generate_gear_pair(params).gear1
+        breaks = model3d.triangular_breaks(params, 'driver', geometry.profile)
+        self.assertGreater(len(breaks), 2)
+        self.assertEqual(breaks, sorted(breaks))
+        self.assertTrue(all(0.0 < y < 30.0 for y in breaks))
+        chains = [model3d.modified_pitch(params, 'driver', geometry.profile, float(y))
+                  for y in [*breaks, *np.linspace(0.0, 30.0, 9)]]
+        for chain in chains:
+            self.assertEqual([(s.role, s.side, len(s.points())) for s in chain if s.role == 'flank'],
+                             [(s.role, s.side, len(s.points())) for s in chains[0] if s.role == 'flank'])
+            self.assertEqual(sum(s.role == 'flank' for s in chain), 6)
+            self.assertLess(outline.chain_gap(chain), 1e-9)
+        # Next to a break the section hardly changes: nothing jumps where the line leaves the flank.
+        for y in breaks:
+            before, after = (model3d.modified_pitch(params, 'driver', geometry.profile, y + d) for d in (-1e-6, 1e-6))
+            for a, b in zip(before, after, strict=True):
+                self.assertLess(np.abs(a.points() - b.points()).max(), 2e-6)
+                self.assertLess(np.abs(np.subtract(a.start_tangent, b.start_tangent)).max(), 1e-6)
+        self.assertEqual(model3d.triangular_breaks(replace(params, helix_angle_deg=0.0), 'driver',
+                                                   geometry.profile), [])
 
     def test_ring_flanks_turn_towards_the_space(self):
         params = _internal(replace(self.CROWNED, flank_lines={'gear2': {'both': {'C_beta': 0.01}}}))

@@ -212,7 +212,7 @@ class LighterSolidTests(unittest.TestCase):
 
         pair = SpiralBevelPair(teeth1=12, teeth2=20, module=2.0, face_width=6.0, spiral_angle_deg=35.0)
         gear = spiral_bevel.SpiralBevelGear(pair, 1)
-        self.assertLess(module.tooth_deviation(gear, module.FULL_DETAIL), 5e-4)
+        self.assertLess(module.tooth_deviation(gear, module.FULL_DETAIL), 1e-4)
         detail, found = module.detail_within(gear, 1e-3)
         self.assertTrue(detail.splines_only)
         self.assertLessEqual(found.deviation, 1e-3)

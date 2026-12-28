@@ -14,7 +14,7 @@ import pytest
 from scipy.spatial import cKDTree
 
 from fine_gear_profile_generator import cad
-from fine_gear_profile_generator.core import model3d
+from fine_gear_profile_generator.core import gear_core, model3d
 from fine_gear_profile_generator.core.models import ShaperCutterParameters
 from fine_gear_profile_generator.tests.helpers import LazyResults, LazySolids, for_cases, split_cases
 from fine_gear_profile_generator.utils.config_manager import get_default_gear_pair_parameters
@@ -128,7 +128,7 @@ class SolidTests(unittest.TestCase):
         count = 2 if case == ("crowned", "driver") else 1
         params, result = self._params(name), self.results[name]
         geometry = result.gear2 if gear_type == "driven" else result.gear1
-        depths = self.solid.section_depths(params, gear_type)
+        depths = self.solid.section_depths(params, gear_type, geometry)
         for depth in (float(0.37 * depths[1] + 0.63 * depths[2]),  # between two sections
                       float(0.5 * depths[-1] + 0.03))[:count]:
             cut = self.Section(self.solids[name][gear_type],
@@ -146,9 +146,35 @@ class SolidTests(unittest.TestCase):
                 explorer.Next()
             with self.subTest(name, gear=gear_type, depth=depth):
                 self.assertGreater(points, 100)
-                # Lofting smooths the kink of a triangular end relief, which runs
-                # slanted across the sections: within 0.3 um there.
-                self.assertLess(worst, 4e-4 if name == "triangular" else 1e-5)
+                self.assertLess(worst, 1e-5)
+
+    @for_cases("both ends", "steep", "spur", "with an end and a tip relief", "ring", "one flank", "mating")
+    def test_triangular_end_relief_between_the_sections(self, case):
+        # The corner where a triangular end relief starts runs slanted over the flank (issue #127).
+        # One tooth, from the bottom land to the tip and at every depth in the middle between two
+        # sections, where a loft is farthest off: within 0.1 um (3 to 6 um before).
+        def relief(base, gear="gear1", side="both", **values):
+            return replace(base, flank_lines={gear: {side: values}})
+
+        helical = replace(HELICAL, module=2.0, face_width=16.0)
+        params = {"both ends": TRIANGULAR,
+                  "steep": relief(helical, C_Ta=0.03, xi_Ta=32.0),
+                  "spur": relief(SPUR, C_Ta=0.02, xi_Ta=28.0),
+                  "with an end and a tip relief": relief(
+                      replace(helical, helix_hand="left", tip_relief=0.02, tip_relief_diameter=38.5),
+                      C_Ta=0.03, xi_Ta=30.0, C_beta_I=0.01, L_C_beta_I=3.0),
+                  "ring": relief(RING, "gear2", C_Ta=0.02, xi_Ta=21.0),
+                  "one flank": relief(helical, side="left", C_Ta=0.03, xi_Ta=32.0),
+                  "mating": relief(replace(helical, root_fillet_method="mating_optimized"), C_Ta=0.03, xi_Ta=32.0),
+                  }[case]
+        gear_type = "driven" if case == "ring" else "driver"
+        result = gear_core.generate_gear_pair(params)
+        geometry = result.gear2 if gear_type == "driven" else result.gear1
+        self.assertLess(self.solid.tooth_deviation(params, gear_type, geometry, self.solid.FULL_DETAIL), 1e-4)
+        if case == "steep":
+            report = self.validation.check_shape(self.solid.gear_solid(params, gear_type, result))
+            self.assertTrue(report.valid)
+            self.assertEqual(report.solids, 1)
 
     @for_cases(("crowned", "helical"), ("crowned spur", "spur"), ("crowned ring", "ring"), ("triangular", "helical"))
     def test_modifications_take_material_off(self, case):
