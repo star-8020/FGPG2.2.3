@@ -158,7 +158,7 @@ file was written. A helical pair takes a few seconds more.
 python -m fine_gear_profile_generator.main --headless --face-width 10 --helix-angle 15 --step
 ```
 
-`--step-tolerance` (mm, headless, with `--step`) writes lighter files for display and assembly: every
+`--step-tolerance` (mm, with `--step`; **STEP Tolerance** in the GUI, frame 2, with **STEP 3D Solids**) writes lighter files for display and assembly: every
 tooth surface stays within that distance of the full model, which is the default (0). FGPG lofts one
 tooth with fewer points and sections until just within the tolerance, measures it against the full
 model between the lofted sections, builds the gear that way and reports the distance (`STEP accuracy`
@@ -208,10 +208,11 @@ python -m fine_gear_profile_generator.main --headless --bevel --z1 12 --z2 20 --
 
 In the GUI, frame **1.6. Bevel Gear Pair**: with **Bevel gear pair** ticked, Run makes the bevel
 pair from m (outer transverse module), z1, z2, alpha, x1, a, d, the face width and the bores of
-the frames above, and the frame's shaft angle, x2 (blank = -x1), edge radius (blank = 0.2),
+the frames above, and the frame's shaft angle, x2 (blank = -x1), backlash factor (blank = none; the
+factor of frame 1 is for cylindrical gears), edge radius (blank = 0.2),
 spiral angle (blank = straight bevel), spiral hand, cutter radius, blade groups, tooth depth (uniform or
 tapered), tip cone (through the apex or parallel to the mate's root cone), cutting (face milling or hobbing) and, folded, the contact localisation (0 = none). The report shows the blank data, notes and (localised pairs) the
-contact pattern; STEP 3D Solids and DXF Reference Layer apply.
+contact pattern; STEP 3D Solids, STEP Tolerance and DXF Reference Layer apply.
 
 The bevel DXF shows each view with a text that says what it is (layers `BEVEL_1`, `BEVEL_2`,
 `BEVEL_ROOT_1/2` dashed, `BEVEL_BEYOND_1/2` dashed, `TEXT`, `DIMENSION`, `REFERENCE` on request), all exact:

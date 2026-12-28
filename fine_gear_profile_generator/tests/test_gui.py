@@ -360,6 +360,34 @@ class TestGearAppGui(unittest.TestCase):
         self.assertEqual(record['files']['step'], names)
         self.assertEqual(record['inputs']['step_output'], 'on')
 
+    def test_step_tolerance_field(self):
+        self.assertEqual(self.app.vars['step_tolerance'].get(), '')
+        self.app.vars['face_width'].set('10')
+        target = mock.patch.object(self.fgpg_gui.step_exporter, 'export_gear_pair_to_step', return_value=['x.step'])
+        # Blank or 0 is the full model.
+        self.app.vars['step_output'].set('on')
+        for text, tolerance in (('', 0.0), ('0', 0.0), ('0.001', 0.001)):
+            with self.subTest(text=text), target as export:
+                export.side_effect = lambda *args: args[5].append("Gear 1 measured") or ['x.step']
+                self.app.vars['step_tolerance'].set(text)
+                self.app.run_calculation()
+                self.assertEqual(self.errors, [])
+                self.assertEqual(export.call_args.args[4], tolerance)
+                self.assertIn('\u2139 STEP accuracy: Gear 1 measured', self.app.warning_var.get())
+        # A value out of range stops the run before anything is written.
+        files = os.listdir(self._tmp.name)
+        for number, text in enumerate(('0.2', '-0.001', 'fine'), 1):
+            self.app.vars['step_tolerance'].set(text)
+            self.app.run_calculation()
+            self.assertEqual(len(self.errors), number, text)
+        self.assertIn('between 0.0001 and 0.05 mm', self.errors[0])
+        self.assertEqual(os.listdir(self._tmp.name), files)
+        self.assertFalse(self.app.run_button.instate(['disabled']))
+        # Without STEP output the field is not used.
+        self.app.vars['step_output'].set('off')
+        self.app.run_calculation()
+        self.assertEqual(len(self.errors), 3)
+
     def test_load_normalises_check_box_values(self):
         # A hand-written parameter file may store JSON true/false (or "1", "yes"...)
         # for a check box; the variable must hold the box's own 'on'/'off', or the
@@ -675,6 +703,55 @@ class TestGearAppGui(unittest.TestCase):
         self.app.load_params_from_file(os.path.join(self._tmp.name, base + '.json'))
         self.assertEqual(self.app.vars['bevel'].get(), 'on')
         self.assertEqual(self.app.vars['bore_diameter'].get(), '6')
+
+    def test_bevel_backlash_and_step_tolerance(self):
+        import json
+
+        from fine_gear_profile_generator.io import bevel_exporter
+        from fine_gear_profile_generator.main import main
+        self.assertEqual(self.app.vars['bevel_backlash'].get(), '')
+        # The backlash factor of frame 1 (0.05) is for cylindrical gears.
+        self._bevel_inputs()
+        self.app.run_calculation()
+        self.assertIn('Backlash: none', self.app.warning_var.get())
+        # With a factor the report is the command line's.
+        self._bevel_inputs(bevel_backlash='0.05')
+        self.app.run_calculation()
+        self.assertEqual(self.errors, [])
+        base = self.app.last_output_base
+        with self.assertRaises(SystemExit) as stop, mock.patch('sys.stdout'):
+            main(['--headless', '--bevel', '--z1', '10', '--z2', '30', '--module', '2', '--face-width', '10',
+                  '--x1', '0', '--backlash', '0.05', '--output-dir', self._tmp.name, '--name', 'cli'])
+        self.assertEqual(stop.exception.code, 0)
+        texts = []
+        for name in (base, 'cli'):
+            with open(os.path.join(self._tmp.name, name + '.txt'), encoding='utf-8') as handle:
+                texts.append(handle.read().replace(name, '<name>'))
+        self.assertEqual(texts[0], texts[1])
+        self.assertIn('normal to the flanks 0.2000 mm', texts[0])
+        # The value comes back on Load; a file from before the field leaves it blank.
+        path = os.path.join(self._tmp.name, base + '.json')
+        self.app.vars['bevel_backlash'].set('0.1')
+        self.app.load_params_from_file(path)
+        self.assertEqual(self.app.vars['bevel_backlash'].get(), '0.05')
+        with open(path, encoding='utf-8') as handle:
+            older = json.load(handle)
+        del older['inputs']['bevel_backlash'], older['inputs']['step_tolerance']
+        self.app.vars['step_tolerance'].set('0.001')
+        with open(path, 'w', encoding='utf-8') as handle:
+            json.dump(older, handle)
+        self.app.load_params_from_file(path)
+        self.assertEqual((self.app.vars['bevel_backlash'].get(), self.app.vars['step_tolerance'].get()), ('', ''))
+        self._bevel_inputs(bevel_backlash='-0.05')
+        self.app.run_calculation()
+        self.assertEqual(len(self.errors), 1)
+        self.assertIn('backlash factor b must not be negative', self.errors[0])
+        # The STEP tolerance goes to the bevel solids too.
+        self._bevel_inputs(bevel_backlash='', step_output='on', step_tolerance='0.001')
+        with mock.patch.object(self.fgpg_gui.step_exporter, 'available', return_value=True), \
+                mock.patch.object(bevel_exporter, 'write_bevel_pair', side_effect=ValueError('stop')) as write:
+            self.app.run_calculation()
+        self.assertEqual(write.call_args.kwargs['step_tolerance'], 0.001)
 
     def test_bevel_pair_spiral_with_localisation(self):
         self._bevel_inputs(teeth_number_z='12', teeth_number_z2='20', face_width='6',
