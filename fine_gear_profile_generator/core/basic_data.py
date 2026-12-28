@@ -91,6 +91,10 @@ class GearBasicData:
     # end of this gear's involute at d_Ff, when d_Ff limits the active flank
     # (5.5.2, Formulas 81 and 88); None when the mate's tip limits it.
     mate_tip_past_involute: Optional[float] = None
+    # Teeth z_0 and outside diameter d_a0 of the shaper cutter that cuts the root
+    # circle d_f as drawn (derived from d_f); None for a gear not cut by one.
+    shaper_cutter_teeth: Optional[int] = None
+    shaper_cutter_outside_diameter: Optional[float] = None
 
     @property
     def is_internal(self) -> bool:
@@ -160,6 +164,10 @@ class GearBasicData:
             out.append(f"root fillet (trochoid): smallest radius of curvature "
                        f"rho = {self.fillet_curvature_min:.4f} mm at d = "
                        f"{self.fillet_curvature_diameter:.4f} mm")
+        if self.shaper_cutter_outside_diameter is not None:
+            out.append(f"shaper cutter (z_0 = {self.shaper_cutter_teeth}): outside diameter "
+                       f"d_a0 = {self.shaper_cutter_outside_diameter:.4f} mm, which cuts the root "
+                       f"circle d_f = {self.root_diameter:.4f} mm")
         return out
 
     def to_dict(self) -> Dict[str, object]:
@@ -193,6 +201,8 @@ class GearBasicData:
             "involute_length_L_yt_mm": self.involute_length,
             "fillet_smallest_radius_of_curvature_mm": self.fillet_curvature_min,
             "fillet_smallest_radius_of_curvature_diameter_mm": self.fillet_curvature_diameter,
+            "shaper_cutter_teeth": self.shaper_cutter_teeth,
+            "shaper_cutter_outside_diameter_mm": self.shaper_cutter_outside_diameter,
             "lead_p_z_mm": self.lead,
             "notes": list(self.notes),
         }
@@ -608,6 +618,9 @@ def pair_basic_data(
         curvature = getattr(profiles[i], 'fillet_curvature', None)
         if curvature is not None:
             gear.fillet_curvature_min, gear.fillet_curvature_diameter = curvature
+        cutter = getattr(profiles[i], 'shaper_cutter', None)
+        if cutter is not None:
+            gear.shaper_cutter_teeth, gear.shaper_cutter_outside_diameter = cutter
         gears.append(gear)
     return PairBasicData(gear1=gears[0], gear2=gears[1], mesh=mesh)
 

@@ -110,6 +110,9 @@ class StructuredToothProfile:
     # (trochoid, ISO 21771-1, 10.4 and 11.4.5) and the diameter there; None for a
     # sharp tool tip, a protuberance hob, a mating-optimised or an internal root.
     fillet_curvature: Optional[Tuple[float, float]] = None
+    # (z_0, d_a0): teeth and outside diameter (mm) of the shaper cutter that cuts the
+    # root as drawn; None for a root not cut by a shaper cutter.
+    shaper_cutter: Optional[Tuple[int, float]] = None
     # Access of the machining centre's end mill to the space (issue #41), or None.
     tool_access: Optional[object] = None
     # Passes of that end mill for the scallop height asked (issue #41), or None.

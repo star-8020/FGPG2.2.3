@@ -28,6 +28,7 @@ transverse section that is drawn, so they hold for spur and helical pairs.
 | Length of roll at `d_Ff` and `d_Fa`, length of the drawn involute | `L_Ff`, `L_Fa`, `L_yt` | 4.4.10, 4.4.11 |
 | Equivalent radius of curvature at B, C, D in the normal plane | `ρ_red` | 4.9, 7.4 |
 | Smallest radius of curvature of the generated root fillet (trochoid) and the diameter there | `ρ`, `d` | 10.4, 11.4.5 |
+| Shaper-cut root: teeth and outside diameter of the cutter that cuts the root circle `d_f` as drawn (see [Shaper-cutter fillet](fillets.md#shaper-cutter-fillet-how-it-works)) | `z_0`, `d_a0` | 11 |
 | Transverse pitch and transverse base pitch | `p_t`, `p_bt` | 4.5 |
 | Angular backlash of each gear | `φ_j` | 5.6.6 |
 | Tip thickness with a tip chamfer | `s_aK` | 8.2.2, 9.10 |
