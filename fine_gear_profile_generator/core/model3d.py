@@ -30,7 +30,7 @@ Body
 
 from __future__ import annotations
 
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from typing import List, Optional, Tuple
 
 import numpy as np
@@ -488,11 +488,129 @@ def _check_triangular(mod, side: str, rolls, rb: float, gear_type: str) -> None:
                              f"nearer the tip than the one towards the root (xi_Tf).")
 
 
-# Points of a flank with a triangular end relief (it has a kink along a line of contact)
-# and, with a shape tolerance, of a flank whose modification changes along the profile
-# (the counts are chosen for the flank of the drawn section, without the modification).
-TRIANGULAR_FLANK_POINTS = 61
+# Points of a flank whose modification changes along the profile, with a shape tolerance
+# (the counts are chosen for the flank of the drawn section, without the modification),
+# and of each part of a flank with a triangular end relief.
 VARYING_FLANK_POINTS = 31
+# Least length of roll (x m_n) of a part of a flank with a triangular end relief.
+TRIANGULAR_STRIP = 0.025
+
+
+@dataclass(frozen=True)
+class _Flank:
+    """One flank of the drawn section, by its length of roll ``rho`` (mm)."""
+
+    off: float  # sign of the turn that takes material off
+    rolls: Tuple[float, float]  # rho at the root form and the tip form diameter
+    unwind: float  # how the polar angle changes with the radius (+1 or -1)
+    ends: Tuple[float, float, float]  # tip_end, root_end, direction of triangular_amount()
+
+
+def _flank_frame(params: GearPairParameters, gear_type: str, profile: StructuredToothProfile,
+                 side: str) -> _Flank:
+    """The flank of ``side`` (see :func:`modified_pitch`)."""
+
+    rb = base_radius(params, gear_type)
+    flank = [s for s in profile.segments if s.role == "flank" and s.side == side]
+    if not flank:
+        raise ValueError("The outline has no flank to modify.")
+    pts = np.vstack([s.points() for s in flank])
+    sign = float(np.sign(np.mean(_polar(pts))))
+    radii = np.hypot(*pts.T)
+    rho = np.sqrt(np.maximum(radii ** 2 - rb ** 2, 0.0))
+    # Root form at the smaller radius of an external gear, the larger of a ring.
+    rolls = (rho.max(), rho.min()) if profile.internal else (rho.min(), rho.max())
+    # Triangular end relief (8.5.2) is constant along the lines of contact: a line
+    # of contact is where the roll angle eps plus (or minus, as the involute
+    # unwinds) the section's helix turn is the same.
+    unwind = float(np.sign(np.polyfit(radii, np.unwrap(_polar(pts)), 1)[0]))
+    direction = float(np.sign(rolls[1] - rolls[0]))
+    width = params.gear_face_width(gear_type)
+    shifts = direction * unwind * np.array([0.0, float(section_turn(params, gear_type, width))])
+    tip_end = direction * rolls[1] / rb + shifts.max()
+    root_end = direction * rolls[0] / rb + shifts.min()
+    # Material off turns a flank away from the drawn space centre (+x): for the
+    # ring the drawn space is a tooth, so the other way.
+    return _Flank(-sign if profile.internal else sign, rolls, unwind,
+                  (direction * tip_end, direction * root_end, direction))
+
+
+def _triangular_parts(params: GearPairParameters, mod, flank: _Flank, rb: float, low: float, high: float):
+    """How a flank curve from ``low`` to ``high`` (length of roll) is split where its
+    triangular end reliefs start: ``(starts, limits, strip)``.
+
+    ``starts``: the roll angles (rad, at face I) of the start lines, by length of roll.
+    A start line runs slanted over the flank, but a loft needs the same curves in every
+    section, so the curve is split at the start line as long as that lies within
+    ``limits`` and at the limit elsewhere: every part is at least ``strip`` long."""
+
+    tip_end, root_end, _ = flank.ends
+    starts, strip = [], min(TRIANGULAR_STRIP * params.module, 0.1 * (high - low))
+    for amount, angle, end in ((mod.triangular_root, mod.triangular_root_angle, root_end),
+                               (mod.triangular_tip, mod.triangular_tip_angle, tip_end)):
+        if amount:
+            starts.append(float(np.deg2rad(angle)))
+            strip = min(strip, 0.1 * rb * abs(end - starts[-1]))
+    starts.sort()
+    limits = [(low + (k + 1) * strip, high - (len(starts) - k) * strip) for k in range(len(starts))]
+    return starts, limits, strip
+
+
+def triangular_breaks(params: GearPairParameters, gear_type: str, profile: StructuredToothProfile) -> List[float]:
+    """Depths (mm from face I) inside the face width where the start line of a triangular
+    end relief reaches a limit of the part of the flank that it splits (:func:`_triangular_parts`):
+    the tooth is lofted in pieces between them."""
+
+    rb, width = base_radius(params, gear_type), params.gear_face_width(gear_type)
+    breaks = []
+    for side in FLANK_SIDES:
+        mod = params.flank_line(gear_type, side)
+        if not (mod.triangular_tip or mod.triangular_root):
+            continue
+        flank = _flank_frame(params, gear_type, profile, side)
+        rate = flank.unwind * float(section_turn(params, gear_type, width)) / width
+        if not rate:
+            continue  # spur: the start line runs along the flank line
+        for seg in profile.segments:
+            if seg.role == "flank" and seg.side == side:
+                ends = _roll_range(seg, rb)
+                starts, limits, _ = _triangular_parts(params, mod, flank, rb, *ends)
+                breaks += [(start - rho / rb) / rate for start, pair in zip(starts, limits, strict=True)
+                           for rho in (*pair, *ends)]
+    return sorted(y for y in breaks if 0.0 < y < width)
+
+
+def _roll_range(seg: ProfileSegment, rb: float) -> Tuple[float, float]:
+    """Least and largest length of roll (mm) of a flank curve."""
+
+    radii = np.hypot(*np.array([seg.start, seg.end]).T)
+    low, high = sorted(np.sqrt(np.maximum(radii ** 2 - rb ** 2, 0.0)).tolist())
+    return low, high
+
+
+def _chord_spline(seg: ProfileSegment):
+    """The cubic spline through a curve's vertices (chord length) with its end tangents, and its length."""
+
+    from scipy.interpolate import CubicSpline
+
+    pts = seg.points()
+    s = np.concatenate([[0.0], np.cumsum(np.hypot(*np.diff(pts, axis=0).T))])
+    spline = CubicSpline(s, pts, bc_type=((1, np.asarray(seg.start_tangent)), (1, np.asarray(seg.end_tangent))))
+    return spline, s[-1]
+
+
+def _at_rolls(spline, length: float, base_radius: float, count: int, rolls=None) -> np.ndarray:
+    """Where a flank's spline has the given lengths of roll; without them, ``count`` even ones."""
+
+    fine = np.linspace(0.0, 1.0, 20 * count) ** 2 * length  # closer at the start ...
+    fine = np.unique(np.concatenate([fine, length - fine]))  # ... and at the end
+    roll = np.sqrt(np.maximum(np.sum(spline(fine) ** 2, axis=1) - base_radius ** 2, 0.0))
+    falls = roll[0] > roll[-1]
+    if rolls is None:
+        rolls = np.linspace(roll[-1], roll[0], count)[::-1] if falls else np.linspace(roll[0], roll[-1], count)
+    at = np.interp(rolls, roll[::-1] if falls else roll, fine[::-1] if falls else fine)
+    at[0], at[-1] = 0.0, length
+    return at
 
 
 def _resampled(seg: ProfileSegment, count: int, base_radius: Optional[float] = None) -> np.ndarray:
@@ -501,22 +619,10 @@ def _resampled(seg: ProfileSegment, count: int, base_radius: Optional[float] = N
     closer together near the base circle): the cubic spline through its vertices (chord
     length) with its end tangents."""
 
-    from scipy.interpolate import CubicSpline
-
-    pts = seg.points()
-    s = np.concatenate([[0.0], np.cumsum(np.hypot(*np.diff(pts, axis=0).T))])
-    spline = CubicSpline(s, pts, bc_type=((1, np.asarray(seg.start_tangent)), (1, np.asarray(seg.end_tangent))))
-    at = np.linspace(0.0, s[-1], count)
-    if base_radius is not None:
-        fine = np.linspace(0.0, 1.0, 20 * count) ** 2 * s[-1]  # closer at the start ...
-        fine = np.unique(np.concatenate([fine, s[-1] - fine]))  # ... and at the end
-        roll = np.sqrt(np.maximum(np.sum(spline(fine) ** 2, axis=1) - base_radius ** 2, 0.0))
-        if roll[0] > roll[-1]:
-            at = np.interp(np.linspace(roll[-1], roll[0], count), roll[::-1], fine[::-1])[::-1]
-        else:
-            at = np.interp(np.linspace(roll[0], roll[-1], count), roll, fine)
-        at[0], at[-1] = 0.0, s[-1]
-    return spline(at)
+    spline, length = _chord_spline(seg)
+    if base_radius is None:
+        return spline(np.linspace(0.0, length, count))
+    return spline(_at_rolls(spline, length, base_radius, count))
 
 
 # Largest distance (mm) between an arc and the cubic spline drawn for it.
@@ -584,48 +690,48 @@ def modified_pitch(params: GearPairParameters, gear_type: str, profile: Structur
 
     segments = profile.segments
     mods = {side: params.flank_line(gear_type, side) for side in FLANK_SIDES}
-    width = params.gear_face_width(gear_type)
     relief = float(herringbone_relief_amount(params, gear_type, depth))
     if all(m.is_zero for m in mods.values()) and not relief:
         return list(segments)
     rb = base_radius(params, gear_type)
-    # Material off turns a flank away from the drawn space centre (+x): for the
-    # ring the drawn space is a tooth, so the other way.
-    off, rolls, unwinds, contact_ends = {}, {}, {}, {}
+    flanks = {side: _flank_frame(params, gear_type, profile, side) for side in FLANK_SIDES}
     for side in FLANK_SIDES:
-        flank = [s for s in segments if s.role == "flank" and s.side == side]
-        if not flank:
-            raise ValueError("The outline has no flank to modify.")
-        pts = np.vstack([s.points() for s in flank])
-        sign = float(np.sign(np.mean(_polar(pts))))
-        off[side] = -sign if profile.internal else sign
-        rho = np.sqrt(np.maximum(np.hypot(*pts.T) ** 2 - rb ** 2, 0.0))
-        # Root form at the smaller radius of an external gear, the larger of a ring.
-        rolls[side] = (rho.max(), rho.min()) if profile.internal else (rho.min(), rho.max())
-        # Triangular end relief (8.5.2) is constant along the lines of contact: a line
-        # of contact is where the roll angle eps plus (or minus, as the involute
-        # unwinds) the section's helix turn is the same.
-        radii = np.hypot(*pts.T)
-        unwinds[side] = float(np.sign(np.polyfit(radii, np.unwrap(_polar(pts)), 1)[0]))
-        direction = float(np.sign(rolls[side][1] - rolls[side][0]))
-        shifts = direction * unwinds[side] * np.array([0.0, float(section_turn(params, gear_type, width))])
-        tip_end = direction * rolls[side][1] / rb + shifts.max()
-        root_end = direction * rolls[side][0] / rb + shifts.min()
-        contact_ends[side] = (direction * tip_end, direction * root_end, direction)
-        _check_triangular(mods[side], side, rolls[side], rb, gear_type)
+        _check_triangular(mods[side], side, flanks[side].rolls, rb, gear_type)
+    triangular = {side: bool(m.triangular_tip or m.triangular_root) for side, m in mods.items()}
 
     tau = float(section_turn(params, gear_type, depth))
 
-    def turn(side, radius):
+    def triangular_turn(side, rho):
+        flank = flanks[side]
+        return flank.off * mods[side].triangular_amount(np.asarray(rho) / rb + flank.unwind * tau, *flank.ends) / rb
+
+    def turn(side, radius, whole=True):
+        """Turn of the flank point at ``radius`` (``whole=False``: without triangular end reliefs)."""
         radius = np.asarray(radius, dtype=float)
         rho = np.sqrt(np.maximum(radius ** 2 - rb ** 2, 0.0))
-        rho_f, rho_a = rolls[side]
+        rho_f, rho_a = flanks[side].rolls
         u = np.clip((rho - rho_f) / (rho_a - rho_f), 0.0, 1.0)
         amount = flank_line_amount(params, gear_type, mods[side], depth, u, 2 * radius) + relief
-        if mods[side].triangular_tip or mods[side].triangular_root:
-            amount = amount + mods[side].triangular_amount(rho / rb + unwinds[side] * tau,
-                                                           *contact_ends[side])
-        return off[side] * amount / rb
+        out = flanks[side].off * amount / rb
+        return out + triangular_turn(side, rho) if whole and triangular[side] else out
+
+    def flank_end(side, point, tangent, other, strip=0.0):
+        """Turn and its rate along the curve at an end of a flank curve; ``other`` is the
+        radius of its other end, ``strip`` that of :func:`_triangular_parts`."""
+        radius = float(np.hypot(*point))
+        dr_ds = float(np.dot(tangent, point) / radius)
+        # Into the curve: beyond the end of the flank the amount is held constant,
+        # and at a corner between two pieces of it the slopes differ.
+        step = 1e-6 if other > radius else -1e-6
+        rate = float(turn(side, radius + step, False) - turn(side, radius, False)) / step * dr_ds
+        if triangular[side]:
+            # Over the length of a strip, so that the rate does not jump from one section to
+            # the next where the start line of the relief leaves the flank.
+            rho = float(np.sqrt(max(radius ** 2 - rb ** 2, 0.0)))
+            into = strip if other > radius else -strip
+            slope = float(triangular_turn(side, rho + into) - triangular_turn(side, rho)) / into
+            rate += slope * rb / max(rho, 0.5 * strip) * np.sign(dr_ds)
+        return float(turn(side, radius)), rate
 
     def end_turns(seg):
         """Turn at the start and end of a curve that is not a land, and its rate there."""
@@ -633,22 +739,46 @@ def modified_pitch(params: GearPairParameters, gear_type: str, profile: Structur
         if seg.side is None:
             return None
         if seg.role == "flank":
-            h = 1e-6
-            out = []
             first, last = float(np.hypot(*pts[0])), float(np.hypot(*pts[-1]))
-            for p, t, other in ((pts[0], seg.start_tangent, last), (pts[-1], seg.end_tangent, first)):
-                radius = float(np.hypot(*p))
-                dr_ds = float(np.dot(t, p) / radius)
-                # Into the curve: beyond the end of the flank the amount is held constant,
-                # and at a corner between two pieces of it the slopes differ.
-                step = h if other > radius else -h
-                rate = float(turn(seg.side, radius + step) - turn(seg.side, radius)) / step * dr_ds
-                out.append((float(turn(seg.side, radius)), rate))
-            return out
+            strip = _triangular_parts(params, mods[seg.side], flanks[seg.side], rb, *_roll_range(seg, rb))[2]
+            return [flank_end(seg.side, pts[0], seg.start_tangent, last, strip),
+                    flank_end(seg.side, pts[-1], seg.end_tangent, first, strip)]
         # The root form (u = 0) or tip form (u = 1) end of the flank.
-        rho = rolls[seg.side][0 if seg.role == "root_fillet" else 1]
+        rho = flanks[seg.side].rolls[0 if seg.role == "root_fillet" else 1]
         value = float(turn(seg.side, np.hypot(rho, rb)))
         return [(value, 0.0), (value, 0.0)]
+
+    def flank_parts(seg):
+        """A flank curve with triangular end reliefs, split where they start: there the
+        flank has a corner, and one spline over it would round that off."""
+        starts, limits, strip = _triangular_parts(params, mods[seg.side], flanks[seg.side], rb, *_roll_range(seg, rb))
+        cuts = []
+        for start, (least, most) in zip(starts, limits, strict=True):
+            cuts.append(min(max(rb * (start - flanks[seg.side].unwind * tau), least), most))
+            if len(cuts) == 2:
+                cuts[1] = max(cuts[1], cuts[0] + strip)
+        spline, length = _chord_spline(seg)
+        first, last = (float(np.sqrt(max(np.hypot(*p) ** 2 - rb ** 2, 0.0))) for p in (seg.start, seg.end))
+        edges = [first] + (cuts if last > first else cuts[::-1]) + [last]
+        count = max(VARYING_FLANK_POINTS, len(seg.points()))
+        rolls = np.concatenate([[first]] + [np.linspace(a, b, count)[1:] for a, b in zip(edges, edges[1:], strict=False)])
+        at = _at_rolls(spline, length, rb, count, rolls)
+        pts, slopes = spline(at), spline(at, 1)
+        slopes[0], slopes[-1] = seg.start_tangent, seg.end_tangent
+        parts = []
+        for k in range(len(edges) - 1):
+            i, j = k * (count - 1), (k + 1) * (count - 1)
+            points = pts[i:j + 1]
+            radii = np.hypot(*points.T)
+            turns = [flank_end(seg.side, points[0], outline._unit(slopes[i]), radii[-1], strip),
+                     flank_end(seg.side, points[-1], outline._unit(slopes[j]), radii[0], strip)]
+            parts.append(ProfileSegment(
+                role=seg.role, side=seg.side,
+                curve=Spline([tuple(map(float, p)) for p in _rotate(points, turn(seg.side, radii))]),
+                start_tangent=_turned_tangent(outline._unit(slopes[i]), points[0], *turns[0]),
+                end_tangent=_turned_tangent(outline._unit(slopes[j]), points[-1], *turns[1]),
+                reverse=seg.reverse, smooth=seg.smooth if k == 0 else False))
+        return parts
 
     ends = [None if s.role in ("top_land", "bottom_land") else end_turns(s) for s in segments]
     blend_length = G1_BLEND_LENGTH * params.module
@@ -695,6 +825,9 @@ def modified_pitch(params: GearPairParameters, gear_type: str, profile: Structur
                 end_tangent=_turned_tangent(seg.end_tangent, pts[-1], after, 0.0),
                 reverse=seg.reverse, smooth=seg.smooth))
             continue
+        if seg.role == "flank" and triangular[seg.side]:
+            out.extend(flank_parts(seg))
+            continue
         pts = seg.points()
         joins = (_flank_rate(i - 1, 1), _flank_rate(i + 1, 0))
         if seg.role != "flank" and mods[seg.side].varies_along_profile and any(r is not None for r in joins):
@@ -713,10 +846,7 @@ def modified_pitch(params: GearPairParameters, gear_type: str, profile: Structur
             curve = Arc(center=(float(centre[0]), float(centre[1])), radius=arc.radius,
                         start_angle=arc.start_angle + angle, end_angle=arc.end_angle + angle)
         else:
-            if seg.role == "flank" and (mods[seg.side].triangular_tip or mods[seg.side].triangular_root):
-                # A triangular end relief starts with a kink inside the flank: more points.
-                pts = _resampled(seg, TRIANGULAR_FLANK_POINTS)
-            elif (seg.role == "flank" and params.segmentation.tolerance is not None
+            if (seg.role == "flank" and params.segmentation.tolerance is not None
                   and mods[seg.side].varies_along_profile):
                 pts = _resampled(seg, max(VARYING_FLANK_POINTS, len(pts)), rb)
             angles = (turn(seg.side, np.hypot(*pts.T)) if seg.role == "flank"

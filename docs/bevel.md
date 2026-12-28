@@ -489,7 +489,8 @@ spaced sections, and each tooth face there is two faces. A boolean result withou
 solid is an error.
 
 Accuracy: exact tooth points lie on the solid within 0.01 µm, except in the last few per cent of a root
-fillet next to the flank, where its spline has no end tangent (up to 0.2 µm for 18/36, m 2, b 11), and
+fillet next to the flank (measured up to 0.1 µm: 0.04 µm for 18/36, m 2, b 11, and 0.10 µm for 16/32,
+m 3, b 14, 20°; the fillets' splines have their end tangents, issue #129), and
 within 0.1 µm next to where an
 undercut ends along the face (the trim's crease moves fast there) or where the root fillets
 meet. Localised flanks (below) go through the same sections and are as accurate, except that
@@ -505,7 +506,7 @@ python -m fine_gear_profile_generator.main --headless --bevel --z1 12 --z2 20 --
 
 With `--step-tolerance` the model is lighter (`LIGHTER` in `cad/spiral_bevel_solid.py`): fewer points and
 sections, the top lands as splines too (one exact arc makes the loft raise every surface to rational
-pieces of a higher degree) and the fillets with their end tangents. One tooth is measured
+pieces of a higher degree). One tooth is measured
 against the exact one between the sections before the gear is built. 18/36, m 2, b 11, 35° with
 0.001 mm: 0.0005 and 0.0007 mm reached, 19.1 MB → 6.0 MB for the pair, in about half the time.
 

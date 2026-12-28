@@ -104,6 +104,26 @@ class TestHeadlessParamsFile(unittest.TestCase):
             self.assertEqual(inputs["root_fillet_method"], "rack_trochoid")
             self.assertEqual(inputs["pin_diameter_1"], 2.5)
 
+    def test_file_values_that_need_the_command_line(self):
+        # The file alone is not enough (flank line modifications need a face width): it is
+        # checked together with the command line (issue #128), and still checked.
+        mods = {"gear1": {"both": {"C_beta": 0.02}}}
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "crown.json")
+            with open(path, "w", encoding="utf-8") as handle:
+                json.dump({"flank_line_modifications": mods}, handle)
+            code, out = run(tmp, name="run", params_file=path, overrides={"face_width": 16.0})
+            self.assertEqual(code, 0, out)
+            inputs = record(tmp, "run")["inputs"]
+            self.assertEqual(inputs["face_width"], 16.0)
+            self.assertEqual(inputs["flank_line_modifications"]["gear1"]["left"]["C_beta"], 0.02)
+            code, out = run(tmp, name="alone", params_file=path)
+            self.assertEqual(code, 1)
+            self.assertIn("need the face width", out)
+            code, out = run(tmp, name="wrong", params_file=path, overrides={"face_width": 16.0, "module": -1.0})
+            self.assertEqual(code, 1)
+            self.assertIn("Module must be positive", out)
+
     def test_direct_options_without_a_file(self):
         with tempfile.TemporaryDirectory() as tmp:
             code, out = run(tmp, name="run", overrides={"z1": 20, "z2": 50, "x1": 0.1})
