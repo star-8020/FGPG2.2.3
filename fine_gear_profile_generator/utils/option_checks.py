@@ -12,15 +12,16 @@ parameter file may be there without being used, as in the GUI's input fields.
 from __future__ import annotations
 
 import argparse
-from typing import Dict, Iterable, List, Optional
+import difflib
+from typing import Dict, Iterable, List, NoReturn, Optional
 
 from ..core.models import GearPairParameters
 
 # argparse destinations that a headless bevel run reads.
 BEVEL_COMMON = frozenset((
     'headless', 'bevel', 'output_dir', 'name', 'module', 'z1', 'z2', 'x1', 'x2', 'face_width',
-    'pressure_angle', 'a', 'd', 'c', 'bore', 'bore2', 'step', 'dxf_reference', 'shaft_angle', 'spiral_angle',
-    'bevel_tip_cone'))
+    'pressure_angle', 'backlash', 'a', 'd', 'c', 'bore', 'bore2', 'step', 'step_tolerance', 'dxf_reference',
+    'shaft_angle', 'spiral_angle', 'bevel_tip_cone'))
 # Those that only a spiral bevel pair (``--spiral-angle``) reads.
 SPIRAL_ONLY = (
     'spiral_hand', 'cutter_radius', 'bevel_depth', 'bevel_cutting', 'blade_groups',
@@ -28,6 +29,23 @@ SPIRAL_ONLY = (
     'bevel_bias1', 'bevel_bias2', 'blade_angle_relief1', 'blade_angle_relief2')
 # Those that only a bevel pair (``--bevel``) reads.
 BEVEL_ONLY = ('shaft_angle', 'spiral_angle', 'bevel_tip_cone') + SPIRAL_ONLY
+
+
+class OptionParser(argparse.ArgumentParser):
+    """An argument parser whose errors say what is wrong, not the usage of a hundred options."""
+
+    def error(self, message: str) -> NoReturn:
+        """Print the reason, the nearest options for an unknown one, and where the help is; exit code 2."""
+
+        known = [flag for action in self._actions for flag in action.option_strings if flag.startswith('--')]
+        lines = [f"{self.prog}: error: {message}"]
+        if message.startswith("unrecognized arguments"):
+            for word in message.split():
+                near = difflib.get_close_matches(word.split('=')[0], known, n=3, cutoff=0.75) if word.startswith('--') else []
+                if near:
+                    lines.append(f"Did you mean {' or '.join(near)} instead of {word.split('=')[0]}?")
+        lines.append("--help lists all options.")
+        self.exit(2, "\n".join(lines) + "\n")
 
 
 def given_options(parser: argparse.ArgumentParser, args: argparse.Namespace) -> Dict[str, str]:

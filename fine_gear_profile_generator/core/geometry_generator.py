@@ -15,7 +15,7 @@ import numpy as np
 from . import fillet_curvature, gear_math, helical, machining, machining3d, model3d, outline, transformations
 from . import mating_fillet as mating_fillet_generator
 from . import shaper_fillet as shaper_fillet_generator
-from .models import (Arc, GearPairParameters, ShaperCutterParameters, Spline, StructuredToothProfile)
+from .models import (Arc, GearPairParameters, InfoNote, ShaperCutterParameters, Spline, StructuredToothProfile)
 from .strength_report import _fillet_report, _ring_fillet_report, root_strength_report
 from .tooth_setup import (FILLET_NAMES, ResolvedTooth, _helical_cutter, _internal_shaper_fillet,
                           _mating_fillet, _normal_rack, _profile_relief, _ring_mating_fillet, involute_curve,
@@ -249,8 +249,8 @@ def _build_root_fillet(params: GearPairParameters, gear_type: str, tooth: Resolv
                 f"fillet rho_f = {mating.radius:.4f} mm and cannot cut it; a larger fillet would "
                 "meet the mating tip, so use an end mill of at most rho_f (issue #41).")
         elif mating.tool_radius > 0:
-            notes.append(f"{label}: the fillet (rho_f = {mating.radius:.4f} mm) fits the end mill "
-                         f"r_T = {mating.tool_radius:.4f} mm (issue #41).")
+            notes.append(InfoNote(f"{label}: the fillet (rho_f = {mating.radius:.4f} mm) fits the end mill "
+                                  f"r_T = {mating.tool_radius:.4f} mm (issue #41)."))
     elif params.transverse:  # helical: the rack's tip round is an ellipse in this plane
         b_n, d_n, c_n = _normal_rack(params, backlash_calc, dedendum_calc, hob_edge_calc)
         x_n = shift_calc / np.cos(np.deg2rad(params.helix_angle_deg))
@@ -317,9 +317,9 @@ def _build_root_fillet(params: GearPairParameters, gear_type: str, tooth: Resolv
         rb_fillet = 0.5 * params.module * teeth_calc * np.cos(base_angle)
         depth = helical.fillet_undercut(root1_vertices, rb_fillet, involute_start_angle)
         label = "Gear 1" if gear_type == 'driver' else "Gear 2"
-        notes.append(f"{label}: protuberance hob undercut q_Fs = {depth:.4f} mm, root form "
-                     f"diameter d_Ff = {2 * rb_fillet * np.hypot(1.0, involute_theta_start):.4f} mm "
-                     "(ISO 21771-1, 8.2.1).")
+        notes.append(InfoNote(
+            f"{label}: protuberance hob undercut q_Fs = {depth:.4f} mm, root form diameter d_Ff = "
+            f"{2 * rb_fillet * np.hypot(1.0, involute_theta_start):.4f} mm (ISO 21771-1, 8.2.1)."))
     if tooth.chamfer is not None and involute_theta_start >= involute_theta_end:
         raise ValueError("The tip chamfer reaches the start of the involute: make it lower.")
     if involute_theta_start >= involute_theta_end:
@@ -532,6 +532,11 @@ def _screw_rate(params: GearPairParameters, gear_type: str) -> float:
     return rate if hand == 'right' else -rate
 
 
+def _tool_notes(label: str, lines) -> List[str]:
+    """The lines on the end mill as notes of the gear; a line keeps its kind (:class:`.models.InfoNote`)."""
+    return [type(line)(f"{label}: {line} (issue #41).") for line in lines]
+
+
 def _machining_centre(params: GearPairParameters, gear_type: str, root: "_RootFillet",
                       side: "_FlankAndTip", elements, profile: StructuredToothProfile,
                       notes: List[str]) -> None:
@@ -559,9 +564,10 @@ def _machining_centre(params: GearPairParameters, gear_type: str, root: "_RootFi
         face_width=float(params.herringbone_half_width(gear_type) if params.herringbone
                          else params.gear_face_width(gear_type)))
     if params.herringbone and omega != 0:
-        notes.append(f"{label}: herringbone: the end mill is checked on one helix, b_B = "
-                     f"{setup.face_width:g} mm; the other helix is its mirror image about the middle "
-                     "plane, and the middle zone itself is not in the check or the tool path (issue #41).")
+        notes.append(InfoNote(
+            f"{label}: herringbone: the end mill is checked on one helix, b_B = "
+            f"{setup.face_width:g} mm; the other helix is its mirror image about the middle "
+            "plane, and the middle zone itself is not in the check or the tool path (issue #41)."))
     transverse = root.mating is not None and root.mating.tool_radius > 0  # external spur pair
     if transverse and root.mating.tool_too_large:
         return  # the note is made with the fillet
@@ -586,8 +592,8 @@ def _machining_centre(params: GearPairParameters, gear_type: str, root: "_RootFi
                 "so use an end mill of at most that size (issue #41).")
             return
         largest_text = f", largest ball {largest:.4f} mm{helical_text}" if omega != 0 else ""
-        notes.append(f"{label}: the fillet (rho_f = {fillet.radius:.4f} mm{largest_text}) fits the "
-                     f"end mill r_T = {r_t:.4f} mm (issue #41).")
+        notes.append(InfoNote(f"{label}: the fillet (rho_f = {fillet.radius:.4f} mm{largest_text}) fits the "
+                              f"end mill r_T = {r_t:.4f} mm (issue #41)."))
     plain = transverse and setup.machine in ('3+1', '4axis') and setup.entry == 'radial'
     found = machining3d.access(space, setup)
     if plain:
@@ -595,15 +601,16 @@ def _machining_centre(params: GearPairParameters, gear_type: str, root: "_RootFi
         if access is not None:
             profile.tool_access = access
             if setup.machine == '4axis':
-                notes.append(f"{label}: simultaneous 4 axes: a spur gear's space is the same along the "
-                             "face width, so the end mill reaches it as with 3+1 axes (issue #41).")
-            notes.extend(f"{label}: {line} (issue #41)." for line in access.lines())
+                notes.append(InfoNote(
+                    f"{label}: simultaneous 4 axes: a spur gear's space is the same along the "
+                    "face width, so the end mill reaches it as with 3+1 axes (issue #41)."))
+            notes.extend(_tool_notes(label, access.lines()))
         if found is not None:
-            notes.extend(f"{label}: {line} (issue #41)." for line in found.lines()
-                         if line.startswith(("holder", "inside the bore")))
+            notes.extend(_tool_notes(label, [line for line in found.lines()
+                                             if line.startswith(("holder", "inside the bore"))]))
     elif found is not None:
         profile.tool_access = found
-        notes.extend(f"{label}: {line} (issue #41)." for line in found.lines())
+        notes.extend(_tool_notes(label, found.lines()))
     if scallop <= 0:
         return
     if setup.entry != 'radial':
@@ -615,7 +622,7 @@ def _machining_centre(params: GearPairParameters, gear_type: str, root: "_RootFi
         path = machining3d.tool_path(space, setup, scallop, found)
     if path is not None:
         profile.tool_path = path
-        notes.extend(f"{label}: {line} (issue #41)." for line in path.lines())
+        notes.extend(_tool_notes(label, path.lines()))
 
 
 def generate_tooth_profile(

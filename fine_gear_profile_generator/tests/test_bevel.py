@@ -2,16 +2,20 @@
 
 import math
 import os
+import tempfile
 import unittest
+from contextlib import redirect_stdout
 from dataclasses import replace
+from io import StringIO
 
 import numpy as np
 from scipy.optimize import minimize_scalar
 
+from fine_gear_profile_generator import main
 from fine_gear_profile_generator.core import bevel
 from fine_gear_profile_generator.core import bevel_report
 from fine_gear_profile_generator.core.bevel_blank import (
-    BevelGearPair, SpiralBevelPair, blank, pitch_angles, thickness_excess, tip_clearances)
+    BevelGearPair, SpiralBevelPair, backlash_thickness, blank, pitch_angles, thickness_excess, tip_clearances)
 from fine_gear_profile_generator.core.bevel_fit import mesh_warnings, tip_fillet_depths
 
 PAIR = BevelGearPair(teeth1=20, teeth2=40, module=3.0, face_width=22.0)
@@ -332,6 +336,69 @@ class WarningTests(unittest.TestCase):
             self.assertTrue(report[1].startswith("  Warning (mesh): Tip interference"))
             self.assertTrue(report[2].startswith("  Warning (mesh): Flank interference"))
             self.assertNotIn("Warning", bevel_report.pair_report(pair))
+
+
+class BacklashTests(unittest.TestCase):
+    """The backlash factor b of the command line (issue #120)."""
+
+    SPIRAL = SpiralBevelPair(teeth1=18, teeth2=36, module=2.0, face_width=11.0, spiral_angle_deg=35.0)
+
+    def test_same_definition_as_cylindrical_gears(self):
+        # Each flank moves in by b m / 2 along its normal: the tooth of the crown gear's
+        # mate gets b m / cos(alpha) thinner, as a cylindrical gear's (inspection.tooth_thickness).
+        from fine_gear_profile_generator.core.inspection import tooth_thickness
+        for b, alpha in ((0.05, 20.0), (0.03, 25.0)):
+            thinner = tooth_thickness(2.0, 18, alpha, 0.0, 0.0) - tooth_thickness(2.0, 18, alpha, 0.0, b)
+            x_s = backlash_thickness(b, alpha)
+            self.assertEqual(set(x_s), {'thickness_modification1', 'thickness_modification2'})
+            for value in x_s.values():
+                self.assertAlmostEqual(-2.0 * value, thinner, places=12)
+        self.assertEqual(set(backlash_thickness(0.0).values()), {0.0})
+        with self.assertRaisesRegex(ValueError, "negative"):
+            backlash_thickness(-0.01)
+
+    def test_report(self):
+        for pair, module, where in ((PAIR, PAIR.module, "at the heel"),
+                                    (self.SPIRAL, self.SPIRAL.mean_normal_module, "at the mean point")):
+            with self.subTest(where):
+                self.assertIn("Backlash: none", bevel_report.pair_report(pair))
+                line = bevel_report.pair_report(replace(pair, **backlash_thickness(0.05))).splitlines()[1]
+                normal = 2 * 0.05 * module  # both flanks of both gears by b m / 2, seen on one side
+                self.assertIn(f"{normal / math.cos(math.radians(20)):.4f} mm on the pitch cone {where}", line)
+                self.assertIn(f"normal to the flanks {normal:.4f} mm", line)
+
+    def test_teeth_are_thinner_by_it(self):
+        # The generated tooth on the pitch cone at the heel, not only the number in the blank.
+        def thickness(pair, gear):
+            section = bevel.tooth_section(pair, gear)
+            points = np.vstack([pts for role, _, pts in section.outline(3, 80, 2000) if role == "flank"])
+            polar = np.arccos(points[:, 2])
+            azimuth = np.arctan2(points[:, 1], points[:, 0])
+            nearest = abs(polar - section.blank.pitch_angle)
+            half = [abs(azimuth[side])[np.argmin(nearest[side])] for side in (azimuth < 0, azimuth > 0)]
+            return sum(half) * section.blank.outer_cone_distance * math.sin(section.blank.pitch_angle)
+
+        thin = replace(PAIR, **backlash_thickness(0.05))
+        for gear in (1, 2):
+            self.assertAlmostEqual(thickness(PAIR, gear) - thickness(thin, gear),
+                                   0.05 * PAIR.module / math.cos(PAIR.pressure_angle), delta=2e-3)
+
+    def test_command_line(self):
+        args = ['--headless', '--bevel', '--z1', '12', '--z2', '20', '--module', '2', '--face-width', '6']
+        with tempfile.TemporaryDirectory() as tmp:
+            for name, extra in (('plain', []), ('zero', ['--backlash', '0']), ('b', ['--backlash', '0.05']),
+                                ('spiral', ['--backlash', '0.05', '--spiral-angle', '35'])):
+                with redirect_stdout(StringIO()), self.assertRaises(SystemExit) as stop:
+                    main.main([*args, '--output-dir', tmp, '--name', name, *extra])
+                self.assertEqual(stop.exception.code, 0)
+            texts = {}
+            for name in ('plain', 'zero', 'b', 'spiral'):
+                with open(os.path.join(tmp, name + '.txt'), encoding='utf-8') as handle:
+                    texts[name] = handle.read()
+        self.assertEqual(texts['plain'].replace('plain', 'zero'), texts['zero'])
+        self.assertIn("Backlash: none", texts['plain'])
+        self.assertIn("normal to the flanks 0.2000 mm", texts['b'])
+        self.assertRegex(texts['spiral'], r"Backlash: 0\.\d+ mm on the pitch cone at the mean point")
 
 
 class MeshTests(unittest.TestCase):

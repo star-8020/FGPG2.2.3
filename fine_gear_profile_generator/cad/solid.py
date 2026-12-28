@@ -14,7 +14,8 @@ over its face width.
   least every ``SECTION_TURN_STEP`` of turn, at least ``MIN_SECTIONS`` in a
   piece, and the face width is lofted in pieces between the kinks of the
   modifications (the ends of the end reliefs).  The solid's sections lie within
-  about 0.01 um of the true ones.
+  about 0.01 um of the true ones.  The modified sections share the knots of their
+  splines (:func:`core.outline.with_common_parameters`), which keeps the surfaces small.
 * A bore (external gear) or the rim (internal gear) is a loop of the same
   section, so the solid is built in one piece: the end faces at faces I and II
   and the side faces of every loop, sewn together (no boolean operations).
@@ -32,8 +33,9 @@ from __future__ import annotations
 
 import math
 import os
+from dataclasses import dataclass
 from itertools import pairwise
-from typing import List, Optional, Sequence, Tuple
+from typing import Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
 
@@ -61,7 +63,7 @@ from OCP.XCAFDoc import XCAFDoc_DocumentTool  # noqa: E402
 
 from ..core import gear_core, model3d, outline  # noqa: E402
 from ..core.models import Arc, GearPairParameters, GearPairResult, ProfileSegment  # noqa: E402
-from . import occ_outline, validation  # noqa: E402
+from . import accuracy, occ_outline, validation  # noqa: E402
 
 # Largest turn (rad) between two lofted sections of a helical gear, and the least
 # number of sections.
@@ -72,6 +74,25 @@ ROUND_SECTIONS = 9
 # Gap (mm) up to which the faces of a solid are sewn together.
 SEWING_TOLERANCE = 1e-6
 
+
+@dataclass(frozen=True)
+class Detail:
+    """How finely a gear is modelled: the default is the full model.
+
+    ``profile_tolerance``: largest error (mm) of the curves of a section drawn with fewer
+    points (:func:`outline.with_fewer_points`); 0 keeps the points of the drawn tooth."""
+
+    profile_tolerance: float = 0.0
+    turn_step: float = SECTION_TURN_STEP
+    round_sections: int = ROUND_SECTIONS
+
+
+FULL_DETAIL = Detail()
+# Lighter models for a STEP tolerance, coarsest first: the part of the tolerance given to the
+# profile and to the turn between sections, and the sections of a rounded herringbone middle.
+LIGHTER = ((0.8, MIN_SECTIONS), (0.5, 7), (0.25, ROUND_SECTIONS), (0.1, ROUND_SECTIONS))
+MAX_TURN_STEP = math.radians(25.0)
+
 GEAR_TYPES = ("driver", "driven")
 PART_NAMES = {"driver": "Gear 1", "driven": "Gear 2"}
 
@@ -80,7 +101,19 @@ def _label(gear_type: str) -> str:
     return PART_NAMES["driven" if gear_type == "driven" else "driver"]
 
 
-def section_pieces(params: GearPairParameters, gear_type: str) -> List[np.ndarray]:
+def lighter_detail(level: int, tolerance: float, tip_radius: float) -> Detail:
+    """The model of ``LIGHTER[level]`` for a STEP tolerance (mm); beyond the last one the full
+    model.  Between sections ``h`` rad apart a loft leaves the helix by up to ``5 r h^4 / 384``."""
+
+    if level >= len(LIGHTER):
+        return FULL_DETAIL
+    part, round_sections = LIGHTER[level]
+    step = (384 * part * tolerance / (5 * tip_radius)) ** 0.25
+    return Detail(profile_tolerance=part * tolerance,
+                  turn_step=min(MAX_TURN_STEP, max(SECTION_TURN_STEP, step)), round_sections=round_sections)
+
+
+def section_pieces(params: GearPairParameters, gear_type: str, detail: Detail = FULL_DETAIL) -> List[np.ndarray]:
     """Depths (mm from face I) of the sections a gear is lofted through, piece by piece.
 
     The face width is split where a flank line modification has a kink (the ends
@@ -105,9 +138,9 @@ def section_pieces(params: GearPairParameters, gear_type: str) -> List[np.ndarra
         if gap is not None and abs(start - gap[0]) < 1e-12 and abs(end - gap[1]) < 1e-12:
             continue  # the gap: no teeth
         piece_turn = abs(float(np.diff(model3d.section_turn(params, gear_type, [start, end]))[0]))
-        count = max(MIN_SECTIONS, math.ceil(piece_turn / SECTION_TURN_STEP) + 1)
+        count = max(MIN_SECTIONS, math.ceil(piece_turn / detail.turn_step) + 1)
         if rounding and abs(start - middle) < rounding + 1e-12 and abs(end - middle) < rounding + 1e-12:
-            count = max(count, ROUND_SECTIONS)
+            count = max(count, detail.round_sections)
         pieces.append(np.linspace(start, end, count))
     return pieces
 
@@ -127,6 +160,21 @@ def _moved(shape: TopoDS_Shape, turn: float = 0.0, z: float = 0.0,
     rotation.SetRotation(gp_Ax1(gp_Pnt(0, 0, 0), gp_Dir(0, 0, 1)), float(turn))
     shift.SetTranslation(gp_Vec(float(centre[0]), float(centre[1]), float(z)))
     return BRepBuilderAPI_Transform(shape, shift.Multiplied(rotation), True).Shape()
+
+
+def _sections(params: GearPairParameters, gear_type: str, geometry, depths,
+              detail: Detail = FULL_DETAIL) -> Dict[float, outline.GearOutline]:
+    """The gear's section at each depth (:func:`model3d.modified_section`), with the same knots
+    in the splines of all of them (:func:`outline.with_common_parameters`), and with fewer
+    points for a lighter model."""
+
+    keys = sorted({float(depth) for depth in depths})
+    shapes = [model3d.modified_section(params, gear_type, geometry, depth) for depth in keys]
+    if detail.profile_tolerance > 0:
+        shapes, _ = outline.with_fewer_points(shapes, abs(int(geometry.teeth)), detail.profile_tolerance)
+    elif model3d.has_flank_line_modifications(params, gear_type):
+        shapes = outline.with_common_parameters(shapes)
+    return dict(zip(keys, shapes, strict=True))
 
 
 def _is_circle(loop: Sequence[ProfileSegment]) -> bool:
@@ -175,8 +223,70 @@ def check_inputs(params: GearPairParameters, gear_type: str) -> None:
         raise ValueError(f"The solid of {_label(gear_type).lower()} needs its face width.")
 
 
-def gear_solid(params: GearPairParameters, gear_type: str,
-               result: Optional[GearPairResult] = None) -> TopoDS_Shape:
+def _is_swept(pieces: Sequence[np.ndarray]) -> bool:
+    """A spur gear without flank line modifications: one straight sweep."""
+
+    return len(pieces) == 1 and len(pieces[0]) == 2
+
+
+def _loft_depths(params: GearPairParameters, gear_type: str, detail: Detail) -> List[np.ndarray]:
+    """The depths of each loft of the gear: its pieces, for a rounded herringbone middle the
+    two next to the middle plane as one."""
+
+    pieces = section_pieces(params, gear_type, detail)
+    if not (params.herringbone and params.herringbone_round and not params.herringbone_gap):
+        return pieces
+    middle = 0.5 * params.gear_face_width(gear_type)
+    k = next(i for i, piece in enumerate(pieces) if abs(piece[-1] - middle) < 1e-9)
+    return pieces[:k] + [np.concatenate([pieces[k], pieces[k + 1][1:]])] + pieces[k + 2:]
+
+
+def tooth_deviation(params: GearPairParameters, gear_type: str, geometry, detail: Detail) -> float:
+    """Largest distance found between one lofted tooth and the full model's sections (mm);
+    see :mod:`.accuracy`."""
+
+    depths = _loft_depths(params, gear_type, detail)
+    teeth = abs(int(geometry.teeth))
+    if _is_swept(depths):
+        shape = model3d.section_outline(params, gear_type, geometry)
+        return 0.0 if detail == FULL_DETAIL else outline.with_fewer_points(
+            [shape], teeth, detail.profile_tolerance, keep_arcs=True)[1]
+
+    def pitch(shape: outline.GearOutline) -> List[ProfileSegment]:
+        loop = max(shape.loops, key=len)
+        return loop[:len(loop) // teeth]
+
+    def turn(depth: float) -> float:
+        return float(model3d.section_turn(params, gear_type, depth))
+
+    sections = _sections(params, gear_type, geometry, np.concatenate(depths), detail)
+    worst = 0.0
+    for piece in depths:
+        wires = [_moved(occ_outline.chain_wire(pitch(sections[float(y)])), turn(float(y)), -float(y)) for y in piece]
+        for grid in accuracy.isolines(_side_faces(wires, _label(gear_type)), len(piece) - 1):
+            depth = float(np.clip(-grid[..., 2].mean(), 0.0, piece[-1]))
+            c, s = math.cos(turn(depth)), math.sin(turn(depth))
+            points = grid.reshape(-1, 3)[:, :2] @ np.array([[c, -s], [s, c]])
+            exact = pitch(model3d.modified_section(params, gear_type, geometry, depth))
+            lines = [outline.curve_points(seg, accuracy.EXACT_POINTS) for seg in exact]
+            worst = max(worst, float(np.min([accuracy.polyline_distance(points, line) for line in lines],
+                                            axis=0).max()))
+    return worst
+
+
+def detail_within(params: GearPairParameters, gear_type: str, geometry,
+                  tolerance: float) -> Tuple[Detail, accuracy.StepAccuracy]:
+    """The lightest model whose teeth stay within ``tolerance`` (mm) of the full model."""
+
+    radius = max(model3d._outline_radii(geometry.profile))
+    level, found = accuracy.coarsest(
+        _label(gear_type), tolerance, len(LIGHTER) + 1,
+        lambda k: tooth_deviation(params, gear_type, geometry, lighter_detail(k, tolerance, radius)))
+    return lighter_detail(level, tolerance, radius), found
+
+
+def gear_solid(params: GearPairParameters, gear_type: str, result: Optional[GearPairResult] = None,
+               detail: Detail = FULL_DETAIL) -> TopoDS_Shape:
     """The solid of ``'driver'`` (gear 1) or ``'driven'`` (gear 2) in its own frame:
     axis z, face I at ``z = 0``, the gear towards -z.
 
@@ -190,22 +300,24 @@ def gear_solid(params: GearPairParameters, gear_type: str,
     result = result if result is not None else gear_core.generate_gear_pair(params)
     geometry = result.gear2 if gear_type == "driven" else result.gear1
     if params.herringbone:
-        return _herringbone_solid(params, gear_type, geometry, label)
-    pieces = section_pieces(params, gear_type)
+        return _herringbone_solid(params, gear_type, geometry, label, detail)
+    pieces = section_pieces(params, gear_type, detail)
     width = float(pieces[-1][-1])
-    if len(pieces) == 1 and len(pieces[0]) == 2:  # a straight sweep
-        face_one = occ_outline.outline_face(model3d.section_outline(params, gear_type, geometry))
+    if _is_swept(pieces):
+        shape = model3d.section_outline(params, gear_type, geometry)
+        if detail.profile_tolerance > 0:
+            (shape,), _ = outline.with_fewer_points([shape], abs(int(geometry.teeth)), detail.profile_tolerance,
+                                                    keep_arcs=True)
+        face_one = occ_outline.outline_face(shape)
         return BRepPrimAPI_MakePrism(face_one, gp_Vec(0.0, 0.0, -width)).Shape()
 
     def placed(shape, depth):
         return _moved(shape, float(model3d.section_turn(params, gear_type, depth)), -float(depth))
 
-    sections = {}
+    sections = _sections(params, gear_type, geometry, np.concatenate(pieces), detail)
 
     def section(depth):
-        if depth not in sections:
-            sections[depth] = model3d.modified_section(params, gear_type, geometry, depth)
-        return sections[depth]
+        return sections[float(depth)]
 
     faces = [placed(occ_outline.outline_face(section(0.0)), 0.0),
              placed(occ_outline.outline_face(section(width)), width)]
@@ -220,7 +332,8 @@ def gear_solid(params: GearPairParameters, gear_type: str,
     return _sewn_solid(faces, label)
 
 
-def _herringbone_solid(params: GearPairParameters, gear_type: str, geometry, label: str) -> TopoDS_Shape:
+def _herringbone_solid(params: GearPairParameters, gear_type: str, geometry, label: str,
+                       detail: Detail = FULL_DETAIL) -> TopoDS_Shape:
     """A herringbone gear's solid, symmetric by construction about its middle plane z = 0
     (face I at z = B/2, face II at z = -B/2): the faces of the face I half (end face I,
     lofted teeth, bore or rim, and half the gap), the same faces mirrored about z = 0,
@@ -235,13 +348,7 @@ def _herringbone_solid(params: GearPairParameters, gear_type: str, geometry, lab
 
     width = params.gear_face_width(gear_type)
     middle = 0.5 * width
-    pieces = [p for p in section_pieces(params, gear_type) if p[-1] <= middle + 1e-9]
-    sections = {}
-
-    def section(depth):
-        if depth not in sections:
-            sections[depth] = model3d.modified_section(params, gear_type, geometry, depth)
-        return sections[depth]
+    pieces = [p for p in section_pieces(params, gear_type, detail) if p[-1] <= middle + 1e-9]
 
     def placed(shape, depth):
         return _moved(shape, float(model3d.section_turn(params, gear_type, depth)), middle - float(depth))
@@ -253,6 +360,12 @@ def _herringbone_solid(params: GearPairParameters, gear_type: str, geometry, lab
     if across:
         inner = pieces.pop()
         whole_depths = np.concatenate([inner, width - inner[-2::-1]])
+    sections = _sections(params, gear_type, geometry,
+                         np.concatenate(pieces + ([whole_depths] if across else [])), detail)
+
+    def section(depth):
+        return sections[float(depth)]
+
     half = [placed(occ_outline.outline_face(section(0.0)), 0.0)]
     for k, loop in enumerate(section(0.0).loops):
         if _is_circle(loop):  # the bore or the rim, from face I to the middle plane
@@ -320,16 +433,19 @@ def placed_solid(params: GearPairParameters, gear_type: str, solid: TopoDS_Shape
     return _moved(solid, turn, 0.0 if params.herringbone else z, centre)
 
 
-def pair_solids(params: GearPairParameters,
-                result: Optional[GearPairResult] = None) -> List[Tuple[str, TopoDS_Shape]]:
+def pair_solids(params: GearPairParameters, result: Optional[GearPairResult] = None,
+                details: Optional[Dict[str, Detail]] = None) -> List[Tuple[str, TopoDS_Shape]]:
     """``[(name, solid)]`` of both gears in their own frames."""
 
     result = result if result is not None else gear_core.generate_gear_pair(params)
-    return [(_label(g), gear_solid(params, g, result)) for g in GEAR_TYPES]
+    return [(_label(g), gear_solid(params, g, result, (details or {}).get(g, FULL_DETAIL))) for g in GEAR_TYPES]
 
 
-def write_named_step(parts: Sequence[Tuple[str, TopoDS_Shape]], path: str) -> str:
-    """Write the shapes to one STEP file (millimetres), each a part with its name."""
+def write_named_step(parts: Sequence[Tuple[str, TopoDS_Shape]], path: str, surface_curves: bool = True) -> str:
+    """Write the shapes to one STEP file (millimetres), each a part with its name.
+
+    ``surface_curves=False`` leaves out the copies of the edges in the parameters of their
+    faces (the edges and faces themselves stay); CAD works them out again when it reads the file."""
 
     validation.quiet()
     doc = TDocStd_Document(TCollection_ExtendedString("MDTV-XCAF"))
@@ -339,14 +455,24 @@ def write_named_step(parts: Sequence[Tuple[str, TopoDS_Shape]], path: str) -> st
     Interface_Static.SetCVal_s("write.step.unit", "MM")
     writer = STEPCAFControl_Writer()
     writer.SetNameMode(True)
-    if not writer.Transfer(doc, STEPControl_AsIs) or writer.Write(path) != IFSelect_RetDone:
-        raise OSError(f"Could not write {path}.")
+    before = Interface_Static.IVal_s("write.surfacecurve.mode")
+    if not surface_curves:
+        Interface_Static.SetIVal_s("write.surfacecurve.mode", 0)
+    try:
+        if not writer.Transfer(doc, STEPControl_AsIs) or writer.Write(path) != IFSelect_RetDone:
+            raise OSError(f"Could not write {path}.")
+    finally:  # the setting is OpenCASCADE's own, for every later file
+        Interface_Static.SetIVal_s("write.surfacecurve.mode", before)
     return path
 
 
 def write_steps(params: GearPairParameters, output_dir: str, base_name: str,
-                result: Optional[GearPairResult] = None) -> List[str]:
+                result: Optional[GearPairResult] = None, tolerance: float = 0.0,
+                accuracies: Optional[List[accuracy.StepAccuracy]] = None) -> List[str]:
     """Write the STEP files of a gear pair and return their paths.
+
+    With a ``tolerance`` (mm) the models are lighter (:func:`detail_within`), and what they
+    keep is added to ``accuracies``.
 
     ``<base>.step`` holds both gears in mesh (parts "Gear 1" and "Gear 2");
     ``<base>_gear1.step`` and ``<base>_gear2.step`` hold one gear each in its own
@@ -354,12 +480,20 @@ def write_steps(params: GearPairParameters, output_dir: str, base_name: str,
     """
 
     result = result if result is not None else gear_core.generate_gear_pair(params)
-    solids = dict(zip(GEAR_TYPES, (s for _, s in pair_solids(params, result)), strict=True))
+    details = {}
+    if tolerance > 0:
+        for g, geometry in zip(GEAR_TYPES, (result.gear1, result.gear2), strict=True):
+            check_inputs(params, g)
+            details[g], found = detail_within(params, g, geometry, tolerance)
+            if accuracies is not None:
+                accuracies.append(found)
+    solids = dict(zip(GEAR_TYPES, (s for _, s in pair_solids(params, result, details)), strict=True))
+    full = not tolerance > 0
     paths = [write_named_step([(_label(g), placed_solid(params, g, solids[g], result))
                                for g in GEAR_TYPES],
-                              os.path.join(output_dir, f"{base_name}.step"))]
+                              os.path.join(output_dir, f"{base_name}.step"), full)]
     for k, g in enumerate(GEAR_TYPES, 1):
         paths.append(write_named_step([(_label(g), solids[g])],
-                                      os.path.join(output_dir, f"{base_name}_gear{k}.step")))
+                                      os.path.join(output_dir, f"{base_name}_gear{k}.step"), full))
     return paths
 

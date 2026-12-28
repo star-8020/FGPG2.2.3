@@ -141,9 +141,6 @@ def generate_gear_pair(
         p.driver.profile_shift, p.driven.profile_shift,
         p.pressure_angle_deg,
         profiles['driver'][0].involute_radii, profiles['driven'][0].involute_radii,
-        p.addendum_factor,
-        tip_radius1=actual_tip('driver', p.driver.teeth),
-        tip_radius2=actual_tip('driven', p.driven.teeth),
     )
 
     contact_warnings = contact_warnings + gear_math.contact_ratio_cautions(

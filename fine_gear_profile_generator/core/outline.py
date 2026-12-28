@@ -333,6 +333,128 @@ def gear_outline(profile: StructuredToothProfile, teeth: int, pitch_angle: float
     return GearOutline(outer=[rim], holes=[loop])
 
 
+# Vertices closer than this (mm) are one point, for which no shared parameters are given.
+LEAST_CHORD = 1e-9
+
+
+def with_common_parameters(shapes: Sequence[GearOutline]) -> List[GearOutline]:
+    """The sections of one gear at several depths, their splines ready for a loft.
+
+    A loft puts the knots of a curve in every section it runs through into one surface.
+    Splines with chord-length parameters have other knots in each section as soon as a
+    flank line modification changes their length, however little, and a curve that is an
+    arc in one section and a spline in the next has other knots too: the surface then gets
+    the knots of all sections (issue #121: 1242 poles where 33 do).  So each curve that is
+    a spline in any section becomes a spline in all of them, with its vertices at the
+    same parameters: the mean chord lengths of the sections.  The vertices and the end
+    tangents stay.  Curves that agree already are left as they are.
+    """
+
+    loops = [shape.loops for shape in shapes]
+    if any([len(loop) for loop in one] != [len(loop) for loop in loops[0]] for one in loops):
+        return list(shapes)
+    out = [[list(loop) for loop in one] for one in loops]
+    for k, first in enumerate(loops[0]):
+        for i in range(len(first)):
+            curves = [one[k][i] for one in loops]
+            splines = [seg for seg in curves if isinstance(seg.curve, Spline)]
+            counts = {len(seg.curve.vertices) for seg in splines}
+            if len(counts) != 1:
+                continue  # arcs only, or splines of other point counts
+            points = [seg.points(next(iter(counts))) for seg in curves]
+            chords = np.array([np.hypot(*np.diff(pts, axis=0).T) for pts in points])
+            if len(splines) == len(curves) and np.ptp(chords, axis=0).max() < LEAST_CHORD:
+                continue  # the same curve, turned
+            if chords.min() < LEAST_CHORD:
+                continue
+            parameters = tuple(np.concatenate([[0.0], np.cumsum(chords.mean(axis=0))]).tolist())
+            for one, seg, pts in zip(out, curves, points, strict=True):
+                one[k][i] = replace(seg, curve=Spline([tuple(map(float, p)) for p in pts]), reverse=False,
+                                    parameters=parameters)
+    return [GearOutline(outer=one[0], holes=one[1:]) for one in out]
+
+
+def curve_points(seg: ProfileSegment, count: int) -> np.ndarray:
+    """``count`` points of a curve as the STEP model draws it, evenly along its parameter."""
+
+    if isinstance(seg.curve, Arc):
+        return seg.points(count)
+    pts = seg.points()
+    s = seg.parameters
+    if s is None:
+        s = np.concatenate([[0.0], np.cumsum(np.hypot(*np.diff(pts, axis=0).T))])
+    ends = [np.asarray(t, dtype=float) for t in (seg.start_tangent, seg.end_tangent)]
+    if seg.parameters is not None:  # the derivatives by the parameter (see cad.occ_outline)
+        speed = np.hypot(*np.diff(pts, axis=0).T) / np.diff(s)
+        ends = [speed[0] * ends[0], speed[-1] * ends[1]]
+    spline = CubicSpline(s, pts, bc_type=((1, ends[0]), (1, ends[1])))
+    return spline(np.linspace(s[0], s[-1], count))
+
+
+# Fewest and most points of a curve drawn with fewer points, and the points that measure it.
+FEWEST_POINTS = 3
+MOST_POINTS = 400
+FIT_SAMPLES = 1201
+
+
+def _fewest_points(segs: Sequence[ProfileSegment], tolerance: float) -> Tuple[int, float]:
+    """Points with which a spline follows each of ``segs`` within ``tolerance``, and its error."""
+
+    dense = [curve_points(seg, FIT_SAMPLES) for seg in segs]
+    count = FEWEST_POINTS
+    while True:
+        worst = 0.0
+        for seg, exact in zip(segs, dense, strict=True):
+            drawn = curve_points(_with_points(seg, count), 301)
+            # Distance to the exact polyline's nearest span, both sides of its nearest vertex.
+            nearest = np.argmin(((drawn[:, None] - exact[None]) ** 2).sum(-1), axis=1)
+            best = np.full(len(drawn), np.inf)
+            for offset in (-1, 0):
+                i = np.clip(nearest + offset, 0, len(exact) - 2)
+                a, ab = exact[i], exact[i + 1] - exact[i]
+                t = np.clip(((drawn - a) * ab).sum(-1) / np.maximum((ab * ab).sum(-1), 1e-300), 0.0, 1.0)
+                best = np.minimum(best, np.hypot(*(a + t[:, None] * ab - drawn).T))
+            worst = max(worst, float(best.max()))
+        if worst <= tolerance or count >= MOST_POINTS:
+            return count, worst
+        count = min(MOST_POINTS, max(count + 1, int(np.ceil(count * min(2.0, (worst / tolerance) ** 0.25)))))
+
+
+def _with_points(seg: ProfileSegment, count: int) -> ProfileSegment:
+    """A curve as a spline through ``count`` points of it, with its own end tangents."""
+
+    pts = curve_points(seg, count)
+    return replace(seg, curve=Spline([tuple(map(float, p)) for p in pts]), reverse=False, parameters=None)
+
+
+def with_fewer_points(shapes: Sequence[GearOutline], teeth: int, tolerance: float,
+                      keep_arcs: bool = False) -> Tuple[List[GearOutline], float]:
+    """The sections of one gear drawn with as few points as ``tolerance`` (mm) allows, for a
+    lighter STEP file (issue #121), and the largest error in the plane of a section.
+
+    Every curve becomes a cubic spline: one exact arc among them would make a loft raise all
+    its surfaces to rational ones of a higher degree, with several times the poles.
+    ``keep_arcs`` leaves the arcs (a spur gear's faces are swept, not lofted)."""
+
+    out = [[list(loop) for loop in shape.loops] for shape in shapes]
+    probes = sorted({0, len(shapes) // 2, len(shapes) - 1})
+    error = 0.0
+    for k, loop in enumerate(out[0]):
+        if len(loop) == 1:  # the bore or the rim
+            continue
+        pitch = len(loop) // teeth if len(loop) % teeth == 0 else len(loop)
+        for i in range(pitch):
+            if keep_arcs and all(isinstance(one[k][i].curve, Arc) for one in out):
+                continue
+            count, found = _fewest_points([out[p][k][i] for p in probes], tolerance)
+            error = max(error, found)
+            for one in out:
+                for j in range(i, len(loop), pitch):
+                    one[k][j] = _with_points(one[k][j], count)
+    fewer = [GearOutline(outer=one[0], holes=one[1:]) for one in out]
+    return with_common_parameters(fewer), error
+
+
 def chain_gap(chain: Sequence[ProfileSegment], closed: bool = False) -> float:
     """Largest distance (mm) between the end of a curve and the start of the next."""
 

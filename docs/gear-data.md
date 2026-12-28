@@ -346,9 +346,14 @@ elliptical ring cutter reduces to the spur one and its fillet lies on the moving
 
 - **Tip round:** the tip round (`e·m`) is exported as a true ARC, tangent to the involute and
   the tip circle.
+- **Warnings and notes:** a gear's messages are of two kinds. A warning points to a problem or to an
+  input that was changed or not used. A note only informs: a value, a result or a check that passed,
+  such as an end mill that fits (`Note (Gear N):` headless, ℹ in the GUI). In the run record
+  `gearN_notes` holds both and `gearN_warnings` the warnings alone; the inspection and basic data have
+  `notes` and `warnings` in the same way.
 - **Narrow or pointed tips** are corrected automatically, and the change is reported as a
-  warning (orange text in the GUI, `Warning:` lines in headless mode, `gearN_notes` in the
-  run record):
+  warning (orange text in the GUI, `Warning (Gear N):` lines in headless mode, `gearN_warnings` in
+  the run record):
   - If the tip round does not fit on a narrow tip, its radius is reduced until the two rounds
     meet on the tooth centre line.
   - If the flanks cross before the tip circle (a pointed tooth), the tip circle is reduced to
@@ -421,10 +426,14 @@ Two contact ratios are shown for every pair (GUI analysis panel, headless output
   the base pitch, so it is never higher than the nominal value. The tip rounds alone make it a
   little lower, for example 1.4784 instead of 1.5471 for the default pair.
 
-When a tip meets the mating gear outside its drawn involute (below its SOI, or past the base
-circle; for a ring gear past the end of its flank), that part of the path is not involute
-contact and a caution is shown (GUI warning text `Contact:`, headless `Warning (contact):`,
-`contact_warnings` in the run record). The caution does not change the mesh status.
+When the tip end of a drawn involute (the tip form circle `d_Fa`, where the tip round begins) meets
+the mating gear outside its drawn involute (below its SOI, or past the base circle; for a ring gear
+past the end of its flank), that part of the path is not involute contact and a caution is shown (GUI
+warning text `Contact:`, headless `Warning (contact):`, `contact_warnings` in the run record). The
+caution does not change the mesh status. It takes the same circles as `d_Nf` and `d_Ff` in the
+[basic data](#basic-gear-data-iso-21771-1): the tip round itself falls back from the involute and has no part in
+the path of contact. A ring whose tip circle reaches past the pinion's base circle still gets the
+mesh warning "Involute interference".
 
 A contact ratio below 1 also gives a caution: the nominal one (for example z = 5 / 30 with x1 = 1.0,
 0.929), or, if only that one is below 1, the one over the drawn flanks (for example an undercut
@@ -433,10 +442,10 @@ pinion z = 8 / 30, x = 0, 0.860).
 | Pair (m = 1, defaults) | Nominal | Drawn flanks | Caution |
 |---|---|---|---|
 | z = 18 (x = 0.2) / 36 (x = 0), default | 1.5471 | 1.4784 | no |
-| z = 18 / −60, x = 0 | 1.9361 | 1.6597 | ring tip past the pinion base circle |
-| z = 18 / −60, x2 = −0.3 | 1.8057 | 1.6327 | ring tip below the pinion SOI |
-| z = 24 / −60, x = 0 | 1.9722 | 1.6912 | ring tip below the pinion SOI |
-| z = 12 / 24, x = 0 | 1.5111 | 1.2062 | gear 2 tip past the pinion base circle (undercut pinion) |
+| z = 18 / −60, x = 0 | 1.9361 | 1.6597 | no (mesh warning: involute interference) |
+| z = 18 / −60, x2 = −0.3 | 1.8057 | 1.6327 | no |
+| z = 24 / −60, x = 0 | 1.9722 | 1.6912 | no |
+| z = 12 / 24, x = 0 | 1.5111 | 1.1799 | gear 2 tip past the pinion base circle (undercut pinion) |
 | KHK table 4.3, m = 3, z = 12 / 24, x = 0.6 / 0.36 | 1.3478 | 1.3008 | no |
 
 ## Inspection dimensions

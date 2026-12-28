@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import math
 import os
+from dataclasses import dataclass
 from typing import List, Optional, Sequence, Tuple
 
 import numpy as np
@@ -46,7 +47,7 @@ from OCP.BRepBuilderAPI import (BRepBuilderAPI_MakeEdge, BRepBuilderAPI_MakeFace
 from OCP.BRepOffsetAPI import BRepOffsetAPI_ThruSections  # noqa: E402
 from OCP.BRepPrimAPI import BRepPrimAPI_MakeRevol  # noqa: E402
 from OCP.GeomAPI import GeomAPI_Interpolate  # noqa: E402
-from OCP.gp import gp_Ax1, gp_Dir, gp_Pnt, gp_Trsf  # noqa: E402
+from OCP.gp import gp_Ax1, gp_Dir, gp_Pnt, gp_Trsf, gp_Vec  # noqa: E402
 from OCP.TColgp import TColgp_HArray1OfPnt  # noqa: E402
 from OCP.TColStd import TColStd_HArray1OfReal  # noqa: E402
 from OCP.ShapeFix import ShapeFix_Solid  # noqa: E402
@@ -58,6 +59,7 @@ from OCP.TopTools import TopTools_ListOfShape  # noqa: E402
 from ..core import spiral_bevel  # noqa: E402
 from ..core.bevel import rot_z  # noqa: E402
 from ..core.bevel_blank import GEARS, SpiralBevelPair  # noqa: E402
+from . import accuracy  # noqa: E402
 from .bevel_solid import INTERPOLATION_TOLERANCE, _arc_edge  # noqa: E402
 from .solid import write_named_step  # noqa: E402
 
@@ -82,6 +84,38 @@ SEWING_TOLERANCE = 1e-6
 BOOLEAN_FUZZY = 1e-6
 
 PART_NAMES = {1: "Gear 1", 2: "Gear 2"}
+
+
+@dataclass(frozen=True)
+class Detail:
+    """Points per curve and spacing of the sections of a model.
+
+    ``splines_only``: the top lands are splines too.  Among splines an exact arc makes the
+    loft raise every surface to rational pieces of a higher degree with twice the poles."""
+
+    land: int = LAND_POINTS
+    fillet: int = FILLET_POINTS
+    flank: int = FLANK_POINTS
+    section_step: float = SECTION_STEP
+    min_sections: int = MIN_SECTIONS
+    splines_only: bool = False
+
+
+FULL_DETAIL = Detail()
+FINE = 8
+# Lighter models for a STEP tolerance, as parts of the full point counts, coarsest first.
+LIGHTER = (0.2, 0.27, 0.36, 0.48, 0.64, 0.8, 1.0)
+
+
+def lighter_detail(level: int) -> Detail:
+    """The model of ``LIGHTER[level]``; beyond the last one the full model."""
+
+    if level >= len(LIGHTER):
+        return FULL_DETAIL
+    part = LIGHTER[level]
+    return Detail(land=LAND_POINTS, fillet=max(5, round(part * FILLET_POINTS)),
+                  flank=max(5, round(part * FLANK_POINTS)), section_step=SECTION_STEP / part,
+                  min_sections=max(4, round(part * MIN_SECTIONS)), splines_only=True)
 
 
 def _axial(gear: spiral_bevel.SpiralBevelGear, cone_distance: float, offset: float) -> Tuple[float, float]:
@@ -130,7 +164,7 @@ def _revolved(profile: Sequence[Tuple[float, float]]) -> TopoDS_Shape:
     return BRepPrimAPI_MakeRevol(face, gp_Ax1(gp_Pnt(0, 0, 0), gp_Dir(0, 0, 1)), 2 * math.pi).Shape()
 
 
-def section_radii(gear: spiral_bevel.SpiralBevelGear) -> np.ndarray:
+def section_radii(gear: spiral_bevel.SpiralBevelGear, detail: Detail = FULL_DETAIL) -> np.ndarray:
     """Radii of the sphere sections: the kept part from ``R_i`` to the farthest point of the
     blank above the body, ``EXTRA_SECTIONS`` beyond either end.
 
@@ -143,7 +177,8 @@ def section_radii(gear: spiral_bevel.SpiralBevelGear) -> np.ndarray:
     last = max(math.hypot(pair.outer_cone_distance, offset) for offset in
                (gear.addendum_at(pair.outer_cone_distance) + OUTER_MARGIN * pair.mean_normal_module,
                 (1 + BELOW_ROOT) * gear.dedendum_at(pair.outer_cone_distance)))
-    count = max(MIN_SECTIONS, math.ceil((last - first) / (SECTION_STEP * pair.mean_normal_module)) + 1)
+    count = max(detail.min_sections,
+                math.ceil((last - first) / (detail.section_step * pair.mean_normal_module)) + 1)
     step = (last - first) / (count - 1)
     # Sections at first + (j - phase) * step; pick the phase that keeps R_e off them too.
     heel = (pair.outer_cone_distance - first) / step
@@ -159,7 +194,7 @@ def section_radii(gear: spiral_bevel.SpiralBevelGear) -> np.ndarray:
     return first + (np.arange(-extra_toe, count + EXTRA_SECTIONS) - phase) * step
 
 
-def section_groups(gear: spiral_bevel.SpiralBevelGear) -> List[np.ndarray]:
+def section_groups(gear: spiral_bevel.SpiralBevelGear, detail: Detail = FULL_DETAIL) -> List[np.ndarray]:
     """The section radii, split where the bottom land runs out (gear 2 toward the toe).
 
     There the faces of the space change: toward the toe the two root fillets meet in a
@@ -168,7 +203,7 @@ def section_groups(gear: spiral_bevel.SpiralBevelGear) -> List[np.ndarray]:
     teeth are lofted in two parts that share the section just on the land side of it (a
     bottom land of ``LAND_SPLIT`` mm, exact)."""
 
-    radii = section_radii(gear)
+    radii = section_radii(gear, detail)
     lands = [gear.section(float(r)).bottom_land for r in radii]
     step = radii[1] - radii[0]
     splits = []
@@ -198,12 +233,13 @@ def section_groups(gear: spiral_bevel.SpiralBevelGear) -> List[np.ndarray]:
     return groups
 
 
-def _uniform_spline_edge(points: np.ndarray):
+def _uniform_spline_edge(points: np.ndarray, ends: Optional[Tuple[np.ndarray, np.ndarray]] = None):
     """Spline through ``points`` at evenly spaced parameters.
 
     Every section's curve of a face then has the same knots, so the loft keeps the
     sections' poles (chord-length parameters would differ from section to section and
-    the loft would merge all their knots into one huge surface).
+    the loft would merge all their knots into one huge surface).  ``ends``: the curve's
+    derivatives by that parameter (0 to 1) at both ends, where they are known.
     """
 
     array = TColgp_HArray1OfPnt(1, len(points))
@@ -212,25 +248,44 @@ def _uniform_spline_edge(points: np.ndarray):
         array.SetValue(i, gp_Pnt(float(p[0]), float(p[1]), float(p[2])))
         params.SetValue(i, (i - 1) / (len(points) - 1))
     interp = GeomAPI_Interpolate(array, params, False, INTERPOLATION_TOLERANCE)
+    if ends is not None:
+        interp.Load(*(gp_Vec(*(float(v) for v in end)) for end in ends), False)
     interp.Perform()
     if not interp.IsDone():
         raise ValueError("A spiral bevel tooth curve could not be interpolated.")
     return BRepBuilderAPI_MakeEdge(interp.Curve()).Edge()
 
 
-def section_wire(gear: spiral_bevel.SpiralBevelGear, radius: float) -> TopoDS_Wire:
-    """All teeth on the sphere of ``radius`` about the apex, as one closed wire."""
+def _end_derivatives(points: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
+    """Derivatives at both ends of a curve given at even parameters from 0 to 1 (five-point differences)."""
 
-    outline = gear.section(radius).outline(land_count=LAND_POINTS, fillet_count=FILLET_POINTS,
-                                           flank_count=FLANK_POINTS)
+    weights = np.array([-25.0, 48.0, -36.0, 16.0, -3.0]) / 12 * (len(points) - 1)
+    return weights @ points[:5], -weights @ points[::-1][:5]
+
+
+def section_wire(gear: spiral_bevel.SpiralBevelGear, radius: float, detail: Detail = FULL_DETAIL,
+                 teeth: Optional[int] = None) -> TopoDS_Wire:
+    """All teeth (or the first ``teeth``) on the sphere of ``radius`` about the apex, as one wire."""
+
+    # A lighter model takes the fillets' end tangents from points FINE times closer: with few
+    # points the ends, where the fillet meets the flank, would be farthest off without them.
+    fine = FINE if detail.splines_only else 1
+    outline = gear.section(radius).outline(land_count=detail.land, fillet_count=(detail.fillet - 1) * fine + 1,
+                                           flank_count=detail.flank)
     builder = BRepBuilderAPI_MakeWire()
-    for k in range(gear.teeth):
+    for k in range(gear.teeth if teeth is None else teeth):
         turn = rot_z(2 * math.pi * k / gear.teeth)
         for role, _, points in outline:
             pts = radius * points @ turn.T
             # The bottom land is a spline too: where the root fillets meet it is a piece of
             # fillet, and the loft wants the same kind of curve on every sphere.
-            builder.Add(_arc_edge(pts) if role == "top_land" else _uniform_spline_edge(pts))
+            if role == "top_land" and not detail.splines_only:
+                edge = _arc_edge(pts)
+            elif role == "root_fillet" and fine > 1:
+                edge = _uniform_spline_edge(pts[::fine], _end_derivatives(pts))
+            else:
+                edge = _uniform_spline_edge(pts)
+            builder.Add(edge)
             if not builder.IsDone():
                 raise ValueError(f"The spiral bevel outline does not join at the {role} curve.")
     return builder.Wire()
@@ -250,26 +305,82 @@ def _cap(wire: TopoDS_Wire, height: float) -> TopoDS_Shape:
     return loft.Shape()
 
 
-def teeth_solid(gear: spiral_bevel.SpiralBevelGear) -> TopoDS_Shape:
-    """The teeth (with everything inside them down to the axis) between the first and last sphere."""
+def _lofts(gear: spiral_bevel.SpiralBevelGear, detail: Detail, teeth: Optional[int] = None):
+    """The lofted tooth surfaces: ``[(section radii, shell)]``, and the wires by radius."""
 
-    groups = section_groups(gear)
-    radii = [float(r) for g in groups for r in g]
-    built = {}
-    sewing = BRepBuilderAPI_Sewing(SEWING_TOLERANCE)
-    for group in groups:
+    built, lofts = {}, []
+    for group in section_groups(gear, detail):
         loft = BRepOffsetAPI_ThruSections(False, False)
         loft.CheckCompatibility(False)
         # The sections' points correspond (same meridian parameters), so keep their parameters.
         loft.SetParType(Approx_ParametrizationType.Approx_IsoParametric)
         for r in group:
             if float(r) not in built:  # a split section is shared by two lofts
-                built[float(r)] = section_wire(gear, float(r))
+                built[float(r)] = section_wire(gear, float(r), detail, teeth)
             loft.AddWire(built[float(r)])
         loft.Build()
         if not loft.IsDone():
             raise ValueError(f"The teeth of gear {gear.gear} could not be lofted.")
-        sewing.Add(loft.Shape())
+        lofts.append((group, loft.Shape()))
+    return lofts, built
+
+
+def tooth_deviation(gear: spiral_bevel.SpiralBevelGear, detail: Detail) -> float:
+    """Largest distance found between one lofted tooth and the exact one (mm), over the part of
+    the face that the blank keeps (see :mod:`.accuracy`)."""
+
+    pair = gear.pair
+    inner, outer = pair.outer_cone_distance - pair.face_width, pair.outer_cone_distance
+    share = np.linspace(0.0, 1.0, accuracy.EXACT_POINTS)
+
+    def exact(radius: float) -> List[np.ndarray]:
+        """Fillets and flanks on a sphere, as unit vectors at the same shares of their length."""
+        section = gear.section(radius)
+        return [curve(side, span[0] + share * (span[1] - span[0])) for side in (section.lower, section.upper)
+                for curve, span in ((section.fillet_points, side.fillet), (section.flank_points, side.flank))]
+
+    worst = 0.0
+    for group, shell in _lofts(gear, detail, teeth=1)[0]:
+        for grid in accuracy.isolines(shell, len(group) - 1):
+            points = grid.reshape(-1, 3)
+            radii = np.linalg.norm(points, axis=1)
+            keep = (radii >= inner) & (radii <= outer)
+            if not keep.any():
+                continue
+            points, radii = points[keep], radii[keep]
+            # The points of one place along the loft lie on nearly one sphere: the exact curves
+            # on a point's own sphere, from those on the smallest and the largest.
+            low, high = float(radii.min()), float(radii.max())
+            high = max(high, low + 1e-4)
+            at_low, at_high = exact(low), exact(high)
+            root, tip = gear.root_polar(low), gear.face_polar(low)
+            for p, r in zip(points, radii, strict=True):
+                unit, t = p / r, (r - low) / (high - low)
+                polar = math.acos(min(1.0, max(-1.0, float(unit[2]))))
+                lands = (abs(polar - root - t * (gear.root_polar(high) - root)),
+                         abs(polar - tip - t * (gear.face_polar(high) - tip)))
+                curves = min(float(accuracy.polyline_distance(unit[None], (1 - t) * a + t * b)[0])
+                             for a, b in zip(at_low, at_high, strict=True))
+                worst = max(worst, r * min(curves, *lands))
+    return worst
+
+
+def detail_within(gear: spiral_bevel.SpiralBevelGear, tolerance: float) -> Tuple[Detail, accuracy.StepAccuracy]:
+    """The lightest model whose teeth stay within ``tolerance`` (mm) of the exact ones."""
+
+    level, found = accuracy.coarsest(PART_NAMES[gear.gear], tolerance, len(LIGHTER) + 1,
+                                     lambda k: tooth_deviation(gear, lighter_detail(k)))
+    return lighter_detail(level), found
+
+
+def teeth_solid(gear: spiral_bevel.SpiralBevelGear, detail: Detail = FULL_DETAIL) -> TopoDS_Shape:
+    """The teeth (with everything inside them down to the axis) between the first and last sphere."""
+
+    lofts, built = _lofts(gear, detail)
+    radii = [float(r) for g, _ in lofts for r in g]
+    sewing = BRepBuilderAPI_Sewing(SEWING_TOLERANCE)
+    for _, shell in lofts:
+        sewing.Add(shell)
     wires = [built[radii[0]], built[radii[-1]]]
     # Toe: to the apex; every point of that cap is nearer the apex along the pitch cone
     # than R_i, so in front of the front cone and the front face.  Heel: to a point of the
@@ -293,14 +404,14 @@ def teeth_solid(gear: spiral_bevel.SpiralBevelGear) -> TopoDS_Shape:
 
 
 def gear_solid(pair: SpiralBevelPair, gear_number: int, bore: float = 0.0,
-               gear: spiral_bevel.SpiralBevelGear = None) -> TopoDS_Shape:
+               gear: spiral_bevel.SpiralBevelGear = None, detail: Detail = FULL_DETAIL) -> TopoDS_Shape:
     """The solid of gear 1 or 2 in its own frame (apex at the origin, axis +z)."""
 
     gear = gear if gear is not None else spiral_bevel.SpiralBevelGear(pair, gear_number)
     check_bore(gear, bore)
     common = BRepAlgoAPI_Common()
     arguments, tools = TopTools_ListOfShape(), TopTools_ListOfShape()
-    arguments.Append(teeth_solid(gear))
+    arguments.Append(teeth_solid(gear, detail))
     tools.Append(_revolved(blank_profile(gear, bore)))
     common.SetArguments(arguments)
     common.SetTools(tools)
@@ -330,15 +441,26 @@ def placed_solid(gear: spiral_bevel.SpiralBevelGear, solid: TopoDS_Shape, roll: 
 
 
 def write_steps(pair: SpiralBevelPair, output_dir: str, base_name: str,
-                bores: Sequence[float] = (0.0, 0.0)) -> List[str]:
+                bores: Sequence[float] = (0.0, 0.0), tolerance: float = 0.0,
+                accuracies: Optional[List[accuracy.StepAccuracy]] = None) -> List[str]:
     """Write ``<base>.step`` (both gears in mesh), ``<base>_gear1.step`` and
-    ``<base>_gear2.step`` (each in its own frame) and return their paths."""
+    ``<base>_gear2.step`` (each in its own frame) and return their paths.
+
+    With a ``tolerance`` (mm) the models are lighter (:func:`detail_within`), and what they
+    keep is added to ``accuracies``."""
 
     gears = {g: spiral_bevel.SpiralBevelGear(pair, g) for g in GEARS}
-    solids = {g: gear_solid(pair, g, bores[g - 1], gears[g]) for g in GEARS}
+    details = dict.fromkeys(GEARS, FULL_DETAIL)
+    if tolerance > 0:
+        for g in GEARS:
+            details[g], found = detail_within(gears[g], tolerance)
+            if accuracies is not None:
+                accuracies.append(found)
+    solids = {g: gear_solid(pair, g, bores[g - 1], gears[g], details[g]) for g in GEARS}
+    full = not tolerance > 0
     paths = [write_named_step([(PART_NAMES[g], placed_solid(gears[g], solids[g])) for g in GEARS],
-                              os.path.join(output_dir, f"{base_name}.step"))]
+                              os.path.join(output_dir, f"{base_name}.step"), full)]
     for g in GEARS:
         paths.append(write_named_step([(PART_NAMES[g], solids[g])],
-                                      os.path.join(output_dir, f"{base_name}_gear{g}.step")))
+                                      os.path.join(output_dir, f"{base_name}_gear{g}.step"), full))
     return paths

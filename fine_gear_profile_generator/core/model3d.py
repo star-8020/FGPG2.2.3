@@ -519,6 +519,18 @@ def _resampled(seg: ProfileSegment, count: int, base_radius: Optional[float] = N
     return spline(at)
 
 
+# Largest distance (mm) between an arc and the cubic spline drawn for it.
+ARC_SPLINE_TOLERANCE = 1e-6
+
+
+def _arc_points(arc: Arc) -> int:
+    """Points of an arc that becomes a spline: the spline through points ``h`` rad apart is
+    at most ``5 r h^4 / 384`` off (the bound of cubic spline interpolation)."""
+
+    h = (384 * ARC_SPLINE_TOLERANCE / (5 * arc.radius)) ** 0.25
+    return max(24, int(np.ceil(abs(arc.end_angle - arc.start_angle) / h)) + 1)
+
+
 # Length (x m_n) over which a root fillet or tip curve bends to meet a flank whose
 # modification changes along the profile tangentially (G1); FGPG's choice.
 G1_BLEND_LENGTH = 0.1
@@ -660,7 +672,7 @@ def modified_pitch(params: GearPairParameters, gear_type: str, profile: Structur
                     pts, angles, rates = _blended(seg, before, after, _flank_rate(i - 1, 1),
                                                   _flank_rate(i + 1, 0), blend_length)
                 else:
-                    pts = seg.points()
+                    pts = seg.points(_arc_points(seg.curve)) if isinstance(seg.curve, Arc) else seg.points()
                     s = np.concatenate([[0.0], np.cumsum(np.hypot(*np.diff(pts, axis=0).T))])
                     angles = before + (after - before) * s / s[-1]
                     rates = [(after - before) / s[-1]] * 2
