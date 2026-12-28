@@ -244,5 +244,14 @@ at `d_Fa` (a negative slope can be combined with a chamfer).
 
 The cutter has the module and pressure angle of the gear. Its outside diameter is derived
 so that it cuts the gear's root circle `m·(z/2 + x − d)`; for a ring gear the cutter meshes
-inside the ring and cuts the ring root circle `m·(|z|/2 − x + d)` (see [Internal gears](fillets.md#internal-gears)). The pre-2.2.3 inch-based keys
-(`Pnd0`, `da0`, `sn0`, …) are no longer used.
+inside the ring and cuts the ring root circle `m·(|z|/2 − x + d)` (see
+[Internal gears](fillets.md#internal-gears)). The pre-2.2.3 inch-based keys (`Pnd0`, `da0`,
+`sn0`, …) are no longer used.
+
+The [basic data](gear-data.md#basic-gear-data-iso-21771-1) gives this outside diameter, `d_a0`,
+for each gear cut by the cutter: compare it with the cutter you have. The root circle follows the
+backlash (see [Backlash `b`](#backlash-b)), so `d_a0` can differ from the cutter's nominal
+diameter `m·(n0 + 2·x0 + 2·d)`. To draw the root that your cutter cuts, change the gear's dedendum
+factor `d` until `d_a0` is your cutter's outside diameter. Example: m = 4 mm, α = 25°, ring
+z = −51, x = 0.2, b = 0.022658 and a 20-tooth cutter with `d` = 1.25 give `d_a0` = 90.0388 mm;
+`d` = 1.2451543 gives 90.0000 mm.

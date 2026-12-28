@@ -128,6 +128,8 @@ class _RootFillet:
     # Smallest radius of curvature of the generated trochoid and the diameter
     # there (ISO 21771-1, 10.4 and 11.4.5), or None (see fillet_curvature).
     curvature: Optional[Tuple[float, float]] = None
+    # Teeth and outside diameter of the shaper cutter used, or None.
+    shaper_cutter: Optional[Tuple[int, float]] = None
 
 
 @dataclass
@@ -165,6 +167,7 @@ def _build_root_fillet(params: GearPairParameters, gear_type: str, tooth: Resolv
     mating = None
     dense = None  # the generated fillet with n points, for its radius of curvature
     curvature = None  # (rho_min, d) where it is found otherwise
+    cutter_used = None  # (z_0, d_a0) of the shaper cutter
 
     # An internal gear is drawn through its complement: the ring's root fillet is
     # where the complement has its tip round.  With the shaper-cutter method that
@@ -183,6 +186,7 @@ def _build_root_fillet(params: GearPairParameters, gear_type: str, tooth: Resolv
                     else ring_cutter.tip_radius_factor)
         secondary = (ring_cutter.protuberance_angle_deg is not None
                      and ring_cutter.protuberance_factor > 0)
+        cutter_used = (ring_cutter.teeth, 2 * ring_fillet.cutter_outside_radius)
         if ring_tip > 0 and not secondary:
             # The same generation with many points, for its radius of curvature.
             ring_dense = _internal_shaper_fillet(params, gear_type, tooth, None,
@@ -218,6 +222,7 @@ def _build_root_fillet(params: GearPairParameters, gear_type: str, tooth: Resolv
         fillet = shaper_fillet_generator.generate_shaper_fillet(
             samples=params.segmentation.root_round,
             dense_samples=fillet_curvature.DENSE_SAMPLES if tip > 0 else 0, **shaper_args)
+        cutter_used = (cutter.teeth, 2 * fillet.cutter_outside_radius)
         if fillet.dense_points is not None:
             def dense(_n, points=fillet.dense_points):
                 return points
@@ -325,7 +330,8 @@ def _build_root_fillet(params: GearPairParameters, gear_type: str, tooth: Resolv
     if dense is not None and ring_fillet is None and ring_mating is None:
         curvature = fillet_curvature.smallest_radius(dense(fillet_curvature.DENSE_SAMPLES))
     return _RootFillet(root1_vertices, root_end_angle, involute_theta_start, involute_theta_end,
-                       undercut_status, base_radius, mating, ring_fillet, ring_mating, curvature)
+                       undercut_status, base_radius, mating, ring_fillet, ring_mating, curvature,
+                       cutter_used)
 
 
 def _build_flank_and_tip(params: GearPairParameters, gear_type: str, tooth: ResolvedTooth,
@@ -653,6 +659,7 @@ def generate_tooth_profile(
         structured_profile.tip_chamfer_thickness = float(tooth.chamfer.tip_thickness)
     structured_profile.flank_modification = side.relief
     structured_profile.fillet_curvature = root.curvature
+    structured_profile.shaper_cutter = root.shaper_cutter
     if end_mill:
         _machining_centre(params, gear_type, root, side, elements, structured_profile, notes)
     structured_profile.internal = gear_spec.teeth < 0
