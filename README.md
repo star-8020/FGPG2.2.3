@@ -526,8 +526,9 @@ conventions.
   The root fillet moves with the flank's root end and the tip round or chamfer with its tip end
   (FGPG's choice: the curves that bound a flank go with it, as when the whole tooth space is cut
   to the modified flank); lands keep their circles, and a mating-optimised fillet that spans the
-  space blends the two flanks' turns, and so does a full root round of a ring or a full tip round,
-  which the pitch cuts on a tooth centre line. The flanks of a pointed tooth end where they meet in
+  space goes over from one flank's turn to the other's, tangent to both flanks (its points stay on
+  their radii), and so does a full root round of a ring or a full tip round, which the pitch cuts on
+  a tooth centre line. The flanks of a pointed tooth end where they meet in
   each section, so its tip diameter changes along the face width (10 µm off both flanks of a tooth with
   z = 12, x = 0.9 lower it by 0.03 mm), and so does the root diameter of a ring with pointed spaces. A
   modification that takes a whole narrow top land off, or gives a pointed tooth one, inside the face
