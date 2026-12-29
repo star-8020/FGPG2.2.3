@@ -148,6 +148,31 @@ class SolidTests(unittest.TestCase):
                 self.assertGreater(points, 100)
                 self.assertLess(worst, 1e-5)
 
+    @for_cases("crowned", "helical", "one flank", "end relief", "twist", "triangular", "external tip")
+    def test_full_rounds_with_flank_line_modifications(self, case):
+        # A ring's full root round and an external full tip round end the pitch on a tooth centre
+        # line; the outlines of neighbouring teeth came apart there (issue #132).
+        ring = replace(RING, root_fillet_method="mating_optimized")
+        params, gear, mods = {
+            "crowned": (ring, "gear2", {"both": {"C_beta": 0.05}}),
+            "helical": (replace(ring, helix_angle_deg=20.0), "gear2", {"both": {"C_beta": 0.01}}),
+            "one flank": (ring, "gear2", {"left": {"C_beta": 0.01}}),
+            "end relief": (ring, "gear2", {"both": {"C_beta_I": 0.01, "L_C_beta_I": 3.0}}),
+            "twist": (ring, "gear2", {"both": {"S_alpha": 0.01, "S_beta": -0.01}}),
+            "triangular": (ring, "gear2", {"both": {"C_Ta": 0.02, "xi_Ta": 21.0}}),
+            "external tip": (replace(SPUR, tooth_edge_radius=0.6), "gear1", {"both": {"C_beta": 0.01}}),
+        }[case]
+        params = replace(params, flank_lines={gear: mods})
+        gear_type = "driven" if gear == "gear2" else "driver"
+        result = gear_core.generate_gear_pair(params)
+        geometry = getattr(result, gear)
+        self.assertNotIn(geometry.profile.segments[0].role, ("top_land", "bottom_land"))
+        report = self.validation.check_shape(self.solid.gear_solid(params, gear_type, result))
+        self.assertTrue(report.valid)
+        self.assertEqual(report.solids, 1)
+        self.assertLess(self.solid.tooth_deviation(params, gear_type, geometry, self.solid.FULL_DETAIL),
+                        1e-4 if case == "triangular" else 1e-5)
+
     @for_cases("both ends", "steep", "spur", "with an end and a tip relief", "ring", "one flank", "mating")
     def test_triangular_end_relief_between_the_sections(self, case):
         # The corner where a triangular end relief starts runs slanted over the flank (issue #127).

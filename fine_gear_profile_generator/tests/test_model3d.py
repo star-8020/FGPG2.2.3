@@ -556,6 +556,8 @@ class ModifiedSectionTests(unittest.TestCase):
             'relief': replace(HELICAL, flank_lines=mods, tip_relief=0.01, tip_relief_diameter=21.0),
             'chamfer': replace(HELICAL, flank_lines=mods, tip_chamfer_height=0.1),
             'ring': _internal(replace(HELICAL, flank_lines=mods)),
+            'full round ring root': _internal(replace(HELICAL, flank_lines=mods, root_fillet_method='mating_optimized')),
+            'full round tip': replace(HELICAL, flank_lines=mods, tooth_edge_radius=0.6),
         }
         for name, params in cases.items():
             result = gear_core.generate_gear_pair(params)
@@ -567,6 +569,36 @@ class ModifiedSectionTests(unittest.TestCase):
                             self.assertLess(outline.chain_gap(loop, closed=True), 1e-12)
         self.assertEqual(model3d.modification_breaks(cases['rack'], 'driver'), [2.0, 17.0])
         self.assertEqual(model3d.modification_breaks(cases['rack'], 'driven'), [])
+
+    def test_round_that_the_pitch_cuts_on_a_centre_line(self):
+        # The full root round of a ring and the full tip round of an external tooth end the pitch on a
+        # tooth centre line (issue #132): the halves of two pitches meet there, at the mean turn of
+        # their flanks, and go over into each other smoothly; the radii do not change.
+        ring = _internal(replace(HELICAL, root_fillet_method='mating_optimized'))
+        for name, base, gear, role in (('ring', ring, 'gear2', 'root_fillet'),
+                                       ('tip', replace(HELICAL, tooth_edge_radius=0.6), 'gear1', 'tip_round')):
+            for mods in ({'both': {'C_beta': 0.05}}, {'left': {'C_beta': 0.02}},
+                         {'both': {'S_beta': -0.02}}, {'both': {'S_alpha': 0.01, 'S_beta': 0.01, 'C_beta': 0.01}}):
+                params = replace(base, flank_lines={gear: mods})
+                gear_type = 'driven' if gear == 'gear2' else 'driver'
+                geometry = getattr(gear_core.generate_gear_pair(params), gear)
+                plain = geometry.profile.segments
+                self.assertEqual((plain[0].role, plain[-1].role), (role, role))
+                chain = model3d.modified_pitch(params, gear_type, geometry.profile, 20.0)
+                pitch = 2 * np.pi / abs(geometry.teeth)
+                c, s = np.cos(pitch), np.sin(pitch)
+                turned = np.array([[c, -s], [s, c]])
+                angle = {}
+                for k in (0, -1):
+                    pts, old = chain[k].points(), plain[k].points()
+                    for end in (0, -1):
+                        self.assertAlmostEqual(np.hypot(*pts[end]), np.hypot(*old[end]), places=12)
+                        angle[k, end] = (np.arctan2(pts[end, 1], pts[end, 0]) - np.arctan2(old[end, 1], old[end, 0]))
+                with self.subTest(name, mods=mods):
+                    self.assertLess(np.hypot(*(turned @ chain[0].start - chain[-1].end)), 1e-12)
+                    np.testing.assert_allclose(turned @ chain[0].start_tangent, chain[-1].end_tangent, atol=1e-12)
+                    self.assertAlmostEqual(angle[0, 0], 0.5 * (angle[0, -1] + angle[-1, 0]), places=12)
+                    self.assertGreater(max(abs(angle[0, -1]), abs(angle[-1, 0])), 1e-5)
 
     def test_base_radius(self):
         result = gear_core.generate_gear_pair(HELICAL)

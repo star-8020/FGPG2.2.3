@@ -685,7 +685,10 @@ def modified_pitch(params: GearPairParameters, gear_type: str, profile: Structur
     with it, as when the whole tooth space is cut to the modified flank).  Lands
     keep their circles: their ends follow the curves they join, their ends on a
     tooth centre line stay.  A curve that spans both flanks (the mating-optimised
-    fillet) blends the two ends' turns along its length.
+    fillet) blends the two ends' turns along its length.  So does one that the ends
+    of the pitch cut in two on the tooth centre line (the full root round of a ring,
+    the full tip round of an external tooth): each half blends from its flank's turn
+    to the mean of both on the centre line, where it meets the half of the next pitch.
     """
 
     segments = profile.segments
@@ -782,6 +785,11 @@ def modified_pitch(params: GearPairParameters, gear_type: str, profile: Structur
 
     ends = [None if s.role in ("top_land", "bottom_land") else end_turns(s) for s in segments]
     blend_length = G1_BLEND_LENGTH * params.module
+    # A round over both flanks that the pitch cuts on its centre line: the turn there.
+    halves = {}
+    if all(ends[k] is not None and segments[k].role != "flank" for k in (0, -1)):
+        middle = 0.5 * (ends[0][1][0] + ends[-1][0][0])
+        halves = {0: (middle, ends[0][1][0]), len(segments) - 1: (ends[-1][0][0], middle)}
 
     def _flank_rate(k, end):
         """The turn rate of segment ``k`` at its ``end`` (0 start, 1 end) if it is a flank."""
@@ -789,30 +797,36 @@ def modified_pitch(params: GearPairParameters, gear_type: str, profile: Structur
             return ends[k][end][1]
         return None
 
+    def blended_across(i, seg, before, after):
+        """Segment ``i``, a round over both flanks or half of one: its turn goes from
+        ``before`` to ``after`` along its length."""
+        if any(m.varies_along_profile for m in mods.values()):
+            pts, angles, rates = _blended(seg, before, after, _flank_rate(i - 1, 1), _flank_rate(i + 1, 0),
+                                          blend_length)
+        else:
+            pts = seg.points(_arc_points(seg.curve)) if isinstance(seg.curve, Arc) else seg.points()
+            s = np.concatenate([[0.0], np.cumsum(np.hypot(*np.diff(pts, axis=0).T))])
+            angles = before + (after - before) * s / s[-1]
+            rates = [(after - before) / s[-1]] * 2
+        return ProfileSegment(
+            role=seg.role, side=seg.side, curve=Spline([tuple(map(float, p)) for p in _rotate(pts, angles)]),
+            start_tangent=_turned_tangent(seg.start_tangent, pts[0], before, rates[0]),
+            end_tangent=_turned_tangent(seg.end_tangent, pts[-1], after, rates[1]),
+            reverse=seg.reverse, smooth=seg.smooth)
+
     out = []
     for i, seg in enumerate(segments):
         known = ends[i]
+        if i in halves:
+            out.append(blended_across(i, seg, *halves[i]))
+            continue
         if seg.role in ("top_land", "bottom_land") or known is None:
             # Ends follow the neighbouring curves; chain ends (tooth centre lines) stay.
             before = ends[i - 1][1][0] if i > 0 and ends[i - 1] is not None else 0.0
             after = ends[i + 1][0][0] if i + 1 < len(segments) and ends[i + 1] is not None else 0.0
             if seg.side is None and seg.role not in ("top_land", "bottom_land"):
                 # A curve across the space: blend along its length.
-                if any(m.varies_along_profile for m in mods.values()):
-                    pts, angles, rates = _blended(seg, before, after, _flank_rate(i - 1, 1),
-                                                  _flank_rate(i + 1, 0), blend_length)
-                else:
-                    pts = seg.points(_arc_points(seg.curve)) if isinstance(seg.curve, Arc) else seg.points()
-                    s = np.concatenate([[0.0], np.cumsum(np.hypot(*np.diff(pts, axis=0).T))])
-                    angles = before + (after - before) * s / s[-1]
-                    rates = [(after - before) / s[-1]] * 2
-                new = _rotate(pts, angles)
-                out.append(ProfileSegment(
-                    role=seg.role, side=seg.side, curve=Spline([tuple(map(float, p)) for p in new]),
-                    start_tangent=_turned_tangent(seg.start_tangent, pts[0], before, rates[0]),
-                    end_tangent=_turned_tangent(seg.end_tangent, pts[-1], after, rates[1]),
-                    reverse=seg.reverse, smooth=seg.smooth))
-                ends[i] = [(before, rates[0]), (after, rates[1])]
+                out.append(blended_across(i, seg, before, after))
                 continue
             arc = seg.curve
             first, last = (after, before) if seg.reverse else (before, after)

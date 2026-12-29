@@ -526,7 +526,8 @@ conventions.
   The root fillet moves with the flank's root end and the tip round or chamfer with its tip end
   (FGPG's choice: the curves that bound a flank go with it, as when the whole tooth space is cut
   to the modified flank); lands keep their circles, and a mating-optimised fillet that spans the
-  space blends the two flanks' turns. The modifications of a flank add up (8.6). A line of
+  space blends the two flanks' turns, and so does a full root round of a ring or a full tip round,
+  which the pitch cuts on a tooth centre line. The modifications of a flank add up (8.6). A line of
   contact is where the roll angle plus (or minus, as the involute unwinds) the section's helix
   turn is the same; `tests/test_model3d.py` checks that these are straight lines tangent to the
   base cylinder. A triangular end relief starts with a corner along such a slanted line, which one
