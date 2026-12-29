@@ -600,6 +600,48 @@ class ModifiedSectionTests(unittest.TestCase):
                     self.assertAlmostEqual(angle[0, 0], 0.5 * (angle[0, -1] + angle[-1, 0]), places=12)
                     self.assertGreater(max(abs(angle[0, -1]), abs(angle[-1, 0])), 1e-5)
 
+    def test_rounds_over_both_flanks_meet_them_tangentially(self):
+        # Issue #135: with crowning alone the turn of such a round changed evenly along it, and the
+        # round met each flank at an angle (0.7 to 1.2 deg at 10 um, 6 deg at 50 um).
+        mating = replace(HELICAL, root_fillet_method='mating_optimized')
+        cases = {'root': (mating, 'gear1', 'root_fillet'), 'ring root': (_internal(mating), 'gear2', 'root_fillet'),
+                 'tip': (replace(HELICAL, tooth_edge_radius=0.6), 'gear1', 'tip_round'),
+                 'rack root': (replace(HELICAL, hob_edge_radius=0.6), 'gear1', 'root_fillet'),
+                 'ring tip': (_internal(replace(HELICAL, tooth_edge_radius=0.9)), 'gear2', 'tip_round')}
+        for name, (base, gear, role) in cases.items():
+            for mods in ({'both': {'C_beta': 0.05}}, {'left': {'C_beta': 0.01}}, {'both': {'C_H_beta': -0.02}},
+                         {'both': {'C_beta': 0.01, 'S_beta': 0.01}}):
+                params = replace(base, flank_lines={gear: mods})
+                gear_type = 'driven' if gear == 'gear2' else 'driver'
+                geometry = getattr(gear_core.generate_gear_pair(params), gear)
+                plain = geometry.profile.segments
+                chain = model3d.modified_pitch(params, gear_type, geometry.profile, 20.0)
+                joins = 0
+                for k in range(1, len(chain)):
+                    if {chain[k - 1].role, chain[k].role} != {'flank', role} or not plain[k].smooth:
+                        continue
+                    joins += 1
+                    with self.subTest(name, mods=mods, join=k):
+                        np.testing.assert_allclose(chain[k - 1].end_tangent, chain[k].start_tangent, atol=1e-12)
+                with self.subTest(name, mods=mods):
+                    self.assertEqual(joins, 2)
+                    for old, new in zip(plain, chain, strict=True):
+                        if new.role != role:
+                            continue
+                        # The points only turn, by an amount between those of the flanks.
+                        points = new.points()
+                        if isinstance(old.curve, Arc):
+                            before = old.points(len(points))
+                        elif len(old.points()) == len(points):
+                            before = old.points()
+                        else:
+                            before = model3d._resampled(old, len(points))
+                        np.testing.assert_allclose(np.hypot(*points.T), np.hypot(*before.T), atol=1e-12)
+                        turn = np.arctan2(*points.T[::-1]) - np.arctan2(*before.T[::-1])
+                        if 'S_beta' not in mods.get('both', {}):
+                            self.assertGreater(min(np.diff(turn).min(), 0.0) if turn[-1] > turn[0]
+                                               else -max(np.diff(turn).max(), 0.0), -1e-15)
+
     def test_full_round_root_of_a_rack_in_two_fillets(self):
         # A rack tip round at its largest (c = 0.510 at 20 deg) leaves two fillets that meet on the
         # space centre line: they stay together there, at the mean turn, whatever each flank does.

@@ -644,11 +644,28 @@ def _arc_points(arc: Arc) -> int:
 G1_BLEND_LENGTH = 0.1
 
 
+def _eased(first: float, last: float, s: np.ndarray, centre: Optional[int] = None):
+    """Turns from ``first`` to ``last`` along a curve with the arc lengths ``s``, and their
+    rates at its ends: a cubic whose rate is 0 at both ends, so that the curve keeps the
+    tangents it is turned with there.  ``centre``: the curve is half of a round, with its
+    start (0) or end (1) on the centre line: the half of that cubic, 1.5 x steeper there
+    than on average."""
+
+    x = s / s[-1]
+    if centre is None:
+        part, slopes = x * x * (3 - 2 * x), (0.0, 0.0)
+    elif centre == 1:
+        part, slopes = 0.5 * x * x * (3 - x), (0.0, 1.5)
+    else:
+        part, slopes = 1 - 0.5 * (1 - x) ** 2 * (2 + x), (1.5, 0.0)
+    return first + (last - first) * part, [k * (last - first) / s[-1] for k in slopes]
+
+
 def _blended(seg: ProfileSegment, first: float, last: float, start_rate, end_rate,
-             blend_length: float):
+             blend_length: float, centre: Optional[int] = None):
     """Points of a curve next to a modified flank and their turns: the turns go from
-    ``first`` to ``last`` linearly along the curve, and within ``blend_length`` of an
-    end that joins a flank they bend so that their rate there is the flank's
+    ``first`` to ``last`` along the curve (:func:`_eased`), and within ``blend_length`` of
+    an end that joins a flank they bend so that their rate there is the flank's
     (``start_rate``/``end_rate``; ``None`` for an end that does not join one).  The
     curve then meets the flank with the flank's tangent.  Returns the points, their
     turns and the rates at both ends."""
@@ -659,16 +676,14 @@ def _blended(seg: ProfileSegment, first: float, last: float, start_rate, end_rat
     count = int(min(400, max(len(length_hint), np.ceil(10 * total / blend) + 1)))
     pts = seg.points(count) if isinstance(seg.curve, Arc) else _resampled(seg, count)
     s = np.concatenate([[0.0], np.cumsum(np.hypot(*np.diff(pts, axis=0).T))])
-    base_rate = (last - first) / s[-1]
-    angles = first + base_rate * s
-    rates = [base_rate, base_rate]
+    angles, rates = _eased(first, last, s, centre)
     if start_rate is not None:
         sigma = np.clip(s, 0.0, blend)
-        angles = angles + (start_rate - base_rate) * sigma * (1 - sigma / blend) ** 2
+        angles = angles + (start_rate - rates[0]) * sigma * (1 - sigma / blend) ** 2
         rates[0] = start_rate
     if end_rate is not None:
         sigma = np.clip(s[-1] - s, 0.0, blend)
-        angles = angles - (end_rate - base_rate) * sigma * (1 - sigma / blend) ** 2
+        angles = angles - (end_rate - rates[1]) * sigma * (1 - sigma / blend) ** 2
         rates[1] = end_rate
     return pts, angles, rates
 
@@ -737,7 +752,8 @@ def modified_pitch(params: GearPairParameters, gear_type: str, profile: Structur
     with it, as when the whole tooth space is cut to the modified flank).  Lands
     keep their circles: their ends follow the curves they join, their ends on a
     tooth centre line stay.  A curve that spans both flanks (the mating-optimised
-    fillet) blends the two ends' turns along its length.  So does one that the ends
+    fillet) goes over from one end's turn to the other's along its length and meets each
+    flank tangentially (:func:`_eased`; FGPG's choice).  So does one that the ends
     of the pitch cut in two on the tooth centre line (the full root round of a ring,
     the full tip round of an external tooth), and one of two fillets that meet on the
     space centre line (a full round root cut by a rack): each half blends from its
@@ -853,7 +869,7 @@ def modified_pitch(params: GearPairParameters, gear_type: str, profile: Structur
         if (all(ends[j] is not None and segments[j].role != "flank" for j in (i, k))
                 and segments[i].side != segments[k].side):
             middle = 0.5 * (ends[i][0][0] + ends[k][1][0])
-            halves.update({i: (ends[i][0][0], middle), k: (middle, ends[k][1][0])})
+            halves.update({i: (ends[i][0][0], middle, 1), k: (middle, ends[k][1][0], 0)})
 
     def _flank_rate(k, end):
         """The turn rate of segment ``k`` at its ``end`` (0 start, 1 end) if it is a flank."""
@@ -861,17 +877,16 @@ def modified_pitch(params: GearPairParameters, gear_type: str, profile: Structur
             return ends[k][end][1]
         return None
 
-    def blended_across(i, seg, before, after):
-        """Segment ``i``, a round over both flanks or half of one: its turn goes from
-        ``before`` to ``after`` along its length."""
+    def blended_across(i, seg, before, after, centre=None):
+        """Segment ``i``, a round over both flanks or half of one (``centre``: its end on
+        the centre line): its turn goes from ``before`` to ``after`` along its length."""
         if any(m.varies_along_profile for m in mods.values()):
             pts, angles, rates = _blended(seg, before, after, _flank_rate(i - 1, 1), _flank_rate(i + 1, 0),
-                                          blend_length)
+                                          blend_length, centre)
         else:
             pts = seg.points(_arc_points(seg.curve)) if isinstance(seg.curve, Arc) else seg.points()
             s = np.concatenate([[0.0], np.cumsum(np.hypot(*np.diff(pts, axis=0).T))])
-            angles = before + (after - before) * s / s[-1]
-            rates = [(after - before) / s[-1]] * 2
+            angles, rates = _eased(before, after, s, centre)
         return ProfileSegment(
             role=seg.role, side=seg.side, curve=Spline([tuple(map(float, p)) for p in _rotate(pts, angles)]),
             start_tangent=_turned_tangent(seg.start_tangent, pts[0], before, rates[0]),
