@@ -120,6 +120,9 @@ class ResolvedTooth:
     # (ISO 21771-1, 9.3), a factor of the module, already taken off ``dedendum``;
     # 0 without one.
     allowance_raise: float = 0.0
+    # Addendum (x m) asked for when the flanks meet before that tip circle (a pointed
+    # tip, ``addendum`` being where they meet); None for a tooth with a top land.
+    uncut_addendum: Optional[float] = None
     # Internal gear: roll (tan alpha) where the ring's tip round leaves the involute and the
     # polar angle of the arc's centre (gear_math.ring_tip_round), its radius being
     # ``hob_edge`` x m; None for an external gear and for a ring whose tip circle lies
@@ -157,6 +160,7 @@ def resolve_tooth(params: GearPairParameters, gear_type: str) -> ResolvedTooth:
 
     # Narrow or pointed tips: shrink the tip round / top the tip instead of
     # producing a folded outline.
+    asked = addendum_calc
     addendum_calc, tooth_edge_calc, tip_notes = gear_math.fit_tooth_tip(
         teeth_calc, params.pressure_angle_deg, shift_calc, backlash_calc,
         addendum_calc, tooth_edge_calc,
@@ -232,6 +236,7 @@ def resolve_tooth(params: GearPairParameters, gear_type: str) -> ResolvedTooth:
         alignment_angle=alignment_angle, protuberance=protuberance,
         protuberance_angle=protuberance_angle, chamfer=chamfer, relief=relief,
         allowance_raise=allowance_raise, ring_tip=ring_tip,
+        uncut_addendum=asked if addendum_calc < asked else None,
     )
 
 

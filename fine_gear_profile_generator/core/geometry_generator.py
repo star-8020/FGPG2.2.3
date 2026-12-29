@@ -710,6 +710,9 @@ def generate_tooth_profile(
     if end_mill:
         _machining_centre(params, gear_type, root, side, elements, structured_profile, notes)
     structured_profile.internal = gear_spec.teeth < 0
+    if tooth.uncut_addendum is not None:
+        structured_profile.uncut_tip_radius = float(
+            params.module * (tooth.teeth / 2 + tooth.shift + tooth.uncut_addendum))
     structured_profile.segments = outline.pitch_chain(outline_parts, internal=gear_spec.teeth < 0)
     ring_mating, mating = root.ring_mating, root.mating
     if ring_mating is not None:

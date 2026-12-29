@@ -600,6 +600,77 @@ class ModifiedSectionTests(unittest.TestCase):
                     self.assertAlmostEqual(angle[0, 0], 0.5 * (angle[0, -1] + angle[-1, 0]), places=12)
                     self.assertGreater(max(abs(angle[0, -1]), abs(angle[-1, 0])), 1e-5)
 
+    def test_full_round_root_of_a_rack_in_two_fillets(self):
+        # A rack tip round at its largest (c = 0.510 at 20 deg) leaves two fillets that meet on the
+        # space centre line: they stay together there, at the mean turn, whatever each flank does.
+        base = replace(HELICAL, hob_edge_radius=0.6)
+        for mods in ({'both': {'C_beta': 0.05}}, {'left': {'C_beta': 0.02}}, {'both': {'S_alpha': 0.01, 'S_beta': 0.01}}):
+            params = replace(base, flank_lines={'gear1': mods})
+            geometry = gear_core.generate_gear_pair(params).gear1
+            roles = [s.role for s in geometry.profile.segments]
+            self.assertIn(('root_fillet', 'root_fillet'), list(zip(roles, roles[1:], strict=False)))
+            k = roles.index('root_fillet')
+            chain = model3d.modified_pitch(params, 'driver', geometry.profile, 20.0)
+            with self.subTest(mods=mods):
+                self.assertLess(outline.chain_gap(chain), 1e-12)
+                np.testing.assert_allclose(chain[k].end_tangent, chain[k + 1].start_tangent, atol=1e-12)
+                self.assertAlmostEqual(np.hypot(*chain[k].end), np.hypot(*geometry.profile.segments[k].end), places=12)
+
+    def test_flanks_of_a_pointed_tooth_end_where_they_meet(self):
+        # Issue #134: a pointed tooth has no land that takes up the flanks' turns.  Each section's flanks
+        # are the involutes turned by the modification at their own place, up to where they meet: nearer
+        # the axis with material off, farther out with material added (for a ring's root the other way).
+        spur = replace(BASE, face_width=10.0, driver=replace(BASE.driver, teeth=12, profile_shift=0.9))
+        helical = replace(spur, helix_angle_deg=20.0, driver=replace(spur.driver, profile_shift=0.95))
+        ring = replace(BASE, face_width=10.0, pressure_angle_deg=25.0, tooth_edge_radius=0.0,
+                       driver=replace(BASE.driver, teeth=12),
+                       driven=replace(BASE.driven, teeth=-20, profile_shift=-0.5))
+        mods = {'off': ({'both': {'C_beta': 0.01}}, 1), 'added': ({'both': {'C_H_beta': -0.01}}, -1),
+                'twist': ({'both': {'S_alpha': 0.01, 'S_beta': -0.01}}, -1), 'one': ({'left': {'C_beta': 0.02}}, 1)}
+        for name, base, gear in (('spur', spur, 'gear1'), ('helical', helical, 'gear1'), ('ring', ring, 'gear2'),
+                                 ('profile slope', replace(spur, profile_slope=-0.02), 'gear1')):
+            gear_type = 'driven' if gear == 'gear2' else 'driver'
+            for kind, (values, off) in mods.items():
+                params = replace(base, flank_lines={gear: values})
+                geometry = getattr(gear_core.generate_gear_pair(params), gear)
+                plain, rb = geometry.profile.segments, model3d.base_radius(params, gear_type)
+                self.assertEqual((plain[0].role, plain[-1].role), ('flank', 'flank'))
+                relief = geometry.profile.flank_modification
+
+                def polar(rho, rb=rb, relief=relief):
+                    return rho / rb - np.arctan(rho / rb) + (0.0 if relief is None else relief.amount(rho) / rb)
+
+                chain = model3d.modified_pitch(params, gear_type, geometry.profile, 10.0)
+                with self.subTest(name, mods=kind):
+                    shape = model3d.modified_section(params, gear_type, geometry, 10.0)
+                    self.assertLess(max(outline.chain_gap(loop, closed=True) for loop in shape.loops), 1e-12)
+                    for k, way in ((0, -1), (-1, 1)):
+                        side = plain[k].side
+                        end = plain[k].end if k else plain[k].start
+                        points = chain[k].points()
+                        radii = np.hypot(*points.T)
+                        rho, drawn = (np.sqrt(np.sum(np.atleast_2d(p) ** 2, axis=1) - rb ** 2) for p in (points, end))
+                        rolls = model3d._flank_frame(params, gear_type, geometry.profile, side)
+                        u = (rho - rolls.rolls[0]) / (rolls.rolls[1] - rolls.rolls[0])
+                        amount = params.flank_line(gear_type, side).amount(10.0, 10.0, u)
+                        expected = np.arctan2(end[1], end[0]) + way * (polar(rho) - polar(drawn)) + rolls.off * amount / rb
+                        np.testing.assert_allclose(np.arctan2(*points.T[::-1]), expected, atol=1e-13)
+                        tip = radii[-1 if k else 0]
+                        self.assertGreater((np.hypot(*end) - tip) * off * (-1 if gear == 'gear2' else 1)
+                                           if (name, kind) != ('ring', 'twist') else 1.0, 1e-3)
+
+    def test_sections_without_a_whole_tip_are_refused_with_the_reason(self):
+        # A land narrower than what a modification takes off, or a pointed tooth that would get one:
+        # the number of faces would change inside the face width.
+        spur = replace(BASE, face_width=10.0, tooth_edge_radius=0.0)
+        for shift, mods, reason in ((0.72, {'C_beta': 0.05}, 'whole narrow top land'),
+                                    (0.75, {'C_H_beta': -0.02}, 'a land would start inside the face width')):
+            params = replace(spur, driver=replace(BASE.driver, teeth=12, profile_shift=shift),
+                             flank_lines={'gear1': {'both': mods}})
+            geometry = gear_core.generate_gear_pair(params).gear1
+            with self.subTest(shift), self.assertRaisesRegex(ValueError, f'Gear 1: .*10 mm from face I .*{reason}'):
+                model3d.modified_pitch(params, 'driver', geometry.profile, 10.0)
+
     def test_base_radius(self):
         result = gear_core.generate_gear_pair(HELICAL)
         section = result.section

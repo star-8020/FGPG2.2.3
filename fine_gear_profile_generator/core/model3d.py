@@ -31,9 +31,11 @@ Body
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
+from itertools import pairwise
 from typing import List, Optional, Tuple
 
 import numpy as np
+from scipy.optimize import brentq
 
 from . import outline, projection, transformations
 from .models import FLANK_SIDES, Arc, GearPairParameters, ProfileSegment, Spline, StructuredToothProfile
@@ -671,6 +673,56 @@ def _blended(seg: ProfileSegment, first: float, last: float, start_rate, end_rat
     return pts, angles, rates
 
 
+def _pointed_flanks(profile: StructuredToothProfile, rb: float, turn, depth: float,
+                    gear_type: str) -> List[ProfileSegment]:
+    """The pitch of a tooth without a land on its centre line (a pointed tip, or a ring's
+    pointed root), its two last flank curves ending where the flanks of the section at
+    ``depth``, turned by ``turn(side, radius)``, meet.
+
+    The drawn flanks meet on the centre line; turned, they meet nearer the axis where
+    material is taken off and farther out where it is added (the involutes run on; for a
+    ring the other way), up to the circle asked for (``uncut_tip_radius``).  The curves are
+    the drawn involutes with their profile modification, before their turn.
+    """
+
+    segments = list(profile.segments)
+    last = segments[-1]
+    rho = np.sqrt(np.maximum(np.sum(np.array([last.start, last.end]) ** 2, axis=1) - rb ** 2, 0.0))
+    (centre,) = _polar(last.end[None, :])
+
+    relief = profile.flank_modification
+
+    def polar(r):  # of the last flank, which is drawn up to the centre line
+        out = centre + (r - rho[1]) / rb - np.arctan(r / rb) + np.arctan(rho[1] / rb)
+        return out if relief is None else out + (relief.amount(r) - relief.amount(rho[1])) / rb
+
+    def apart(r):  # the angle by which the flanks are past each other
+        radius = np.hypot(r, rb)
+        return float(2 * (polar(r) - centre) + turn(last.side, radius) - turn(segments[0].side, radius))
+
+    label = "Gear 2" if gear_type == "driven" else "Gear 1"
+    uncut = profile.uncut_tip_radius or float(np.hypot(rho[1], rb))
+    most = float(np.sqrt(uncut ** 2 - rb ** 2))
+    place = f"{label}: the flank line modifications at {depth:.4g} mm from face I"
+    if apart(rho[0]) >= 0:
+        raise ValueError(f"{place} take more off than the pointed tooth has: its flanks meet at the start of the "
+                         "involute. Reduce the amounts.")
+    if apart(most) < 0:
+        raise ValueError(f"{place} add material, and the flanks of the pointed tooth no longer meet within the "
+                         f"diameter {2 * uncut:.4f} mm asked for: a land would start inside the face width. "
+                         f"Reduce the {'dedendum' if profile.internal else 'addendum'} or the amounts.")
+    meet = float(brentq(apart, rho[0], most, xtol=1e-14, rtol=1e-15))
+    rolls = np.linspace(rho[0], meet, len(last.points()))
+    angles = polar(rolls)
+    points = np.hypot(rolls, rb)[:, None] * np.column_stack([np.cos(angles), np.sin(angles)])
+    points[0] = last.start
+    segments[-1] = replace(last, curve=Spline([tuple(map(float, p)) for p in points]),
+                           end_tangent=outline.involute_tangent(meet / rb, polar(meet) - meet / rb + np.arctan(meet / rb))
+                           if relief is None else outline.relieved_tangent(relief, meet))
+    segments[0] = replace(outline._mirrored(segments[-1]), smooth=segments[0].smooth)
+    return segments
+
+
 def modified_pitch(params: GearPairParameters, gear_type: str, profile: StructuredToothProfile,
                    depth: float) -> List[ProfileSegment]:
     """One pitch of the outline chain (:attr:`StructuredToothProfile.segments`) with the
@@ -687,8 +739,11 @@ def modified_pitch(params: GearPairParameters, gear_type: str, profile: Structur
     tooth centre line stay.  A curve that spans both flanks (the mating-optimised
     fillet) blends the two ends' turns along its length.  So does one that the ends
     of the pitch cut in two on the tooth centre line (the full root round of a ring,
-    the full tip round of an external tooth): each half blends from its flank's turn
-    to the mean of both on the centre line, where it meets the half of the next pitch.
+    the full tip round of an external tooth), and one of two fillets that meet on the
+    space centre line (a full round root cut by a rack): each half blends from its
+    flank's turn to the mean of both on the centre line, where it meets the other half.
+    The flanks of a pointed tooth end where they meet (:func:`_pointed_flanks`), so its
+    tip diameter changes with the depth.
     """
 
     segments = profile.segments
@@ -703,6 +758,9 @@ def modified_pitch(params: GearPairParameters, gear_type: str, profile: Structur
     triangular = {side: bool(m.triangular_tip or m.triangular_root) for side, m in mods.items()}
 
     tau = float(section_turn(params, gear_type, depth))
+    pointed = segments[0].role == segments[-1].role == "flank"  # no land on the tooth centre line
+    # Its flanks may meet beyond the drawn ones: beyond the tip, or the root of a ring.
+    least, most = (0.0, 1.0) if not pointed else (-np.inf, 1.0) if profile.internal else (0.0, np.inf)
 
     def triangular_turn(side, rho):
         flank = flanks[side]
@@ -713,10 +771,13 @@ def modified_pitch(params: GearPairParameters, gear_type: str, profile: Structur
         radius = np.asarray(radius, dtype=float)
         rho = np.sqrt(np.maximum(radius ** 2 - rb ** 2, 0.0))
         rho_f, rho_a = flanks[side].rolls
-        u = np.clip((rho - rho_f) / (rho_a - rho_f), 0.0, 1.0)
+        u = np.clip((rho - rho_f) / (rho_a - rho_f), least, most)
         amount = flank_line_amount(params, gear_type, mods[side], depth, u, 2 * radius) + relief
         out = flanks[side].off * amount / rb
         return out + triangular_turn(side, rho) if whole and triangular[side] else out
+
+    if pointed:
+        segments = _pointed_flanks(profile, rb, turn, depth, gear_type)
 
     def flank_end(side, point, tangent, other, strip=0.0):
         """Turn and its rate along the curve at an end of a flank curve; ``other`` is the
@@ -785,11 +846,14 @@ def modified_pitch(params: GearPairParameters, gear_type: str, profile: Structur
 
     ends = [None if s.role in ("top_land", "bottom_land") else end_turns(s) for s in segments]
     blend_length = G1_BLEND_LENGTH * params.module
-    # A round over both flanks that the pitch cuts on its centre line: the turn there.
+    # A round over both flanks in two halves, which meet on a centre line: at the ends of the
+    # pitch or in the middle of the space.  Their turns go to the mean there.
     halves = {}
-    if all(ends[k] is not None and segments[k].role != "flank" for k in (0, -1)):
-        middle = 0.5 * (ends[0][1][0] + ends[-1][0][0])
-        halves = {0: (middle, ends[0][1][0]), len(segments) - 1: (ends[-1][0][0], middle)}
+    for i, k in pairwise([len(segments) - 1, *range(len(segments))]):  # the pitch and the next one
+        if (all(ends[j] is not None and segments[j].role != "flank" for j in (i, k))
+                and segments[i].side != segments[k].side):
+            middle = 0.5 * (ends[i][0][0] + ends[k][1][0])
+            halves.update({i: (ends[i][0][0], middle), k: (middle, ends[k][1][0])})
 
     def _flank_rate(k, end):
         """The turn rate of segment ``k`` at its ``end`` (0 start, 1 end) if it is a flank."""
@@ -871,7 +935,26 @@ def modified_pitch(params: GearPairParameters, gear_type: str, profile: Structur
             start_tangent=_turned_tangent(seg.start_tangent, pts[0], *known[0]),
             end_tangent=_turned_tangent(seg.end_tangent, pts[-1], *known[1]),
             reverse=seg.reverse, smooth=seg.smooth))
+    _check_lands(out, depth, gear_type)
     return out
+
+
+def _check_lands(segments: List[ProfileSegment], depth: float, gear_type: str) -> None:
+    """Raise ``ValueError`` when a flank line modification leaves nothing of a land (a top land
+    with material off, a bottom land with material added)."""
+
+    def width(seg):
+        return seg.curve.end_angle - seg.curve.start_angle
+
+    lands = [seg for seg in segments if seg.role in ("top_land", "bottom_land")]
+    # The two halves on the centre lines at the pitch's ends are one land.
+    for land in ([seg for seg in lands if seg.side is not None], *[[seg] for seg in lands if seg.side is None]):
+        if land and sum(map(width, land)) <= 0:
+            name, change = {"top_land": ("top land", "take the whole narrow top land off"),
+                            "bottom_land": ("bottom land", "fill the whole narrow bottom land")}[land[0].role]
+            raise ValueError(
+                f"{'Gear 2' if gear_type == 'driven' else 'Gear 1'}: the flank line modifications at {depth:.4g} mm "
+                f"from face I {change}, so the {name} would end inside the face width. Reduce the amounts.")
 
 
 def modified_section(params: GearPairParameters, gear_type: str, geometry, depth: float) -> outline.GearOutline:
