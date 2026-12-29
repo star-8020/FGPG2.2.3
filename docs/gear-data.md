@@ -359,7 +359,7 @@ elliptical ring cutter reduces to the spur one and its fillet lies on the moving
     meet on the tooth centre line.
   - If the flanks cross before the tip circle (a pointed tooth), the tip circle is reduced to
     the point where they meet, and the tip round is removed. The contact ratio then uses the
-    reduced tip.
+    reduced tip. With flank line modifications the 3D model finds that point in every section.
   - A ring's tip round `e` that is too large is reduced in the same way. A ring tooth whose flanks
     meet before its tip circle stops with an error asking for a smaller addendum or profile shift.
   - A ring tip circle inside the base circle, where no involute exists, keeps the curve of the rack

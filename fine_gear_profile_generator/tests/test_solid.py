@@ -173,6 +173,34 @@ class SolidTests(unittest.TestCase):
         self.assertLess(self.solid.tooth_deviation(params, gear_type, geometry, self.solid.FULL_DETAIL),
                         1e-4 if case == "triangular" else 1e-5)
 
+    @for_cases("spur", "helical", "added", "twist", "triangular", "herringbone", "ring", "full round root")
+    def test_pointed_teeth_with_flank_line_modifications(self, case):
+        # The flanks of a pointed tooth end where they meet in each section (issue #134).
+        spur = replace(SPUR, face_width=10.0, driver=replace(SPUR.driver, teeth=12, profile_shift=0.9))
+        helical = replace(spur, helix_angle_deg=20.0, driver=replace(spur.driver, profile_shift=0.95))
+        ring = replace(RING, face_width=10.0, pressure_angle_deg=25.0, tooth_edge_radius=0.0,
+                       driver=replace(RING.driver, teeth=12), driven=replace(RING.driven, teeth=-20, profile_shift=-0.5))
+        params, gear, mods = {
+            "spur": (spur, "gear1", {"both": {"C_beta": 0.05}}),
+            "helical": (helical, "gear1", {"left": {"C_beta": 0.01}, "right": {"C_beta_I": 0.01, "L_C_beta_I": 3.0}}),
+            "added": (helical, "gear1", {"both": {"C_H_beta": -0.01}}),
+            "twist": (spur, "gear1", {"both": {"S_alpha": 0.01, "S_beta": -0.01}}),
+            "triangular": (helical, "gear1", {"both": {"C_Ta": 0.02, "xi_Ta": 38.0}}),
+            "herringbone": (replace(helical, face_width=20.0, herringbone=True), "gear1", {"both": {"C_beta": 0.01}}),
+            "ring": (ring, "gear2", {"both": {"C_beta": 0.01, "S_beta": 0.01}}),
+            "full round root": (replace(HELICAL, hob_edge_radius=0.6), "gear1", {"both": {"C_beta": 0.01}}),
+        }[case]
+        params = replace(params, flank_lines={gear: mods})
+        gear_type = "driven" if gear == "gear2" else "driver"
+        result = gear_core.generate_gear_pair(params)
+        geometry = getattr(result, gear)
+        self.assertEqual(geometry.profile.uncut_tip_radius is None, case == "full round root")
+        report = self.validation.check_shape(self.solid.gear_solid(params, gear_type, result))
+        self.assertTrue(report.valid)
+        self.assertEqual(report.solids, 1)
+        self.assertLess(self.solid.tooth_deviation(params, gear_type, geometry, self.solid.FULL_DETAIL),
+                        1e-4 if case == "triangular" else 1e-5)
+
     @for_cases("both ends", "steep", "spur", "with an end and a tip relief", "ring", "one flank", "mating")
     def test_triangular_end_relief_between_the_sections(self, case):
         # The corner where a triangular end relief starts runs slanted over the flank (issue #127).

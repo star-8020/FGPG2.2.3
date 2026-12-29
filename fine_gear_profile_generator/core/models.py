@@ -165,6 +165,9 @@ class StructuredToothProfile:
     segments: List["ProfileSegment"] = field(default_factory=list)
     # True for an internal gear: the outline drawn is the complement of the ring.
     internal: bool = False
+    # Radius (mm) of the tip circle asked for when the flanks meet before it (a pointed tip,
+    # with ``tip_radius`` where they meet; for an internal gear the root circle), else None.
+    uncut_tip_radius: Optional[float] = None
     # Shape error of the drawn splines and the point counts chosen for them when
     # a shape tolerance is given (core.segmentation.ShapeAccuracy), else None.
     shape_accuracy: Optional[object] = None

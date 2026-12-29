@@ -527,7 +527,11 @@ conventions.
   (FGPG's choice: the curves that bound a flank go with it, as when the whole tooth space is cut
   to the modified flank); lands keep their circles, and a mating-optimised fillet that spans the
   space blends the two flanks' turns, and so does a full root round of a ring or a full tip round,
-  which the pitch cuts on a tooth centre line. The modifications of a flank add up (8.6). A line of
+  which the pitch cuts on a tooth centre line. The flanks of a pointed tooth end where they meet in
+  each section, so its tip diameter changes along the face width (10 µm off both flanks of a tooth with
+  z = 12, x = 0.9 lower it by 0.03 mm), and so does the root diameter of a ring with pointed spaces. A
+  modification that takes a whole narrow top land off, or gives a pointed tooth one, inside the face
+  width stops with an error. The modifications of a flank add up (8.6). A line of
   contact is where the roll angle plus (or minus, as the involute unwinds) the section's helix
   turn is the same; `tests/test_model3d.py` checks that these are straight lines tangent to the
   base cylinder. A triangular end relief starts with a corner along such a slanted line, which one
