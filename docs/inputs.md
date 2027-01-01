@@ -130,7 +130,8 @@ gear the chamfer is a second involute of the chamfering base diameter
 | `tip_chamfer_angle` (*Chamfer Angle, alpha_KP0*, `--tip-chamfer-angle`) | Normal chamfering pressure angle `α_KP0` in degrees, above the pressure angle and below 90 (default 30). |
 
 `tip_chamfer_hk2` and `tip_chamfer_angle2` (`--tip-chamfer-2`, `--tip-chamfer-angle-2`) give
-gear 2 its own values; blank uses the gear 1 values.
+gear 2 its own values; blank uses the gear 1 values, except that an internal gear 2 has a chamfer only
+with its own height (a note says so).
 
 The involute flank runs up to `d_Fa`, the chamfer from there to the tip circle, and the tip round
 `e`, if any, now joins the chamfer to the tip circle. A note gives `h_K`, `d_Fa`, the tip thickness
@@ -143,9 +144,9 @@ involute, or is lower than the tip round is refused.
 Example: the default pair with `h_K = 0.1` mm and `α_KP0 = 30°` gives `d_Fa = 20.2` mm and
 `s_aK = 0.502` mm for gear 1, and the drawn contact ratio falls from 1.478 to 1.411.
 
-The chamfer applies to external gears, spur or helical, with the rack or shaper fillet. It is
-not used for an internal gear (a note says so). With the mating-optimised fillet on either gear
-it is refused for now, since that fillet is generated against the mate's tip round.
+The chamfer applies to external and internal gears, spur or helical, with every fillet method, and
+together with the modifications below ([Flank modifications on every tooth form](modifications.md)). For
+an internal gear the tip lies inside: `d_Fa = |d_a| + 2·h_K`.
 
 ## Tip and root relief
 
@@ -183,10 +184,11 @@ Example: the default pair with `C_αa = 0.01` mm from `d_Cαa = 19.8` mm and `C_
 `d_Cαf = 18.0` mm on gear 1 gives `L_Cαa = 0.475` mm and `L_Cαf = 2.899` mm; the drawn contact ratio
 stays 1.478 and `Y_F·Y_S` of gear 1 goes from 3.589 to 3.611.
 
-The relief applies to external gears, spur or helical, with the rack, protuberance or shaper
-fillet. It is not used for an internal gear (a note says so). For now it is refused with the
-mating-optimised fillet on either gear, and a tip relief is refused together with a tip chamfer
-(a root relief can be combined with one). Profile slope and crowning are in the next section.
+The relief applies to external and internal gears, spur or helical, with every fillet method and with
+a tip chamfer ([Flank modifications on every tooth form](modifications.md)). In an internal gear the tip is at
+the smaller diameter: `d_Cαa` lies above `d_Fa` and `d_Cαf` below `d_Ff`. The mating-optimised fillet is made
+tangent to the relieved flank and clears the mate's tooth as relieved. Profile slope and crowning are in
+the next section.
 
 ## Profile slope and profile crowning
 
@@ -212,15 +214,14 @@ The span and pin measurements are taken on the modified flank, since no part of 
 unmodified: for a spur gear the anvils and pins are placed on it exactly; for a helical gear the
 modification at the contact point is taken off to first order (the error grows with the square of
 the modification's slope; about 1 µm for `C_Hα = 0.03` mm). A note gives how much smaller `W` and
-`M` are than for the unmodified involute, and the values at the thickness limits move by the same
+`M` are than for the unmodified involute (of an internal gear: how much larger the `M` between pins is), and the values at the thickness limits move by the same
 amounts. The contact ratio over the drawn flanks still counts the whole flank.
 
 Example: the default pair with `C_α = 0.01` mm and `C_Hα = −0.005` mm on gear 1 gives
 `W` = 7.7136 mm (7.7192 unmodified), `M` = 21.1132 mm (21.1238) and `Y_F·Y_S` 3.648 (3.589).
 
-The same limits as for the relief apply: not for an internal gear (a note says so), refused with
-the mating-optimised fillet, and refused together with a tip chamfer unless the modification is zero
-at `d_Fa` (a negative slope can be combined with a chamfer).
+Like the relief they apply to every gear, fillet method and tip
+([Flank modifications on every tooth form](modifications.md)).
 
 `shaper_cutter_defaults` is used when `root_fillet_method` is `shaper_trochoid`:
 

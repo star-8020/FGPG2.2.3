@@ -18,8 +18,8 @@ from . import shaper_fillet as shaper_fillet_generator
 from .models import (Arc, GearPairParameters, InfoNote, ShaperCutterParameters, Spline, StructuredToothProfile)
 from .strength_report import _fillet_report, _ring_fillet_report, root_strength_report
 from .tooth_setup import (FILLET_NAMES, ResolvedTooth, _helical_cutter, _internal_shaper_fillet,
-                          _mating_fillet, _normal_rack, _profile_relief, _ring_mating_fillet, involute_curve,
-                          outer_arc, rack_trochoid_root_curve, resolve_tooth,
+                          _mating_fillet, _normal_rack, _profile_relief, _ring_mating_fillet, chamfer_note,
+                          involute_curve, modified_tip, outer_arc, rack_trochoid_root_curve, resolve_tooth,
                           ring_mating_nominal_root, root_arc)
 
 __all__ = ["FILLET_NAMES", "ResolvedTooth", "generate_tooth_profile", "involute_curve",
@@ -55,17 +55,18 @@ def _rack_instead(params: GearPairParameters, gear_type: str, note: str, end_mil
 
 def _outline_parts(params, relief, base_radius, theta_start, theta_end, flank_end, start_angle,
                    root_arc_, root_vertices, flank_vertices, chamfer_vertices, edge, ring_root,
-                   outer, mating, tangent_fillet, ring_tip=None) -> List[outline.Part]:
+                   outer, mating, tangent_fillet, ring_tip=None, ring_chamfer=None) -> List[outline.Part]:
     """The right half of the pitch (space centre to tooth centre) as curves with
     roles and the tangents known exactly, for :func:`outline.pitch_chain`.
 
     The root fillet and the flank are separate curves; a relieved flank is split
     where a relief starts (the flank has a corner there).  ``ring_tip``: for an
-    internal gear ``(arc,)``, its tip round, or ``(None,)`` for a sharp tip.
+    internal gear ``(arc,)``, its tip round, or ``(None,)`` for a sharp tip;
+    ``ring_chamfer``: the points of its tip chamfer, which runs from there to the flank.
     """
 
     flank_vertices = list(flank_vertices)
-    if mating is None:
+    if mating is None and ring_chamfer is None:
         flank_vertices[0] = root_vertices[-1]  # the same point (to rounding error)
     if relief is not None:
         rho0, rho1 = base_radius * theta_start, base_radius * flank_end
@@ -99,6 +100,10 @@ def _outline_parts(params, relief, base_radius, theta_start, theta_end, flank_en
         fillet = Spline(vertices=list(root_vertices))
     parts = [outline.Part('bottom_land', root_arc_),
              outline.Part('root_fillet', fillet, smooth_start=True)]
+    if ring_chamfer is not None:
+        parts.append(outline.Part('tip_chamfer', Spline(vertices=list(ring_chamfer)),
+                                  smooth_start=fillet is not None))
+        fillet = None  # the flank meets the chamfer at a corner
     # A modification that is already sloped at the root form diameter (root relief,
     # slope, crowning) leaves a corner where the fillet meets the flank.
     flanks[0].smooth_start = tangent_fillet and fillet is not None and (
@@ -107,13 +112,35 @@ def _outline_parts(params, relief, base_radius, theta_start, theta_end, flank_en
     if chamfer_vertices is not None:
         parts.append(outline.Part('tip_chamfer', Spline(vertices=list(chamfer_vertices))))
     if ring_root is not None:
-        # Shaper-cut ring root (drawn where the complement has its tip round).
-        tip = outline.Part('tip_round', Spline(vertices=list(ring_root)), smooth_start=tangent_fillet)
+        # Shaper-cut ring root (drawn where the complement has its tip round); like a root
+        # fillet, it meets a flank that is modified there at a corner.
+        tip = outline.Part('tip_round', Spline(vertices=list(ring_root)),
+                           smooth_start=tangent_fillet and not _sloped_at_root(relief))
     else:
         tip = outline.Part('tip_round', edge, smooth_start=edge is not None)
     parts.append(tip)
     parts.append(outline.Part('top_land', outer, smooth_start=tip.curve is not None))
     return parts
+
+
+# Angle (deg) between a generated root fillet and the modified flank from which a note gives it.
+ROOT_CORNER_NOTE = 1.0
+
+
+def _corner_note(label: str, mating) -> List[str]:
+    """Where a mating-optimised fillet could not be made tangent to the modified flank."""
+
+    if not mating.corner_angle:
+        return []
+    return [InfoNote(f"{label}: no fillet arc tangent to the modified flank clears the mating tip, so the arc "
+                     f"is tangent to the involute at d_Ff and meets the modified flank at a corner of "
+                     f"{np.rad2deg(mating.corner_angle):.2f} deg.")]
+
+
+def _sloped_at_root(relief) -> bool:
+    """Whether a modified flank has another tangent at the root form diameter than the involute."""
+
+    return relief is not None and abs(float(relief.slope(relief.root_end))) >= 1e-12
 
 
 @dataclass
@@ -136,6 +163,25 @@ class _RootFillet:
     # Internal gear: the tip round as an arc (``vertices`` are points on it).
     tip_arc: Optional[Arc] = None
 
+    def turn(self, angle: float) -> None:
+        """Turn the curve about the gear axis by ``angle`` (rad)."""
+
+        self.vertices = _turned(self.vertices, angle)
+        self.end_angle = float(self.end_angle + angle)
+
+    def set_ring_tip(self, edge_angle: float, centre, radius: float, relief, flank_start: float,
+                     chamfer, samples: int) -> None:
+        """The ring's tip next to its modified flank (see :func:`.tooth_setup.modified_tip`)."""
+
+        self.end_angle = float(edge_angle)
+        if centre is None:
+            self.tip_arc = None
+            self.vertices = [tuple(float(v) for v in relief.point(self.base_radius * flank_start))]
+            return
+        foot = (relief.point(self.base_radius * flank_start) if chamfer is None
+                else np.array(chamfer.points(2)[0]))
+        self.tip_arc, self.vertices = _ring_tip_round(centre, radius, foot, samples)
+
 
 @dataclass
 class _FlankAndTip:
@@ -150,6 +196,29 @@ class _FlankAndTip:
     root_arc: Optional[Arc]
     tip_radius: float
     pinion_mating: bool
+    flank_start: float                # roll angle where the flank is drawn from
+    ring_root_joined: bool = True     # the shaper-cut ring root and the flank are one smooth curve
+
+
+def _turned(points, angle: float) -> List[Tuple[float, float]]:
+    cos_t, sin_t = np.cos(angle), np.sin(angle)
+    return [(float(cos_t * x - sin_t * y), float(sin_t * x + cos_t * y)) for x, y in points]
+
+
+def _ring_tip_round(centre, radius: float, foot, samples: int) -> Tuple[Arc, List[Tuple[float, float]]]:
+    """The tip round of a ring tooth (complement frame) about ``centre``, from the tip circle
+    to ``foot`` on the flank or the chamfer: the arc, and points on it in that direction."""
+
+    polar = float(np.arctan2(centre[1], centre[0]))
+    end = polar + np.pi
+    start = float(np.arctan2(foot[1] - centre[1], foot[0] - centre[0]))
+    start += 2 * np.pi * np.floor((end - start) / (2 * np.pi))
+    arc = Arc(center=(float(centre[0]), float(centre[1])), radius=float(radius), start_angle=float(start),
+              end_angle=float(end))
+    angles = np.linspace(end, start, max(samples, 2))
+    points = [(float(centre[0] + radius * np.cos(t)), float(centre[1] + radius * np.sin(t))) for t in angles]
+    points[-1] = (float(foot[0]), float(foot[1]))
+    return arc, points
 
 
 class _UseRackFillet(Exception):
@@ -249,6 +318,7 @@ def _build_root_fillet(params: GearPairParameters, gear_type: str, tooth: Resolv
         involute_theta_start = mating.form_roll
         undercut_status = "OK"
         label = "Gear 1" if gear_type == 'driver' else "Gear 2"
+        notes.extend(_corner_note(label, mating))
         if mating.tool_too_large:
             notes.append(
                 f"{label}: the end mill r_T = {mating.tool_radius:.4f} mm is larger than the "
@@ -262,8 +332,12 @@ def _build_root_fillet(params: GearPairParameters, gear_type: str, tooth: Resolv
         # involute up to the tip circle (ISO 21771-1, A.3.1).
         involute_theta_start, root_end_angle = tooth.ring_tip
         undercut_status = "OK"
-        tip_arc = _ring_tip_arc(params.module, tooth, root_radius)
-        if tip_arc is None:
+        tip_arc = None if tooth.chamfer is not None else _ring_tip_arc(params.module, tooth, root_radius)
+        if tooth.chamfer is not None and tooth.chamfer.round_centre is not None:
+            tip_arc, root1_vertices = _ring_tip_round(
+                tooth.chamfer.round_centre, params.module * tooth.hob_edge, tooth.chamfer.points(2)[0],
+                params.segmentation.root_round)
+        elif tip_arc is None:
             root1_vertices = involute_curve(params.module, teeth_calc, 1, involute_theta_start,
                                             involute_theta_start, base_angle, involute_start_angle)
         else:
@@ -327,6 +401,7 @@ def _build_root_fillet(params: GearPairParameters, gear_type: str, tooth: Resolv
             raise _UseRackFillet(
                 f"Mating-optimised fillet not possible: {exc}. The rack fillet is used.") from None
         involute_theta_end = ring_mating.form_roll
+        notes.extend(_corner_note("Gear 1" if gear_type == 'driver' else "Gear 2", ring_mating))
     if ring_fillet is not None:
         # The ring involute ends where the cutter's tip round leaves it.
         involute_theta_end = float(np.sqrt(max((ring_fillet.soi_radius / base_radius) ** 2 - 1.0, 0.0)))
@@ -388,36 +463,64 @@ def _build_flank_and_tip(params: GearPairParameters, gear_type: str, tooth: Reso
     edge_radius = params.module * tooth.tooth_edge
     relief = None
     flank_end = involute_theta_end
+    flank_start = involute_theta_start
+    chamfer = tooth.chamfer
+    ring_root = None if ring_fillet is None else np.asarray(ring_fillet.points, dtype=float)
+    ring_root_angle = None if ring_fillet is None else ring_fillet.root_angle
     if tooth.relief is not None:
         label = "Gear 1" if gear_type == 'driver' else "Gear 2"
         relief = _profile_relief(tooth, base_radius, involute_theta_start, involute_theta_end,
                                  label, notes)
-        root_turn = float(relief.amount(relief.root_end))
-        if root_turn > 0:
+        root_turn = float(relief.turn(relief.root_end))
+        if root.mating is None and ring_mating is None and (not tooth.internal or ring_root is not None):
+            corner = np.rad2deg(relief.corner(relief.root_end))
+            if corner >= ROOT_CORNER_NOTE:
+                notes.append(InfoNote(
+                    f"{label}: the profile modification has a slope at d_Ff, so the root fillet, as the tool "
+                    f"generates it, meets the modified flank at a corner of {corner:.2f} deg (half of it is "
+                    f"gone after {1000 * relief.corner_reach(relief.root_end, relief.tip_end):.3g} µm of flank)."))
+        if root_turn > 0 and root.mating is None:
             # The tool that relieves the root generates the fillet turned with it, so
-            # the fillet still meets the relieved flank.
-            turn = root_turn / base_radius
-            cos_t, sin_t = np.cos(turn), np.sin(turn)
-            root.vertices = [(float(cos_t * x - sin_t * y), float(sin_t * x + cos_t * y))
-                             for x, y in root.vertices]
-            root.end_angle = float(root.end_angle + turn)
-        if relief.tip_amount > 0 or relief.whole_flank:
-            if edge_radius > 0:
-                # The tip round is tangent to the modified flank and the tip circle.
-                low = relief.tip_start if relief.tip_amount > 0 else 0.5 * (
+            # the fillet still meets the relieved flank.  (A mating-optimised fillet is
+            # fitted to the modified flank itself.)
+            root.turn(root_turn)
+        if tooth.internal and ring_mating is None:
+            if ring_root is not None:
+                ring_root = np.asarray(_turned(ring_root, root_turn))
+                ring_root_angle += root_turn
+            elif edge_radius > 0 and (relief.root_amount > 0 or relief.whole_flank):
+                # The ring's root arc is tangent to the modified flank and the root circle.
+                low = relief.root_start if relief.root_amount > 0 else 0.5 * (
                     relief.root_end + relief.tip_end)
-                rho, centre = relief.tip_round(low * (1 + 1e-9), tip_radius, edge_radius)
+                try:
+                    rho, centre = relief.round_to_circle(low * (1 + 1e-9), tip_radius, edge_radius)
+                except ValueError:
+                    raise ValueError(f"{label}: the root round (c = {edge_radius:g} mm) does not fit on the "
+                                     "modified flank: make it smaller or start the root relief "
+                                     "higher.") from None
                 flank_end = rho / base_radius
                 edge_angle = float(np.arctan2(centre[1], centre[0]))
             else:
-                edge_angle = float(edge_angle + relief.amount(relief.tip_end) / base_radius)
-            if edge_angle > mid_angle:
-                what = (f"tip relief C_alpha_a = {relief.tip_amount:g} mm" if relief.tip_amount > 0
-                        else "profile modification")
-                raise ValueError(
-                    f"{label}: the {what} makes the "
-                    "tooth tip pointed: make it smaller or the tip round smaller.")
-        flank1_vertices = relief.flank(base_radius * involute_theta_start,
+                edge_angle = float(edge_angle + root_turn)
+        shape = modified_tip(tooth, params.module, relief, label)
+        if shape is not None:
+            chamfer = shape.chamfer
+            if chamfer is not tooth.chamfer:
+                notes.append(chamfer_note(label, chamfer))
+            if tooth.internal:
+                flank_start = shape.flank_roll
+                root.set_ring_tip(shape.edge_angle, shape.round_centre, shape.round_radius, relief,
+                                  flank_start, chamfer, params.segmentation.root_round)
+            else:
+                flank_end, edge_angle = shape.flank_roll, shape.edge_angle
+        elif tooth.internal and tooth.ring_tip is None:
+            # A tip circle inside the base circle: the tip curve goes with the flank's end.
+            turn = float(relief.turn(relief.tip_end))
+            if root.end_angle + turn < 0:
+                raise ValueError(f"{label}: the profile modification makes the tooth tip pointed: "
+                                 "make it smaller.")
+            root.turn(turn)
+        flank1_vertices = relief.flank(base_radius * flank_start,
                                        base_radius * flank_end, params.segmentation.involute)
     else:
         flank1_vertices = involute_curve(
@@ -425,24 +528,29 @@ def _build_flank_and_tip(params: GearPairParameters, gear_type: str, tooth: Reso
             involute_theta_start, involute_theta_end, base_angle, involute_start_angle,
         )
     pinion_mating = method == 'mating_optimized' and ring_mating is None
-    if method == 'shaper_trochoid' or pinion_mating:
+    if (method == 'shaper_trochoid' or pinion_mating) and not (tooth.internal and chamfer is not None):
         # Make the junction exact (the fillet end lies on the involute to ~1e-12).
         flank1_vertices[0] = root.vertices[-1]
 
     chamfer1_vertices = None
-    if tooth.chamfer is not None:
-        chamfer1_vertices = tooth.chamfer.points(params.segmentation.edge)
-        chamfer1_vertices[0] = flank1_vertices[-1]
+    if chamfer is not None:
+        tooth.chamfer = chamfer
+        chamfer1_vertices = chamfer.points(params.segmentation.edge)
+        if tooth.internal:  # from the tip round out to the flank
+            chamfer1_vertices[-1] = flank1_vertices[0]
+            if root.tip_arc is not None:
+                chamfer1_vertices[0] = root.vertices[-1]
+        else:
+            chamfer1_vertices[0] = flank1_vertices[-1]
 
     # Tip round: a true circular arc tangent to the involute and the tip circle.
     edge1: Optional[Union[Arc, Spline]] = None
-    ring_root: Optional[List[Tuple[float, float]]] = None
     if ring_fillet is not None:
         # Shaper-cut ring root: the fillet runs from the end of the involute to
         # the ring root circle (the complement's tip circle).
-        ring_root = [(float(x), float(y)) for x, y in ring_fillet.points[::-1]]
+        ring_root = [(float(x), float(y)) for x, y in ring_root[::-1]]
         flank1_vertices[-1] = ring_root[0]
-        edge_angle = ring_fillet.root_angle
+        edge_angle = ring_root_angle
     elif ring_mating is not None:
         # Mating-optimised ring root: a circular arc from the involute to the
         # ring root circle (the complement's tip circle), ISO 21771-1 A.2.3/A.2.4.
@@ -454,7 +562,8 @@ def _build_flank_and_tip(params: GearPairParameters, gear_type: str, tooth: Reso
             np.arctan2(ring_mating.root_point[1], ring_mating.root_point[0]))
     elif edge_radius > 0:
         centre = (tip_radius - edge_radius) * np.array([np.cos(edge_angle), np.sin(edge_angle)])
-        tip_side = chamfer1_vertices if chamfer1_vertices is not None else flank1_vertices
+        tip_side = (chamfer1_vertices if chamfer1_vertices is not None and not tooth.internal
+                    else flank1_vertices)
         tangent_point = np.array(tip_side[-1])
         start = float(np.arctan2(*(tangent_point - centre)[::-1]))
         end = float(edge_angle)
@@ -469,7 +578,8 @@ def _build_flank_and_tip(params: GearPairParameters, gear_type: str, tooth: Reso
     outer1 = outer_arc(params.module, teeth_calc, shift_calc, addendum_calc, edge_angle, mid_angle)
     root1_arc = root_arc(params.module, teeth_calc, shift_calc, dedendum_calc, root.end_angle)
     return _FlankAndTip(relief, flank_end, flank1_vertices, chamfer1_vertices, edge1, ring_root,
-                        outer1, root1_arc, float(tip_radius), pinion_mating)
+                        outer1, root1_arc, float(tip_radius), pinion_mating, flank_start,
+                        not _sloped_at_root(relief))
 
 
 def _mirrored(element):
@@ -493,7 +603,7 @@ def _assemble_tooth_elements(params: GearPairParameters, tooth: ResolvedTooth, r
 
     flank_only = list(flank1_vertices)  # before a shaper-cut ring root is joined on
     if ring_root is not None:
-        if root.undercut_status == "OK":
+        if root.undercut_status == "OK" and side.ring_root_joined:
             # Involute and shaper-cut root form one smooth curve.
             flank1_vertices = flank1_vertices + ring_root[1:]
         else:
@@ -507,10 +617,12 @@ def _assemble_tooth_elements(params: GearPairParameters, tooth: ResolvedTooth, r
         root1_arc = None
 
     outline_parts = _outline_parts(
-        params, side.relief, root.base_radius, root.theta_start, root.theta_end, side.flank_end,
-        tooth.involute_start_angle, root1_arc, root1_vertices, flank_only, chamfer1_vertices, edge1,
+        params, side.relief, root.base_radius, side.flank_start, root.theta_end, side.flank_end,
+        tooth.involute_start_angle, root1_arc, root1_vertices, flank_only,
+        None if tooth.internal else chamfer1_vertices, edge1,
         ring_root, outer1, mating if side.pinion_mating else None, root.undercut_status == "OK",
-        (root.tip_arc,) if tooth.ring_tip is not None else None)
+        (root.tip_arc,) if tooth.ring_tip is not None else None,
+        chamfer1_vertices if tooth.internal else None)
 
     if side.pinion_mating:
         # The fillet is a true circular arc (ISO 21771-1, Annex A.2.3 / A.2.4).
@@ -543,8 +655,12 @@ def _assemble_tooth_elements(params: GearPairParameters, tooth: ResolvedTooth, r
     if chamfer1_vertices is not None:
         # The chamfer is a second involute between the flank and the tip (round).
         chamfer1 = Spline(vertices=chamfer1_vertices)
-        side1.insert(len(side1) - 2, chamfer1)
-        side2.insert(2, _mirrored(chamfer1))
+        if tooth.internal:  # next to the ring's tip round, the second curve from the space centre
+            side1.insert(2, chamfer1)
+            side2.insert(len(side2) - 2, _mirrored(chamfer1))
+        else:
+            side1.insert(len(side1) - 2, chamfer1)
+            side2.insert(2, _mirrored(chamfer1))
     if _centre_line_overlap([el for el in side1 if el is not None],
                             tooth.mid_angle) > 0.01 * params.module:
         # A very small gear (few teeth, negative shift): the root fillet loops past
@@ -723,7 +839,7 @@ def generate_tooth_profile(
     elif side.pinion_mating:
         structured_profile.root_radius = mating.root_radius
         structured_profile.fillet_info, structured_profile.root_strength = _fillet_report(
-            params, gear_type, tooth, mating, root_radius, base_radius)
+            params, gear_type, tooth, mating, root_radius, base_radius, side.relief)
     elif tooth.allowance_raise > 0:
         # The roughing hob leaves the root higher than the nominal root circle (9.3).
         structured_profile.root_radius = float(root_radius)

@@ -93,9 +93,12 @@ curves would meet at the middle plane with a kink (a parabola of height C over b
 4C/b_B); within the rounded zone the amount is instead the quadratic in the distance d from the
 middle plane with the helix's amount and slope at d = L and slope 0 at d = 0. The flank is then
 tangent-continuous, material only comes off, and the amount at the middle plane is a little below
-the plain crowning value: A(L) - A'(L) L/2 against A(0) (the report gives both). Triangular end
-reliefs (8.5.2) are not made for herringbone gears yet. With a sharp apex there is no zone to
-smooth in, and the mirrored amounts meet at the apex.
+the plain crowning value: A(L) - A'(L) L/2 against A(0) (the report gives both). With a sharp apex
+there is no zone to smooth in, and the mirrored amounts meet at the apex.
+
+A triangular end relief (8.5.2) is constant along the lines of contact of the face I helix and mirrored
+too. It follows the turn of each section, e(y) included, so it needs no smoothing of its own: where the
+turn has slope 0 at the middle plane, so has the relief.
 
 ## Middle relief (backlash at the middle)
 
@@ -122,10 +125,6 @@ to the crowning (the amounts add up, ISO 21771-1, 8.6), as an extra amount at th
   -z the same, halves of equal volume, mirrored surface points on the surface (with and without a
   gap, ring, relief, crowned); the placed pair does not touch and comes as close as the drawn
   sections; re-read from STEP: one solid per gear, valid, same volume and still symmetric.
-
-## Not done yet
-
-- Triangular end reliefs on herringbone gears.
 - The machining-centre check and tool path cover one helix; the middle zone is not in them.
 - A staggered herringbone (halves offset by half a pitch) is left out: it is not symmetric about
   the middle plane.

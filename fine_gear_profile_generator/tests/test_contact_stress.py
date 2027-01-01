@@ -201,7 +201,7 @@ class ReliefTest(unittest.TestCase):
         self.assertAlmostEqual(root.long_start, g1.single_contact_low, places=9)
         self.assertGreater(root.long_start, root.short_start)
         self.assertGreater(root.short_start, root.end_diameter)
-        self.assertIn("ring gear takes no relief", rec.note)
+        self.assertIn("given as a root relief of the pinion", rec.note)
         self.assertTrue(any(line.startswith("Relief suggestion gear 1 root") for line in result.contact.lines()))
 
 

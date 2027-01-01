@@ -193,8 +193,6 @@ class TestRefusedAndInputs(unittest.TestCase):
         params = make_params(e=0.1)
         cases = (
             (dict(profile_crowning=0.01, profile_crowning_diameter=10.0), "must lie on the"),
-            (dict(profile_crowning=0.01, tip_chamfer_height=0.2), "tip chamfer"),
-            (dict(profile_slope=0.01, root_fillet_method='mating_optimized'), "mating-optimised"),
             (dict(profile_slope=3.0), "pointed"),
         )
         for extra, message in cases:
@@ -208,7 +206,7 @@ class TestRefusedAndInputs(unittest.TestCase):
         result = gear_core.generate_gear_pair(make_params(tip_chamfer_height=0.2, profile_slope=-0.01))
         self.assertTrue(any("8.3.3" in n for n in result.gear1.profile.notes))
         ring = gear_core.generate_gear_pair(make_params(z2=-60, driven_profile_crowning=0.01))
-        self.assertTrue(any("not used for an internal gear" in n for n in ring.gear2.profile.notes))
+        self.assertTrue(any("8.3.4" in n for n in ring.gear2.profile.notes))
 
     def test_dictionary_and_config(self):
         params = make_params(profile_slope=-0.01, profile_crowning=0.02,

@@ -49,9 +49,9 @@ one of two start points:
 
 ISO 21771-1 (8.3.2) defines the shape of a relief but no amounts.  This is a
 first estimate for one load (no LTCA or FEA): the transmission error, the load
-sharing with the relief and the profile crowning are not worked out.  A ring
-gear takes no relief in FGPG, so for an internal pair the ring tip relief is
-given as a root relief of the pinion instead.
+sharing with the relief and the profile crowning are not worked out.  For an
+internal pair the relief of the ring tip is given as a root relief of the pinion;
+the same amount can be taken off the ring tip instead.
 """
 
 from __future__ import annotations
@@ -412,7 +412,8 @@ def _relief(given, basic, pi, gi, internal, width, f_t, rho_p, diameter, mate) -
         rec.reliefs.append(GearRelief(gear=pi + 1, kind="root", amount=float(amount),
                                       long_start=diameter(pi, u_b), short_start=diameter(pi, (u_a + u_b) / 2),
                                       end_diameter=diameter(pi, u_a), given=given_relief(pi, "root")))
-        rec.note = "a ring gear takes no relief, so its tip relief is given as a root relief of the pinion"
+        rec.note = ("the relief for the ring's tip is given as a root relief of the pinion; the same amount "
+                    "can be taken off the ring's tip instead")
     else:
         rec.reliefs.append(GearRelief(gear=gi + 1, kind="tip", amount=float(amount),
                                       long_start=diameter(gi, u_b), short_start=diameter(gi, (u_a + u_b) / 2),

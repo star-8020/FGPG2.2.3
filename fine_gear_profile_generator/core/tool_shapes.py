@@ -158,8 +158,12 @@ def _conjugate_parts(space: GearSpace, parts: Sequence[FlankPart], to_tool) -> L
     out = []
     for k, part in enumerate(parts):
         run = RUN_ON * space.normal_module
-        lo = max(part.start - run, 0.5 * part.start)
-        hi = part.end if k == len(parts) - 1 else part.end + run
+        if space.internal:  # from the root inwards to the tip
+            lo = part.start + run
+            hi = part.end if k == len(parts) - 1 else max(part.end - run, 0.5 * part.end)
+        else:
+            lo = max(part.start - run, 0.5 * part.start)
+            hi = part.end if k == len(parts) - 1 else part.end + run
         points, normals = space.flank(np.linspace(lo, hi, FLANK_POINTS), part)
         out.append(to_tool(points, normals))
     return out
@@ -500,8 +504,9 @@ def _shaper(space: GearSpace) -> ToolShape:
 
     lowest = max(rb0 * (1 + 1e-12), bottom)
     tip_roll = float(np.sqrt(max(space.tip_radius ** 2 - rb * rb, 0.0)))
-    limit = centre * np.sin(alpha_w)  # the gear roll at the cutter's base circle (external mesh)
-    parts = space.flank_parts(min(tip_roll + RUN_ON * m, limit))
+    limit = centre * np.sin(alpha_w)  # the gear roll at the cutter's base circle
+    parts = space.flank_parts(max(tip_roll - RUN_ON * m, limit) if space.internal
+                              else min(tip_roll + RUN_ON * m, limit))
     pieces: List[np.ndarray] = []
     roles: List[str] = []
     if parts:
@@ -517,6 +522,11 @@ def _shaper(space: GearSpace) -> ToolShape:
         pieces.append(main(np.linspace(r_start, lowest, FLANK_POINTS)))
         roles.append("flank")
     if tooth.chamfer is not None:
+        end = pieces[-1][-1]
+        if bottom < np.hypot(*end) < rb0 * (1 + 1e-3):
+            # The chamfering flank may start below the base circle, where the main flank has no
+            # involute: a radial line, which cuts nothing.
+            pieces[-1] = np.vstack([pieces[-1], end * np.linspace(1.0, bottom / np.hypot(*end), 41)[1:, None]])
         pieces.append(_chamfer_tool_flank(space, to_cutter))
         roles.append("chamfer_flank")
     cut = tool_curves.trimmed(pieces, label) if len(pieces) > 1 else pieces
@@ -585,17 +595,11 @@ def _chamfer_tool_flank(space: GearSpace, to_tool) -> np.ndarray:
     """The tool's flank conjugate to the tip chamfer (an involute of ``d_bK``), run on both ways."""
 
     chamfer = space.tooth.chamfer
-    rbk = chamfer.base_radius
+    least = chamfer.base_radius * (1 + 1e-9)
     m = space.normal_module
-    r_lo = max(chamfer.form_radius - 2 * RUN_ON * m, rbk * (1 + 1e-9))
-    radii = np.linspace(r_lo, space.tip_radius + ROOT_CLEARANCE * m, FLANK_POINTS)
-    angles = chamfer.angle(radii)
-    points = np.column_stack([radii * np.cos(angles), radii * np.sin(angles)])
-    a = np.arccos(rbk / radii)
-    # Unit normal into the space: sin(a) e_r - cos(a) e_phi.
-    e_r = points / radii[:, None]
-    normals = np.sin(a)[:, None] * e_r - np.cos(a)[:, None] * np.column_stack([-e_r[:, 1], e_r[:, 0]])
-    return to_tool(points, normals)
+    outwards = -1.0 if space.internal else 1.0  # from the flank to the tip
+    ends = (chamfer.form_radius - outwards * 2 * RUN_ON * m, space.tip_radius + outwards * ROOT_CLEARANCE * m)
+    return to_tool(*space.chamfer_points(np.linspace(max(ends[0], least), max(ends[1], least), FLANK_POINTS)))
 
 
 # --- Ball end mill ------------------------------------------------------------------

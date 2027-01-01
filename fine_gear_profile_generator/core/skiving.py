@@ -273,12 +273,9 @@ def _space_pieces(space: GearSpace) -> List[_Piece]:
     else:
         pieces.append(_Piece("flank", *space.flank(np.linspace(space.roll_start, end, EDGE_POINTS))))
     if chamfer is not None:
-        radii = np.linspace(chamfer.form_radius, space.tip_radius + past, EDGE_POINTS)
-        angles = chamfer.angle(radii)
-        e_r = np.column_stack([np.cos(angles), np.sin(angles)])
-        a = np.arccos(chamfer.base_radius / radii)
-        pieces.append(_Piece("tip_chamfer", radii[:, None] * e_r, np.sin(a)[:, None] * e_r
-                             - np.cos(a)[:, None] * np.column_stack([-e_r[:, 1], e_r[:, 0]])))
+        last = space.tip_radius + (-past if space.internal else past)
+        pieces.append(_Piece("tip_chamfer", *space.chamfer_points(np.linspace(
+            chamfer.form_radius, max(last, chamfer.base_radius * (1 + 1e-9)), EDGE_POINTS))))
     return pieces
 
 

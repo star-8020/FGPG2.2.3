@@ -162,8 +162,8 @@ but no amounts, so this is a first estimate for one load, to start from:
   gear 1 and B on gear 2, so the whole double contact zone is relieved) or halfway between that
   point and the tip contact (*short* relief). A long relief evens out the transmission error at the
   design load; a short relief takes less of the flank and keeps more contact at light loads.
-- A ring gear takes no relief in FGPG, so for an internal pair the relief for the ring's tip is
-  given as a root relief of the pinion, from its single contact point B down to A.
+- For an internal pair the relief for the ring's tip is given as a root relief of the pinion, from its
+  single contact point B down to A. The same amount can be taken off the ring's tip instead.
 - A relief already given on that flank is shown next to the suggestion. Enter a suggestion as
   `tip_relief_caa` / `tip_relief_dca` (gear 2: `…2`; see [Tip and root relief](inputs.md#tip-and-root-relief)).
 

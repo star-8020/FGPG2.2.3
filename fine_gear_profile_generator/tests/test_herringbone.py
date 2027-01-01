@@ -32,6 +32,9 @@ UNEQUAL = replace(ROUND, face_width=24.0, driven_face_width=20.0, axial_offset=2
                   herringbone_round=3.0)
 RING = replace(ROUND, driven=replace(BASE.driven, teeth=-60), rim_diameter=72.0)
 # Backlash at the middle: 5 um off both flanks of both gears, over 3 mm either side.
+# Triangular end reliefs (8.5.2) on gear 1, given for the face I helix.
+TRIANGULAR = replace(ROUND, flank_lines={"gear1": {"both": {"C_Ta": 0.01, "xi_Ta": 30.0, "C_Tf": 0.008,
+                                                            "xi_Tf": 15.0}}})
 RELIEF = replace(ROUND, herringbone_relief=0.005, herringbone_relief_length=3.0)
 # Crowning of each helix (over b_B, mirrored), with a helix slope on gear 1's right flank.
 CROWNED = replace(ROUND, flank_lines={"gear1": {"left": {"C_beta": 0.01},
@@ -241,11 +244,39 @@ class HerringboneTurnTests(unittest.TestCase):
                     self.assertAlmostEqual(left, right, places=4)
         text = "\n".join(model3d.herringbone_lines(CROWNED))
         self.assertIn("unsmoothed", text)
-        with self.assertRaisesRegex(ValueError, "Triangular"):
-            replace(ROUND, flank_lines={"gear1": {"both": {"C_Ta": 0.01, "xi_Ta": 30.0}}})
         # Checked against one helix: an end relief longer than b_B is refused.
         with self.assertRaisesRegex(ValueError, "exceed"):
             replace(ROUND, flank_lines={"gear1": {"both": {"C_beta_I": 0.01, "L_C_beta_I": 12.0}}})
+
+    def test_triangular_end_relief_of_each_helix(self):
+        # The face I helix has the relief of a helical gear of width b_B (without a rounding), the
+        # other its mirror image; at a rounded middle the relief has slope 0.
+        flank_lines = {"gear1": {"both": {"C_Ta": 0.01, "xi_Ta": 30.0, "C_Tf": 0.008, "xi_Tf": 15.0}}}
+        profile = gear_core.generate_gear_pair(HELICAL).gear1.profile
+
+        def flanks(params, depth):
+            found = {}
+            for seg in model3d.modified_pitch(params, 'driver', profile, depth):
+                if seg.role == "flank":
+                    found.setdefault(seg.side, []).append(seg.points())
+            return {side: np.vstack(parts) for side, parts in found.items()}
+
+        half = replace(HELICAL, face_width=10.0, flank_lines=flank_lines)
+        for params in (SHARP, GAP, ROUND):
+            params = replace(params, flank_lines=flank_lines)
+            width, last = params.face_width, model3d.helix_end(params, 'driver')
+            for depth in (0.0, 1.5, 4.0, 7.5, last):
+                with self.subTest(gap=params.herringbone_gap, round=params.herringbone_round, depth=depth):
+                    here, mirrored = flanks(params, depth), flanks(params, width - depth)
+                    for side, pts in here.items():
+                        np.testing.assert_allclose(pts, mirrored[side], rtol=0, atol=1e-12)
+                    if not params.herringbone_round and last == 10.0:
+                        for side, pts in flanks(half, depth).items():
+                            np.testing.assert_allclose(here[side], pts, rtol=0, atol=1e-12)
+        params = replace(ROUND, flank_lines=flank_lines)
+        turns = [flanks(params, y) for y in (10.0 - 1e-3, 10.0)]
+        for side in turns[0]:
+            self.assertLess(np.max(np.hypot(*(turns[0][side][-1] - turns[1][side][-1]).T)), 1e-7)
 
     def test_overlap_ratio_of_one_helix(self):
         beta = np.deg2rad(30.0)
@@ -315,7 +346,7 @@ class HerringboneSolidTests(unittest.TestCase):
     """A herringbone gear's own frame: middle plane z = 0, face I at z = B/2."""
 
     CASES = {"round": ROUND, "sharp": SHARP, "gap": GAP, "unequal": UNEQUAL, "ring": RING, "relief": RELIEF,
-             "crowned": CROWNED}
+             "crowned": CROWNED, "triangular": TRIANGULAR}
 
     @classmethod
     def setUpClass(cls):
@@ -371,7 +402,7 @@ class HerringboneSolidTests(unittest.TestCase):
             shape, BRepPrimAPI_MakeBox(self.Pnt(-big, -big, z0), 2 * big, 2 * big, 0.5 * width).Shape()).Shape())
             for z0 in (-0.5 * width, 0.0)]
 
-    @for_cases("round", "sharp", "gap", "unequal", "ring", "relief", "crowned")
+    @for_cases("round", "sharp", "gap", "unequal", "ring", "relief", "crowned", "triangular")
     def test_one_valid_solid_of_the_right_volume(self, case):
         from OCP.BRepAdaptor import BRepAdaptor_Surface
         from OCP.GeomAbs import GeomAbs_Plane
@@ -439,7 +470,7 @@ class HerringboneSolidTests(unittest.TestCase):
                 self.assertLess(worst, 1e-5)
 
     @for_cases(("round", "driver"), ("round", "driven"), ("gap", "driver"), ("ring", "driver"),
-               ("relief", "driver"), ("crowned", "driver"))
+               ("relief", "driver"), ("crowned", "driver"), ("triangular", "driver"))
     def test_mirror_symmetric_about_the_middle_plane(self, case):
         # The solid's own sections at z and -z are the same curves, and its halves either
         # side of the middle plane have the same volume.

@@ -235,6 +235,8 @@ do not change. Limits:
   note says so.
 - An allowance so large that the teeth jam at `a_w − Δa` (internal: `a_w + Δa`; no backlash
   left) stops the run with a message.
+- With profile modifications or a tip chamfer on either gear the arc is tangent to the modified flank and
+  clears the mate as modified ([Flank modifications on every tooth form](modifications.md)).
 - The fillet clears this one mating gear. A gear that must run with other mates needs the
   check against each of them.
 

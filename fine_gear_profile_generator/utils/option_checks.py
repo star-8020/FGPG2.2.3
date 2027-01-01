@@ -31,7 +31,9 @@ SPIRAL_ONLY = (
 BEVEL_ONLY = ('shaft_angle', 'spiral_angle', 'bevel_tip_cone') + SPIRAL_ONLY
 
 # Those that only a rack (``--rack``) reads, and the options of a gear pair that it does not read.
-RACK_ONLY = ('rack_teeth', 'rack_length', 'rack_height')
+RACK_ONLY = ('rack_teeth', 'rack_length', 'rack_height', 'rack_tip_relief', 'rack_tip_relief_start',
+             'rack_root_relief', 'rack_root_relief_start', 'rack_profile_slope', 'rack_profile_crowning',
+             'rack_crowning_centre')
 NOT_FOR_RACK = (
     'z2', 'x2', 'center_distance', 'tip_shortening', 'bore2', 'rim_diameter', 'fillet_method_2', 'esns2', 'esni2',
     'protuberance2', 'protuberance_angle2', 'allowance2', 'tip_relief2', 'tip_relief_d2', 'root_relief2',
@@ -96,12 +98,26 @@ def check_rack(given: Dict[str, str]) -> None:
     unused = flags(given, NOT_FOR_RACK)
     if unused:
         raise ValueError(f"not used by a rack and its pinion: {unused}. Leave out these options (or --rack, for a "
-                         "gear pair).")
+                         "gear pair)."
+                         + (" A rack has its own profile modifications, --rack-tip-relief and the others."
+                            if any(key in given for key in ('tip_relief2', 'root_relief2', 'profile_slope2',
+                                                            'profile_crowning2')) else ""))
+
+
+def check_rack_modifications(asked: Dict[str, object], rack) -> None:
+    """Raise ``ValueError`` for a start or centre given without the modification of the ``rack``."""
+
+    for start, amount in (("tip_relief_start", "tip_relief"), ("root_relief_start", "root_relief"),
+                          ("crowning_centre", "profile_crowning")):
+        if f"rack_{start}" in asked and not getattr(rack, amount):
+            raise ValueError(f"--rack-{start.replace('_', '-')} has no effect without "
+                             f"--rack-{amount.replace('_', '-')}.")
 
 
 def check_cylindrical(params: GearPairParameters, overrides: Dict[str, object],
-                      cutter_teeth: Optional[int] = None) -> None:
-    """Raise ``ValueError`` for direct values that this cylindrical pair does not use.
+                      cutter_teeth: Optional[int] = None, rack: bool = False) -> None:
+    """Raise ``ValueError`` for direct values that this cylindrical pair (``rack``: gear 1
+    and a rack) does not use.
 
     ``overrides`` are the values given directly (see ``main.run_headless_mode``), ``params``
     the complete inputs, so that an option may depend on a value from the configuration or a
@@ -110,7 +126,7 @@ def check_cylindrical(params: GearPairParameters, overrides: Dict[str, object],
 
     methods = (params.fillet_method_for('driver'), params.fillet_method_for('driven'))
     mating = 'mating_optimized' in methods
-    chamfers = [params.tip_chamfer(gear)[0] > 0 for gear in ('driver', 'driven')]
+    chamfers = [params.tip_chamfer(gear, rack=rack)[0] > 0 for gear in ('driver', 'driven')]
     hobs = [params.protuberance(gear)[0] > 0 for gear in ('driver', 'driven')]
     rules = [
         ({'helix_hand': '--helix-hand'}, params.helix_angle_deg, "--helix-angle"),
@@ -127,7 +143,8 @@ def check_cylindrical(params: GearPairParameters, overrides: Dict[str, object],
           'tool_entry': '--tool-entry', 'tool_holder': '--tool-holder', 'tool_length': '--tool-length'},
          mating and params.mating_tool_radius > 0, "--fillet-method mating_optimized and --tool-radius"),
         ({'chamfer_angle': '--tip-chamfer-angle'}, any(chamfers), "--tip-chamfer"),
-        ({'chamfer_angle2': '--tip-chamfer-angle-2'}, chamfers[1], "--tip-chamfer or --tip-chamfer-2"),
+        ({'chamfer_angle2': '--tip-chamfer-angle-2'}, chamfers[1],
+         "--tip-chamfer-2" if params.driven.teeth < 0 and not rack else "--tip-chamfer or --tip-chamfer-2"),
         ({'protuberance_angle': '--protuberance-angle'}, any(hobs), "--protuberance"),
         ({'protuberance_angle2': '--protuberance-angle-2'}, hobs[1], "--protuberance or --protuberance-2"),
         ({'tip_relief_d': '--tip-relief-diameter'}, params.tip_relief, "--tip-relief"),

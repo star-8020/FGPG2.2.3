@@ -16,7 +16,7 @@ from scipy.interpolate import CubicSpline
 
 from fine_gear_profile_generator import cad, main
 from fine_gear_profile_generator.core import gear_core, rack
-from fine_gear_profile_generator.core.models import GearSpec, ShaperCutterParameters
+from fine_gear_profile_generator.core.models import GearSpec, ShaperCutterParameters, parse_flank_lines
 from fine_gear_profile_generator.core.rack import RackParameters, make_rack_pair
 from fine_gear_profile_generator.io import rack_exporter
 from fine_gear_profile_generator.tests.helpers import for_cases, split_cases
@@ -293,6 +293,171 @@ class RackTests(unittest.TestCase):
             self.assertIn(text, note)
 
 
+# Profile modifications for module 2 (mm), and flank line modifications of the rack.
+MODIFIED = {"tip_relief": 0.02, "tip_relief_start": 0.8, "root_relief": 0.015, "root_relief_start": -0.9,
+            "profile_slope": 0.005, "profile_crowning": 0.01}
+LEAD = {"gear2": {"left": {"C_beta": 0.01}, "right": {"C_beta": 0.01, "C_beta_I": 0.01, "L_C_beta_I": 3.0,
+                                                      "S_beta": 0.01, "C_H_beta": 0.004}}}
+MODIFIED_CASES = {
+    "spur": (given(module=2.0, backlash_factor=0.02, face_width=12.0), {}),
+    "helical": (given(module=2.0, backlash_factor=0.02, helix_angle_deg=25.0, face_width=12.0), {}),
+    "chamfer": (given(module=2.0, face_width=12.0, driven_tip_chamfer_height=0.3), {"profile_slope": -0.01}),
+    "lead": (given(module=2.0, backlash_factor=0.02, helix_angle_deg=25.0, helix_hand="left", face_width=12.0,
+                   flank_lines=parse_flank_lines(LEAD)), {}),
+}
+
+
+def modified_pair(name):
+    params, extra = MODIFIED_CASES[name]
+    return make_rack_pair(params, RackParameters(teeth=4, **{**MODIFIED, **extra}))
+
+
+def wanted_half(pair, y, depth=0.0, side="right"):
+    """Half tooth thickness in the normal section from the definitions: straight flank less the amounts,
+    normal to the flank in the transverse section and linear or quadratic in the height."""
+
+    p, a = pair.params, pair.asked
+    alpha, beta, m = np.deg2rad(p.pressure_angle_deg), np.deg2rad(p.helix_angle_deg), p.module
+    _, dedendum, root, tip = p.rack_factors("driven")
+    chamfer = p.tip_chamfer("driven")[0]
+    low = -(dedendum * m + p.backlash_factor * m / (2 * np.sin(alpha))) + root * m * (1 - np.sin(alpha))
+    high = p.rack_factors("driven")[0] * m - (chamfer or tip * m * (1 - np.sin(alpha)))
+    u = (y - low) / (high - low)
+    amount = a.tip_relief * np.clip((y - a.tip_relief_start) / (high - a.tip_relief_start), 0, None)
+    amount = amount + a.root_relief * np.clip((a.root_relief_start - y) / (a.root_relief_start - low), 0, None)
+    amount = amount + (a.profile_slope * u if a.profile_slope > 0 else -a.profile_slope * (1 - u))
+    amount = amount + a.profile_crowning * (2 * u - 1) ** 2
+    if p.flank_lines:
+        t = depth / pair.face_width
+        amount = amount + 0.01 * (2 * t - 1) ** 2
+        if side == "right":
+            amount = amount + 0.01 * max(0.0, 1 - depth / 3) + 0.01 * (u - 0.5) * t + 0.004 * t
+    transverse = np.arctan(np.tan(alpha) / np.cos(beta))
+    return (np.pi * m / 4 - p.backlash_factor * m / (2 * np.cos(alpha)) - y * np.tan(alpha)
+            - amount * np.cos(beta) / np.cos(transverse))
+
+
+@split_cases
+class ModifiedRackTests(unittest.TestCase):
+
+    @for_cases(*MODIFIED_CASES)
+    def test_flanks_and_joints(self, case):
+        pair = modified_pair(case)
+        for depth in (0.0, 1.0, 7.0, 12.0):
+            tooth = pair.teeth_at(depth, 0, 0)
+            self.assertLess(rack.chain_gap(tooth), 1e-12)
+            for curve in tooth:
+                if curve.role == "flank":
+                    x, y = curve.sample(50).T
+                    side = "right" if x[0] > 0 else "left"
+                    np.testing.assert_allclose(np.abs(x), wanted_half(pair, y, depth, side), rtol=0, atol=1e-12)
+            # The fillet and the round are tangent to the flank: the normal at the joint is the arc's radius.
+            for first, second in zip(tooth[:-1], tooth[1:], strict=True):
+                if {first.role, second.role} in ({"flank", "root_fillet"}, {"flank", "tip_round"}):
+                    arc, flank = (first, second) if first.arc else (second, first)
+                    points = flank.sample(20001)
+                    joint, along = ((points[0], points[1] - points[0]) if flank is second
+                                    else (points[-1], points[-1] - points[-2]))
+                    radial = (joint - np.array(arc.arc[:2])) / arc.arc[2]
+                    self.assertLess(abs(radial @ along) / np.hypot(*along), 1e-5)
+
+    def test_report_and_pin(self):
+        pair = modified_pair("lead")
+        text = "\n".join(rack.report_lines(pair))
+        for part in ("tip relief C_alpha_a = 0.0200 mm from +0.8000 mm", "profile crowning C_alpha = 0.0100 mm",
+                     "left flank line C_beta = 0.01", "before modification"):
+            self.assertIn(part, text)
+        # The pin touches both modified flanks.
+        pair = modified_pair("helical")
+        diameter, height = pair.pin()
+        y = height - pair.pitch_line_height - 0.5 * diameter
+        heights = np.linspace(pair.root_form, pair.tip_form, 200001)
+        x = 0.5 * pair.normal_pitch - wanted_half(pair, heights)
+        self.assertAlmostEqual(float(np.hypot(x, heights - y).min()), 0.5 * diameter, delta=1e-8)
+        self.assertLess(height, make_rack_pair(pair.params, RackParameters(teeth=4)).pin()[1])
+
+    def test_unmodified_rack_keeps_its_lines_and_arcs(self):
+        pair = pair_of("helical right")
+        again = rack._half_tooth(pair.sizes, pair.asked)
+        self.assertEqual([c.role for c in again], [c.role for c in pair.half_tooth])
+        for a, b in zip(again, pair.half_tooth, strict=True):
+            self.assertEqual(a.kind, b.kind)
+            np.testing.assert_allclose(a.points, b.points, rtol=0, atol=1e-12)
+
+    def test_refused(self):
+        params = MODIFIED_CASES["spur"][0]
+        for wanted, text in (({"tip_relief": 0.01}, "where the tip relief"), ({"tip_relief": -0.01}, "not be negative"),
+                             ({"profile_crowning": -1.0}, "not be negative"),
+                             ({"tip_relief": 0.01, "tip_relief_start": 1.99}, "must start on the flank"),
+                             ({"profile_crowning": 0.01, "crowning_centre": -3.0}, "have its centre"),
+                             ({"tip_relief": 0.01, "tip_relief_start": -0.5, "root_relief": 0.01,
+                               "root_relief_start": 0.5}, "overlap"),
+                             ({"tip_relief": 3.0, "tip_relief_start": 0.0}, "no room")):
+            with self.subTest(wanted=wanted), self.assertRaisesRegex(ValueError, text):
+                make_rack_pair(params, RackParameters(**wanted))
+        for mod, text in (({"C_Ta": 0.01, "xi_Ta": 20.0}, "roll angles"),
+                          ({"topography": {"b_y": [0.0, 12.0], "d_y": [30.0, 40.0], "C": [[0.0, 0.01], [0.01, 0.0]]}},
+                           "diameters")):
+            with self.subTest(mod=mod), self.assertRaisesRegex(ValueError, text):
+                make_rack_pair(replace(params, flank_lines=parse_flank_lines({"gear2": {"both": mod}})))
+
+    def test_dxf(self):
+        pair = modified_pair("helical")
+        with tempfile.TemporaryDirectory() as tmp:
+            path = rack_exporter.export_rack_dxf(pair, os.path.join(tmp, "r.dxf"))
+            splines = [e for e in ezdxf.readfile(path).modelspace() if e.dxftype() == "SPLINE"]
+            self.assertTrue(splines)
+            cos_b = np.cos(pair.beta)
+            for e in splines:
+                if e.dxf.layer != "RACK":
+                    continue
+                self.assertEqual(e.dxf.degree, 2)
+                points = np.array([[v[0], v[1]] for v in e.control_points])
+                t = np.linspace(0, 1, 21)[:, None]
+                x, y = ((1 - t) ** 2 * points[0] + 2 * t * (1 - t) * points[1] + t ** 2 * points[2]).T
+                away = np.abs((x * cos_b + 0.5 * pair.normal_pitch) % pair.normal_pitch - 0.5 * pair.normal_pitch)
+                np.testing.assert_allclose(away, wanted_half(pair, y), rtol=0, atol=1e-9)
+
+    @pytest.mark.step
+    @unittest.skipUnless(cad.available() or os.environ.get("FGPG_REQUIRE_CAD"), cad.INSTALL_HINT)
+    @for_cases("helical", "lead")
+    def test_solid(self, case):
+        from OCP.BRepAdaptor import BRepAdaptor_Surface
+        from OCP.BRepTools import BRepTools
+        from OCP.GeomAbs import GeomAbs_Cylinder, GeomAbs_Plane
+        from OCP.TopAbs import TopAbs_FACE
+        from OCP.TopExp import TopExp_Explorer
+        from OCP.TopoDS import TopoDS
+
+        from fine_gear_profile_generator.cad import rack_solid, validation
+        pair = modified_pair(case)
+        shape = rack_solid.rack_solid(pair)
+        _, report, _ = validation.step_round_trip(shape)
+        self.assertTrue(report.valid)
+        self.assertEqual(report.solids, 1)
+        hand = 1.0 if pair.params.helix_hand == "right" else -1.0
+        explorer, found = TopExp_Explorer(shape, TopAbs_FACE), 0
+        while explorer.More():
+            face = TopoDS.Face_s(explorer.Current())
+            explorer.Next()
+            surface = BRepAdaptor_Surface(face)
+            if surface.GetType() in (GeomAbs_Plane, GeomAbs_Cylinder):
+                continue
+            u0, u1, v0, v1 = BRepTools.UVBounds_s(face)
+            points = np.array([[p.X(), p.Y(), p.Z()] for u in np.linspace(u0, u1, 7) for v in np.linspace(v0, v1, 7)
+                               for p in [surface.Value(u, v)]])
+            points = points[(points[:, 1] > pair.root_form + 0.05) & (points[:, 1] < pair.tip_form - 0.05)]
+            if len(points) < 10:
+                continue
+            found += 1
+            x = (points[:, 0] - hand * np.tan(pair.beta) * points[:, 2]) * np.cos(pair.beta)
+            x = (x + 0.5 * pair.normal_pitch) % pair.normal_pitch - 0.5 * pair.normal_pitch
+            side = "right" if np.median(x) > 0 else "left"
+            for (_, y, z), at in zip(points, x, strict=True):
+                self.assertAlmostEqual(abs(at), float(wanted_half(pair, y, -z, side)), delta=1e-6)
+        self.assertGreaterEqual(found, 3 * 2 * 3)
+
+
 class RackCommandLineTests(unittest.TestCase):
 
     def run_main(self, tmp, *args):
@@ -326,13 +491,26 @@ class RackCommandLineTests(unittest.TestCase):
             with open(os.path.join(again, "c.json"), encoding="utf-8") as handle:
                 self.assertAlmostEqual(json.load(handle)["rack"]["rack_length_mm"], 40.0)
 
+    def test_modifications_run_again_from_their_record(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            code, out, err, _ = self.run_main(tmp, "--rack", "--z1", "15", "--name", "a", "--rack-tip-relief", "0.01",
+                                              "--rack-tip-relief-start", "0.4", "--rack-profile-crowning", "0.005")
+            self.assertEqual(code, 0, err)
+            self.assertIn("tip relief C_alpha_a = 0.0100 mm from +0.4000 mm", out)
+            code, again, err, _ = self.run_main(tmp, "--params", os.path.join(tmp, "a.json"), "--name", "b")
+            self.assertEqual(code, 0, err)
+            self.assertIn("profile crowning C_alpha = 0.0050 mm", again)
+
     def test_options_that_do_not_fit_are_refused(self):
         for args, text in ((("--rack", "--z2", "30"), "--z2"), (("--rack", "--x2", "0.1"), "--x2"),
                            (("--rack", "--tip-relief-2", "0.01"), "--tip-relief-2"),
                            (("--rack", "--torque", "3"), "--torque"), (("--rack", "--tool-shapes"), "--tool-shapes"),
                            (("--rack", "--ka", "1.2"), "--ka"), (("--rack", "--bevel"), "--bevel"),
                            (("--rack-teeth", "5"), "--rack-teeth"), (("--rack", "--helix-hand", "left"), "--helix-angle"),
-                           (("--rack", "--rack-teeth", "5", "--rack-length", "30"), "not both")):
+                           (("--rack", "--rack-teeth", "5", "--rack-length", "30"), "not both"),
+                           (("--rack", "--rack-tip-relief", "0.01"), "where the tip relief of the rack starts"),
+                           (("--rack", "--rack-crowning-centre", "0.1"), "no effect without --rack-profile-crowning"),
+                           (("--rack-profile-slope", "0.01"), "--rack-profile-slope")):
             with self.subTest(args=args), tempfile.TemporaryDirectory() as tmp:
                 code, _, err, files = self.run_main(tmp, *args)
                 self.assertNotEqual(code, 0)
