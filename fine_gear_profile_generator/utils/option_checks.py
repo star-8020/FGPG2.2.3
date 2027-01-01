@@ -15,7 +15,7 @@ import argparse
 import difflib
 from typing import Dict, Iterable, List, NoReturn, Optional
 
-from ..core.models import GearPairParameters
+from ..core.models import RATING_FIELDS, GearPairParameters
 
 # argparse destinations that a headless bevel run reads.
 BEVEL_COMMON = frozenset((
@@ -29,6 +29,17 @@ SPIRAL_ONLY = (
     'bevel_bias1', 'bevel_bias2', 'blade_angle_relief1', 'blade_angle_relief2')
 # Those that only a bevel pair (``--bevel``) reads.
 BEVEL_ONLY = ('shaft_angle', 'spiral_angle', 'bevel_tip_cone') + SPIRAL_ONLY
+
+# Those that only a rack (``--rack``) reads, and the options of a gear pair that it does not read.
+RACK_ONLY = ('rack_teeth', 'rack_length', 'rack_height')
+NOT_FOR_RACK = (
+    'z2', 'x2', 'center_distance', 'tip_shortening', 'bore2', 'rim_diameter', 'fillet_method_2', 'esns2', 'esni2',
+    'protuberance2', 'protuberance_angle2', 'allowance2', 'tip_relief2', 'tip_relief_d2', 'root_relief2',
+    'root_relief_d2', 'profile_slope2', 'profile_crowning2', 'profile_crowning_d2', 'pin_diameter_2', 'torque_t1',
+    'elastic_modulus', 'elastic_modulus2', 'poisson_ratio', 'poisson_ratio2', 'dxf_sections', 'tool_shapes',
+    'herringbone', 'herringbone_gap', 'herringbone_round', 'herringbone_groove_depth', 'herringbone_relief',
+    'herringbone_relief_length', 'mating_allowance', 'tool_radius', 'tool_neck', 'tool_scallop', 'tool_machine',
+    'tool_entry', 'tool_holder', 'tool_length', *(f.attr for f in RATING_FIELDS))
 
 
 class OptionParser(argparse.ArgumentParser):
@@ -77,6 +88,15 @@ def check_bevel(given: Dict[str, str], face_hobbing: bool) -> None:
                              f"(which always has tapered depth).")
     elif 'blade_groups' in given and not face_hobbing:
         raise ValueError("--blade-groups is for face hobbing (give --bevel-cutting face-hobbing).")
+
+
+def check_rack(given: Dict[str, str]) -> None:
+    """Raise ``ValueError`` for options that a run with a rack would ignore."""
+
+    unused = flags(given, NOT_FOR_RACK)
+    if unused:
+        raise ValueError(f"not used by a rack and its pinion: {unused}. Leave out these options (or --rack, for a "
+                         "gear pair).")
 
 
 def check_cylindrical(params: GearPairParameters, overrides: Dict[str, object],

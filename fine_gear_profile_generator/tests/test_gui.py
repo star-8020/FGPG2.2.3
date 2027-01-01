@@ -703,6 +703,53 @@ class TestGearAppGui(unittest.TestCase):
         for key, value in values.items():
             self.app.vars[key].set(value)
 
+    def test_rack_and_pinion(self):
+        import json
+
+        self.assertEqual(self.app.vars['rack'].get(), 'off')
+        for key, value in {'rack': 'on', 'helix_angle_beta': '15', 'helix_hand': 'left', 'face_width': '8',
+                           'rack_teeth': '6', 'rack_height': '8', 'tooth_edge_radius_e2': '0.05',
+                           'tip_relief_caa2': '0.01', 'tip_relief_dca2': '37', 'tool_shapes': 'on'}.items():
+            self.app.vars[key].set(value)
+        self.app.run_calculation()
+        self.assertEqual(self.errors, [])
+        base = self.app.last_output_base
+        self.assertTrue(base.startswith('FGPG_rack_m1_z18x0.2_n6_beta15L_'), base)
+        for ext in ('.txt', '.dxf', '_rack.dxf', '.png', '.json'):
+            self.assertTrue(os.path.exists(os.path.join(self._tmp.name, base + ext)), ext)
+        self.assertTrue(self.app.status_var.get().startswith("Run: OK (rack and pinion)"))
+        report = self.app.warning_var.get()
+        self.assertIn('right hand (the pinion left hand)', report)
+        self.assertIn('Not used by a rack and its pinion: profile modifications of gear 2', report)
+        self.assertIn('Not made for a rack: tool shapes', report)
+        self.assertIn('axis to datum line', self.app.vars['center_distance'].get())
+        with open(os.path.join(self._tmp.name, base + '.json'), encoding='utf-8') as handle:
+            record = json.load(handle)
+        self.assertEqual(record['inputs']['rack_teeth'], '6')
+        self.assertEqual(record['rack']['rack_teeth'], 6)
+        # Saved inputs come back on Load; switched off, the next run makes the gear pair again.
+        for key in ('rack', 'rack_teeth'):
+            self.app.vars[key].set('off' if key == 'rack' else '')
+        self.app.load_params_from_file(os.path.join(self._tmp.name, base + '.json'))
+        self.assertEqual(self.app.vars['rack'].get(), 'on')
+        self.assertEqual(self.app.vars['rack_teeth'].get(), '6')
+
+    def test_rack_input_errors(self):
+        for values, text in (({'rack_teeth': '5', 'rack_length': '30'}, 'not both'), ({'rack_teeth': '2.5'}, 'whole'),
+                             ({'bevel': 'on'}, 'choose one'),
+                             ({'root_fillet_method': 'mating_optimized'}, 'mating-optimised')):
+            with self.subTest(values=values):
+                self.app.vars['rack'].set('on')
+                before = {key: self.app.vars[key].get() for key in values}
+                for key, value in values.items():
+                    self.app.vars[key].set(value)
+                self.errors.clear()
+                self.app.run_calculation()
+                self.assertEqual(len(self.errors), 1)
+                self.assertIn(text, self.errors[0])
+                for key, value in before.items():
+                    self.app.vars[key].set(value)
+
     def test_bevel_pair_straight(self):
         import json
 

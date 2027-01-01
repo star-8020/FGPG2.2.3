@@ -16,13 +16,14 @@ from typing import Dict, Iterable, Optional, Sequence, Union
 from ..core.bevel_blank import BevelGearPair, SpiralBevelPair
 from ..core.inspection import InspectionDimensions
 from ..core.models import RATING_FIELDS, GearPairParameters, GearPairResult, warning_notes
+from ..core.rack import RackParameters
 
 # Every file a run may write is <base name> + one of these.
 RESULT_EXTENSIONS = ('.png', '.dxf', '.json', '.txt', '.step', '_gear1.step', '_gear2.step', '_sections.dxf',
                      '_gear1_toolpath.csv', '_gear2_toolpath.csv',
                      *(f'_gear{gear}_{tool}{ending}' for gear in (1, 2)
                        for tool in ('hob', 'shaper', 'ball', 'skiving') for ending in ('.dxf', '.step')),
-                     '_tools.txt')
+                     '_tools.txt', '_rack.dxf', '_rack.step')
 
 
 def _num(value: float) -> str:
@@ -74,6 +75,19 @@ def describe_bevel_pair(pair: Union[BevelGearPair, SpiralBevelPair]) -> str:
     if isinstance(pair, SpiralBevelPair):
         text = f"spiral_{text}_beta{pair.spiral_angle_deg:g}"
     return text
+
+
+def describe_rack(params: GearPairParameters, rack: RackParameters) -> str:
+    """Short description of a rack and its pinion, e.g. ``rack_m2_z21x0.2_n30`` or ``rack_m2_z21x0_L200_beta20R``."""
+
+    text = f"rack_m{_num(params.module)}_z{params.driver.teeth}x{_num(params.driver.profile_shift)}"
+    if rack.length is not None:
+        text += f"_L{_num(rack.length)}"
+    else:
+        text += f"_n{params.driver.teeth if rack.teeth is None else rack.teeth}"
+    if params.helix_angle_deg:
+        text += f"_beta{_num(params.helix_angle_deg)}{params.helix_hand[0].upper()}"
+    return re.sub(r'[^A-Za-z0-9._+-]', '_', text)
 
 
 def timed_stem(description: str, now: Optional[datetime] = None) -> str:
