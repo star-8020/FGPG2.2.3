@@ -19,7 +19,10 @@ from ..core.models import RATING_FIELDS, GearPairParameters, GearPairResult, war
 
 # Every file a run may write is <base name> + one of these.
 RESULT_EXTENSIONS = ('.png', '.dxf', '.json', '.txt', '.step', '_gear1.step', '_gear2.step', '_sections.dxf',
-                     '_gear1_toolpath.csv', '_gear2_toolpath.csv')
+                     '_gear1_toolpath.csv', '_gear2_toolpath.csv',
+                     *(f'_gear{gear}_{tool}{ending}' for gear in (1, 2)
+                       for tool in ('hob', 'shaper', 'ball', 'skiving') for ending in ('.dxf', '.step')),
+                     '_tools.txt')
 
 
 def _num(value: float) -> str:
@@ -122,12 +125,14 @@ def write_run_record(
     result: GearPairResult,
     files: Dict[str, object],
     inspection: Optional[Sequence[InspectionDimensions]] = None,
+    tools: Optional[Dict[str, object]] = None,
 ) -> None:
     """Write the inputs and key results of one run as JSON.
 
     The ``inputs`` block uses the same keys as the GUI, so the file can be
     opened again with *Load*.  ``inspection`` holds the inspection dimensions
-    of gear 1 and gear 2 (span W, measurement over/between pins M).
+    of gear 1 and gear 2 (span W, measurement over/between pins M), ``tools`` the cutting
+    tools when they were asked for.
     """
 
     record = {
@@ -199,6 +204,8 @@ def write_run_record(
     if inspection is not None:
         record["results"]["gear1_inspection"] = inspection[0].to_dict()
         record["results"]["gear2_inspection"] = inspection[1].to_dict()
+    if tools is not None:
+        record["results"]["cutting_tools"] = tools
     with open(path, 'w', encoding='utf-8') as handle:
         json.dump(record, handle, indent=2, ensure_ascii=False)
 

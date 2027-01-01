@@ -534,6 +534,43 @@ class ShaperCutterParameters:
                              "(and below the pressure angle).")
 
 
+@dataclass
+class SkivingCutterParameters:
+    """Power skiving cutter asked for as a tool shape (see core.skiving); it does not change the gears.
+
+    Attributes:
+        teeth: Number of cutter teeth ``z_0`` (>= 5; for a ring gear fewer than the ring's).
+        shaft_angle_deg: Shaft angle ``Sigma`` between the axes of cutter and gear (deg); the
+            cutter's helix angle follows from it.
+        rake_angle_deg: Top rake angle of the rake faces (deg).
+        relief_angle_deg: Top relief angle: tip cone against the cutter's axis (deg).
+        profile_shift: Profile shift coefficient ``x_0`` of the new cutter.
+        width: Length of the cutter's teeth along its axis in mm (0 = 3 m_n).
+    """
+
+    teeth: int = 20
+    shaft_angle_deg: float = 20.0
+    rake_angle_deg: float = 0.0
+    relief_angle_deg: float = 5.0
+    profile_shift: float = 0.0
+    width: float = 0.0
+
+    def __post_init__(self) -> None:
+        if int(self.teeth) != self.teeth or self.teeth < 5:
+            raise ValueError("Skiving cutter teeth must be an integer >= 5.")
+        self.teeth = int(self.teeth)
+        for name, value, low, high in (("shaft angle", self.shaft_angle_deg, 1.0, 45.0),
+                                       ("rake angle", self.rake_angle_deg, -20.0, 30.0),
+                                       ("relief angle", self.relief_angle_deg, 0.0, 30.0)):
+            if not low <= value <= high:
+                raise ValueError(f"The skiving cutter's {name} must be between {low:g} and {high:g} deg "
+                                 f"(got {value:g}).")
+        if not -2 <= self.profile_shift <= 2:
+            raise ValueError("The skiving cutter's profile shift must be between -2 and 2.")
+        if not self.width >= 0:
+            raise ValueError("The width of the skiving cutter must not be negative.")
+
+
 FLANK_SIDES = ("left", "right")
 
 

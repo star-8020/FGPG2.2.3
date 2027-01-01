@@ -22,7 +22,7 @@ from ..core.models import (DEFAULT_MATING_ALLOWANCE, FILLET_METHODS, HELIX_HANDS
                            TOOL_ENTRIES, TOOL_MACHINES,
                            GearPairParameters, GearSpec, SegmentationSettings, labelled_notes,
                            optional_float, parse_flag, parse_flank_lines)
-from ..io import dxf_exporter, image_exporter, step_exporter, toolpath_exporter
+from ..io import dxf_exporter, image_exporter, step_exporter, tool_exporter, toolpath_exporter
 from ..utils import config_manager, output_naming
 
 SPEC_FIELDS = [
@@ -72,7 +72,17 @@ _ADVANCED_PLACE_KEYS = ("hob_protuberance_angle", "tip_chamfer_angle", "tip_reli
                         "elastic_modulus_e", "poisson_ratio_nu")
 
 # On/off settings shown as check boxes ('on' / 'off' in the variables).
-CHECKBOX_KEYS = ("tip_shortening", "dxf_reference", "dxf_sections", "step_output", "herringbone", "bevel")
+CHECKBOX_KEYS = ("tip_shortening", "dxf_reference", "dxf_sections", "step_output", "tool_shapes", "herringbone", "bevel")
+
+# Power skiving cutter of the tool shapes (core.skiving); blank = the default.
+SKIVING_FIELDS = [
+    ("skiving_teeth", "Skiving Cutter Teeth, z_0", "[ea] (blank = 20)"),
+    ("skiving_shaft_angle", "Shaft Angle, Sigma", "[deg] (blank = 20)"),
+    ("skiving_rake_angle", "Top Rake Angle", "[deg] (blank = 0)"),
+    ("skiving_relief_angle", "Top Relief Angle", "[deg] (blank = 5)"),
+    ("skiving_profile_shift", "Cutter Shift, x_0", "(blank = 0)"),
+    ("skiving_width", "Cutter Tooth Length", "[mm] (blank = 3 m_n)"),
+]
 
 # Herringbone gears (core.model3d): a folded section of the gear 1 frame, for the pair.
 HERRINGBONE_FIELDS = [
@@ -855,11 +865,12 @@ class GearApp(tk.Tk):
             default_val = self.defaults.get(key)
             self.create_entry(frame, i, key, label, "" if default_val is None else default_val, unit)
 
-        # Output options (the CLI's --dxf-reference, --dxf-sections and --step).
+        # Output options (the CLI's --dxf-reference, --dxf-sections, --step and --tool-shapes).
         options = (
             ('dxf_reference', "DXF Reference Layer (pitch circles, centres)"),
             ('dxf_sections', "DXF Helical Sections (<name>_sections.dxf)"),
             ('step_output', "STEP 3D Solids (<name>.step, needs face width and the 3D layer)"),
+            ('tool_shapes', "Tool Shapes (hob, shaper, ball R, skiving; DXF, with STEP 3D also STEP)"),
         )
         for i, (key, text) in enumerate(options, len(GRAPHIC_FIELDS)):
             var = tk.StringVar(value='on' if parse_flag(self.defaults.get(key)) else 'off')
@@ -869,6 +880,8 @@ class GearApp(tk.Tk):
         default_val = self.defaults.get('step_tolerance')  # as the CLI's --step-tolerance
         self.create_entry(frame, len(GRAPHIC_FIELDS) + len(options), 'step_tolerance', "STEP Tolerance",
                           default_val, "[mm] (blank or 0 = full model)")
+        self._add_advanced_section(frame, len(GRAPHIC_FIELDS) + len(options) + 1, SKIVING_FIELDS,
+                                   "Skiving cutter of the tool shapes")
 
     def _step_tolerance_from_ui(self) -> float:
         """The STEP tolerance (mm); 0, the full model, for a blank field or without STEP output."""
@@ -1148,6 +1161,8 @@ class GearApp(tk.Tk):
 
         try:
             pin_diameters = self._pin_diameters_from_ui()
+            skiving = (config_manager.skiving_parameters({key: self.vars[key].get() for key, _, _ in SKIVING_FIELDS})
+                       if parse_flag(self.vars['tool_shapes'].get()) else None)
             os.makedirs(working_dir, exist_ok=True)
             # A given centre distance sets the profile shift of gear 2.
             params = gear_core.resolve_center_distance(params)
@@ -1207,6 +1222,12 @@ class GearApp(tk.Tk):
                     outputs['step'] = [os.path.basename(path) for path in step_paths]
                     saved += " .step"
                     notes += [f"STEP accuracy: {line}" for line in accuracy]
+            tool_files = None
+            if skiving is not None:
+                solids = parse_flag(self.vars['step_output'].get()) and step_exporter.available()
+                tool_files = tool_exporter.export_tools(working_dir, params, result, base, skiving, solids)
+                outputs['tools'] = [os.path.basename(path) for path in tool_files.paths]
+                saved += " _tools.txt and tool files"
             tool_path_files = toolpath_exporter.export_tool_paths(working_dir, result, base)
             if tool_path_files:
                 outputs['tool_path'] = [os.path.basename(path) for path in tool_path_files]
@@ -1217,6 +1238,7 @@ class GearApp(tk.Tk):
                 result,
                 outputs,
                 dims,
+                None if tool_files is None else tool_files.to_dict(),
             )
             self.last_output_base = base
 
@@ -1264,6 +1286,8 @@ class GearApp(tk.Tk):
                 if gear.shape_accuracy is not None:
                     mark = "\u2139" if gear.shape_accuracy.met else "\u26a0"
                     lines += [f"{mark} {label} shape: {line}" for line in gear.shape_accuracy.lines()]
+            if tool_files is not None:
+                lines += [f"\u2139 {line}" for line in tool_files.lines()]
             self.warning_var.set("\n".join(lines))
             self.display_result_image(image_path)
 
