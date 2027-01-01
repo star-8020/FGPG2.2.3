@@ -17,6 +17,7 @@ from ..core.models import (
     parse_flag,
     parse_flank_lines,
 )
+from ..core.rack import RackParameters
 
 DEFAULT_CONFIG_FILENAME = 'config.json'
 
@@ -446,6 +447,35 @@ def skiving_parameters(inputs: Dict[str, object]) -> SkivingCutterParameters:
         if value is not None:
             values[name] = value
     return SkivingCutterParameters(**values)
+
+
+def rack_parameters(inputs: Dict[str, object]) -> RackParameters:
+    """The rack asked for in GUI-style ``inputs`` (blank or missing = its default)."""
+
+    teeth = optional_float(inputs.get('rack_teeth'))
+    if teeth is not None and teeth != int(teeth):
+        raise ValueError(f"The number of teeth of the rack must be a whole number (got {teeth:g}).")
+    return RackParameters(teeth=None if teeth is None else int(teeth), length=optional_float(inputs.get('rack_length')),
+                          height=optional_float(inputs.get('rack_height')))
+
+
+def file_asks_for_rack(path: str | None) -> bool:
+    """Whether a parameter file was saved with the rack switched on (False for an unreadable one)."""
+
+    if path is None:
+        return False
+    ok, values = load_params(path)
+    try:
+        return ok and parse_flag(values.get('rack'))
+    except ValueError:
+        return False
+
+
+def rack_inputs(rack: RackParameters) -> Dict[str, object]:
+    """The inverse of :func:`rack_parameters`, with the rack switched on."""
+
+    return {'rack': 'on', **{f'rack_{name}': '' if value is None else value for name, value in
+                             (('teeth', rack.teeth), ('length', rack.length), ('height', rack.height))}}
 
 
 def save_params(path: str, params_dict: Dict[str, object]) -> Tuple[bool, str]:

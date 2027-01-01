@@ -72,7 +72,8 @@ _ADVANCED_PLACE_KEYS = ("hob_protuberance_angle", "tip_chamfer_angle", "tip_reli
                         "elastic_modulus_e", "poisson_ratio_nu")
 
 # On/off settings shown as check boxes ('on' / 'off' in the variables).
-CHECKBOX_KEYS = ("tip_shortening", "dxf_reference", "dxf_sections", "step_output", "tool_shapes", "herringbone", "bevel")
+CHECKBOX_KEYS = ("tip_shortening", "dxf_reference", "dxf_sections", "step_output", "tool_shapes", "herringbone", "bevel",
+                 "rack")
 
 # Power skiving cutter of the tool shapes (core.skiving); blank = the default.
 SKIVING_FIELDS = [
@@ -119,6 +120,13 @@ BEVEL_LOCALISATION_FIELDS = [
     ("bevel_bias2", "Bias (flank twist), gear 2", "[mm] (0 = none)"),
     ("bevel_blade_angle_relief1", "Blade Angle Change, gear 1", "[mm] at the tip (- root; 0 = none)"),
     ("bevel_blade_angle_relief2", "Blade Angle Change, gear 2", "[mm] at the tip (- root; 0 = none)"),
+]
+
+# Rack in place of gear 2 (core.rack): with "rack" on, Run makes gear 1 and a rack in mesh.
+RACK_FIELDS = [
+    ("rack_teeth", "Rack Teeth", "[ea] (blank = z1)"),
+    ("rack_length", "Rack Length, L", "[mm] (instead of teeth)"),
+    ("rack_height", "Rack Height", "[mm] back to tip (blank = body 3 m_n)"),
 ]
 
 
@@ -332,6 +340,7 @@ class GearApp(tk.Tk):
         self.create_shaper_cutter_widgets(left_frame) # New frame for shaper params
         self.create_mating_gear_widgets(left_frame)
         self.create_bevel_widgets(left_frame)
+        self.create_rack_widgets(left_frame)
         self.create_analysis_widgets(left_frame)
         self.create_graphics_widgets(left_frame)
         self.create_inspection_widgets(left_frame)
@@ -831,11 +840,87 @@ class GearApp(tk.Tk):
         self.warning_var.set("\n".join([f"\u2139 {n}" for n in notes] + lines))
         self.display_result_image(paths['png'])
 
+    def create_rack_widgets(self, parent: ttk.Frame) -> None:
+        """Rack in place of gear 2 (core.rack): on/off, length and height."""
+
+        frame = ttk.LabelFrame(parent, text="1.7. Rack", padding="10")
+        frame.grid(row=4, column=0, sticky="ew", pady=5)
+        var = tk.StringVar(value='on' if parse_flag(self.defaults.get('rack')) else 'off')
+        self.vars['rack'] = var
+        ttk.Checkbutton(frame, text="Rack with gear 1 (Run makes it instead of gear 2)",
+                        variable=var, onvalue='on', offvalue='off').grid(
+            row=0, column=0, columnspan=3, sticky="w", pady=2)
+        ttk.Label(frame, text="Spur or helical, as gear 1. The rack tooth takes a2, d2, c2 (root radius), e2 (tip "
+                              "round), the tip chamfer 2, the face width 2 and the axial offset of frame 1.5 (blank = "
+                              "gear 1); the other values of gear 2 are not used.",
+                  wraplength=320, foreground="gray25").grid(row=1, column=0, columnspan=3, sticky="w")
+        for i, (key, label, unit) in enumerate(RACK_FIELDS, 2):
+            self.create_entry(frame, i, key, label, self.defaults.get(key), unit)
+
+    def _run_rack(self, params: GearPairParameters, step_tolerance: float = 0.0) -> None:
+        """Run with the rack on: gear 1 and the rack, report, drawings, preview and (on request) STEP."""
+
+        from ..core import rack as racks
+        from ..io import rack_exporter
+
+        try:
+            rack = config_manager.rack_parameters({key: self.vars[key].get() for key, _, _ in RACK_FIELDS})
+            pin_diameter = self._pin_diameters_from_ui()[0]
+        except ValueError as error:
+            messagebox.showerror("Input Error", f"Invalid or missing input value: {error}")
+            return
+        working_dir = self._working_dir()
+        step = parse_flag(self.vars['step_output'].get())
+        notes = []
+        for key, what in (('dxf_sections', "helical sections"), ('tool_shapes', "tool shapes")):
+            if parse_flag(self.vars[key].get()):
+                notes.append(f"Not made for a rack: {what}.")
+        if step and not step_exporter.available():
+            step = False
+            notes.append(f"STEP: no STEP file was written. {cad.INSTALL_HINT}")
+        elif step and not (params.gear_face_width('driver') > 0 and params.gear_face_width('driven') > 0):
+            step = False
+            notes.append("STEP: no STEP file was written. The solids need the face width.")
+        try:
+            pair = racks.make_rack_pair(params, rack)
+            os.makedirs(working_dir, exist_ok=True)
+            base = output_naming.free_basename(
+                working_dir, output_naming.timed_stem(output_naming.describe_rack(pair.params, rack)))
+            report, paths = rack_exporter.write_rack_pair(
+                pair, working_dir, base, self._ui_values(), step=step,
+                dxf_reference=parse_flag(self.vars['dxf_reference'].get()), step_tolerance=step_tolerance,
+                pin_diameter=pin_diameter)
+        except Exception as exc:  # pragma: no cover - UI feedback
+            messagebox.showerror("Calculation Error", f"An error occurred: {exc}")
+            self.status_var.set(f"Run: Failed. {exc}")
+            self.warning_var.set("")
+            return
+        self.last_output_base = base
+        data = pair.mesh_data()
+        self.vars['contact_ratio'].set(f"{data['contact_ratio_nominal']:.4f}")
+        self.vars['contact_ratio_drawn'].set(f"{data['contact_ratio_drawn']:.4f}")
+        self.vars['center_distance'].set(f"{pair.distance:.4f} mm (axis to datum line)")
+        self.vars['tip_shortening_k'].set("--")
+        overlap = data['overlap_ratio']
+        self.vars['overlap_ratio'].set("--" if overlap is None else f"{overlap:.4f}")
+        self.vars[INSPECTION_RESULTS[0]].set(
+            "\n".join(racks.pinion_inspection(pair, pin_diameter).summary_lines("Gear 1")) or "Gear 1: --")
+        self.vars[INSPECTION_RESULTS[1]].set(
+            f"Rack: over a pin of {data['rack_pin_diameter_mm']:.4f} mm, from the back "
+            f"{data['rack_over_pin_from_back_mm']:.4f} mm" if data['rack_over_pin_from_back_mm'] else "Rack: --")
+        run_state = "Interference, see the warnings" if any("Interference" in w for w in pair.warnings) else "OK"
+        saved = ".png .dxf _rack.dxf .txt" + (" .step" if 'step' in paths else "")
+        self.status_var.set(f"Run: {run_state} (rack and pinion). Saved {base} ({saved} .json)")
+        lines = [f"\u26a0 {line}" if line.startswith("Warning") else f"\u2139 {line}" for line in report.splitlines()]
+        lines.sort(key=lambda line: not line.startswith("\u26a0"))  # the warnings first, the rest in its order
+        self.warning_var.set("\n".join(lines + [f"\u2139 {n}" for n in notes]))
+        self.display_result_image(paths['png'])
+
     def create_analysis_widgets(self, parent: ttk.Frame) -> None:
         """Create static fields for presenting calculation results."""
 
         frame = ttk.LabelFrame(parent, text="Analysis", padding="10")
-        frame.grid(row=4, column=0, sticky="ew", pady=5)
+        frame.grid(row=5, column=0, sticky="ew", pady=5)
         ttk.Label(frame, text="Contact Ratio:").grid(row=0, column=0, sticky="w")
         self.vars['contact_ratio'] = tk.StringVar(value="--")
         ttk.Label(
@@ -860,7 +945,7 @@ class GearApp(tk.Tk):
         """Create widgets for graphics and miscellaneous settings."""
 
         frame = ttk.LabelFrame(parent, text="2. Graphics & Misc.", padding="10")
-        frame.grid(row=5, column=0, sticky="ew", pady=5)
+        frame.grid(row=6, column=0, sticky="ew", pady=5)
         for i, (key, label, unit) in enumerate(GRAPHIC_FIELDS):
             default_val = self.defaults.get(key)
             self.create_entry(frame, i, key, label, "" if default_val is None else default_val, unit)
@@ -896,7 +981,7 @@ class GearApp(tk.Tk):
         """Pin diameters and the inspection dimensions (span W, over/between pins M)."""
 
         frame = ttk.LabelFrame(parent, text="3. Inspection Dimensions", padding="10")
-        frame.grid(row=6, column=0, sticky="ew", pady=5)
+        frame.grid(row=7, column=0, sticky="ew", pady=5)
         for i, (key, label, unit) in enumerate(INSPECTION_FIELDS):
             default_val = self.defaults.get(key)
             self.create_entry(frame, i, key, label, "" if default_val is None else default_val, unit)
@@ -1132,6 +1217,11 @@ class GearApp(tk.Tk):
         """
 
         bevel = parse_flag(self.vars['bevel'].get())
+        rack = parse_flag(self.vars['rack'].get())
+        if bevel and rack:
+            messagebox.showerror("Input Error", "Both the bevel gear pair (frame 1.6) and the rack (frame 1.7) are "
+                                                "ticked: choose one of them.")
+            return
         params = None if bevel else self._params_from_ui()
         if not bevel and not params:
             return
@@ -1148,6 +1238,8 @@ class GearApp(tk.Tk):
         try:
             if bevel:
                 self._run_bevel(step_tolerance)
+            elif rack:
+                self._run_rack(params, step_tolerance)
             else:
                 self._run(params, step_tolerance)
         finally:

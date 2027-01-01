@@ -1,0 +1,642 @@
+"""Racks as machine parts: a spur or helical rack in mesh with gear 1 (the pinion).
+
+The rack is the gear of infinite diameter that meshes with the pinion (ISO 21771-1, 5.1: the
+same basic rack tooth profile and the same helix angle).  Its tooth is the basic rack tooth
+profile itself (4.3.3) in the normal section: straight flanks at the pressure angle, a root
+fillet that is an arc, and a tip line with a round or a chamfer.  It takes the values that gear 2
+would have: its own rack factors ``a, d, c, e``, tip chamfer, face width and axial offset, blank =
+those of gear 1.
+
+Sizes that are FGPG's choice:
+
+* **Place**: the datum line of the rack stands ``r + x1 m_n`` from the pinion's axis, where the
+  teeth without backlash would touch on both flanks (the limit of the centre distance of a
+  pair).  A profile shift of the pinion moves the whole rack; the rack itself has none.
+* **Backlash**: as on a gear (``b``, see docs/inputs.md): each flank moves in by ``b m_n / 2``
+  normal to itself because the tool cuts ``b m_n / (2 sin alpha_n)`` deeper, so the root line is
+  deeper by that and the tip line stays.  With the pinion thinned alike ``j_bn = 2 b m_n``.
+* **Length**: a number of teeth ``N`` gives ``L = N p_t`` with both ends in the middle of a tooth
+  space at the datum face I, so that racks can be set end to end; or a length, with the teeth laid
+  out from its middle.  The ends are square to the length.  Default: as many teeth as the pinion,
+  one turn of it.
+* **Height**: from the back to the tip line; default ``DEFAULT_BODY`` x m_n below the root line.
+
+Frames (mm).  *Rack*: the datum line is the x axis, a tooth is centred on x = 0 at face I, the
+teeth point to +y and the back is at -y; face I lies at z = 0 and the rack extends to z = -b, as
+a gear does (:mod:`.model3d`).  *Mesh*: gear 1 about ``(center_x, center_y)``, turned so that a
+space of it points to -y, and the rack below it.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field, replace
+from typing import Dict, List, Optional, Sequence, Tuple
+
+import numpy as np
+
+from . import gear_math, geometry_generator, helical, inspection, model3d, segmentation, tool_curves
+from .gear_core import _describe_undercut
+from .models import (RATING_FIELDS, GearPairParameters, GearProfileGeometry, GearSpec, InfoNote)
+from .tool_curves import ToolCurve
+
+# Body (x m_n) between the root line and the back when no height is given (as a ring's rim).
+DEFAULT_BODY = 3.0
+MOST_TEETH = 2000
+# Interference (mm) of the rolling check that is reported.
+TOUCH = 5e-4
+# Points and positions of the rolling check.
+ROLL_POINTS, ROLL_STEPS = 60, 241
+
+
+@dataclass(frozen=True)
+class RackParameters:
+    """What is asked of the rack beyond the values it shares with gear 2."""
+
+    teeth: Optional[int] = None     # number of teeth; None: from the length, or the pinion's number
+    length: Optional[float] = None  # mm, instead of a number of teeth
+    height: Optional[float] = None  # mm, back to tip line; None: DEFAULT_BODY below the root line
+
+    def __post_init__(self) -> None:
+        if self.teeth is not None and self.length is not None:
+            raise ValueError("Give the rack's number of teeth or its length, not both.")
+        if self.teeth is not None and not 1 <= self.teeth <= MOST_TEETH:
+            raise ValueError(f"The number of teeth of the rack must be from 1 to {MOST_TEETH} (got {self.teeth}).")
+        for name, value in (("length", self.length), ("height", self.height)):
+            if value is not None and not value > 0:
+                raise ValueError(f"The {name} of the rack must be positive (got {value:g} mm); "
+                                 "leave it blank for the default.")
+
+
+@dataclass
+class RackPair:
+    """A pinion and its rack (see the module for the frames)."""
+
+    params: GearPairParameters       # as given, without what a rack does not use
+    section: GearPairParameters      # transverse values
+    pinion: GearProfileGeometry
+    half_tooth: List[ToolCurve]      # normal section: middle of the tip to the middle of the space, x >= 0
+    addendum: float
+    dedendum: float                  # as cut, with the infeed of the backlash
+    tip_round: float
+    root_round: float
+    tip_form: float                  # heights over the datum line where the straight flank ends
+    root_form: float
+    teeth: int                       # whole teeth in the length at face I
+    length: float
+    first_end: float                 # x of the left end, rack frame
+    height: float
+    face_width: float
+    warnings: List[str] = field(default_factory=list)
+    notes: List[str] = field(default_factory=list)
+
+    # -- sizes ------------------------------------------------------------------------
+
+    @property
+    def module(self) -> float:
+        return float(self.params.module)
+
+    @property
+    def alpha(self) -> float:
+        return float(np.deg2rad(self.params.pressure_angle_deg))
+
+    @property
+    def alpha_t(self) -> float:
+        return float(np.deg2rad(self.section.pressure_angle_deg))
+
+    @property
+    def beta(self) -> float:
+        return float(np.deg2rad(self.params.helix_angle_deg))
+
+    @property
+    def normal_pitch(self) -> float:
+        return float(np.pi * self.module)
+
+    @property
+    def pitch(self) -> float:
+        """Transverse pitch, along the length."""
+        return float(self.normal_pitch / np.cos(self.beta))
+
+    @property
+    def reference_radius(self) -> float:
+        return float(0.5 * self.section.module * self.params.driver.teeth)
+
+    @property
+    def shift(self) -> float:
+        """Distance of the datum line from the pitch line of the mesh, x1 m_n."""
+        return float(self.params.driver.profile_shift * self.module)
+
+    @property
+    def distance(self) -> float:
+        """Pinion axis to the rack's datum line."""
+        return self.reference_radius + self.shift
+
+    @property
+    def tooth_thickness(self) -> float:
+        """Normal tooth thickness on the datum line."""
+        return float(0.5 * self.normal_pitch - self.params.backlash_factor * self.module / np.cos(self.alpha))
+
+    @property
+    def pitch_line_height(self) -> float:
+        """Back of the rack to its datum line."""
+        return self.height - self.addendum
+
+    @property
+    def hand(self) -> Optional[str]:
+        return model3d.helix_hand(self.params, "driven")
+
+    @property
+    def lean(self) -> float:
+        """Shift of the teeth along x per mm of z (tan of the signed helix angle)."""
+
+        if not self.params.helix_angle_deg:
+            return 0.0
+        return float(np.tan(self.beta) * (1.0 if self.hand == "left" else -1.0))
+
+    # -- outline ----------------------------------------------------------------------
+
+    def normal_teeth(self, first: int, last: int) -> List[ToolCurve]:
+        """The teeth ``first`` to ``last`` in the normal section, left to right, one chain."""
+
+        tooth = [c.mirrored("y") for c in reversed(self.half_tooth)] + list(self.half_tooth)
+        return [c.moved(shift=(k * self.normal_pitch, 0.0)) for k in range(first, last + 1) for c in tooth]
+
+    def outline(self, z: float = 0.0) -> List[ToolCurve]:
+        """The teeth at the height ``z`` of the rack frame, cut at both ends, as one chain.
+
+        With the lengths along x those of the normal section: a transverse section has them
+        ``1 / cos(beta)`` longer, which makes the arcs ellipses (see :meth:`transverse`).
+        """
+
+        squeeze = np.cos(self.beta)
+        offset = self.lean * z * squeeze
+        low, high = self.first_end * squeeze, (self.first_end + self.length) * squeeze
+        first = int(np.floor((low - offset) / self.normal_pitch)) - 1
+        last = int(np.ceil((high - offset) / self.normal_pitch)) + 1
+        chain = []
+        for curve in self.normal_teeth(first, last):
+            cut = _between(curve.moved(shift=(offset, 0.0)), low, high)
+            if cut is not None:
+                chain.append(cut)
+        return chain
+
+    def transverse(self, curve: ToolCurve, count: int = 60) -> np.ndarray:
+        """Points of a curve of :meth:`outline` in the transverse section."""
+
+        return curve.sample(count) * np.array([1.0 / np.cos(self.beta), 1.0])
+
+    def body(self) -> np.ndarray:
+        """Lower corners of the rack, right and left."""
+
+        back = -self.pitch_line_height
+        return np.array([[self.first_end + self.length, back], [self.first_end, back]])
+
+    def mesh_place(self) -> Tuple[float, float]:
+        """Where the origin of the rack frame lies in mesh, so that in the plane of the pinion's
+        face I a tooth of the rack stands on the line of centres (also with an axial offset)."""
+
+        p = self.params
+        return (float(p.center_x - self.lean * p.axial_offset), float(p.center_y - self.distance))
+
+    def half_width(self, y) -> np.ndarray:
+        """Half thickness of the tooth in the normal section at the heights ``y`` over the datum
+        line; ``inf`` below the root line and ``-inf`` above the tip line."""
+
+        y = np.asarray(y, dtype=float)
+        points = tool_curves.outline_points(self.half_tooth, 400)
+        points = points[(points[:, 0] >= 0)]
+        found = np.interp(-y, -points[:, 1], points[:, 0])
+        return np.where(y > self.addendum, -np.inf, np.where(y < -self.dedendum, np.inf, found))
+
+    # -- mesh ---------------------------------------------------------------------------
+
+    def roll_length(self, y: float) -> float:
+        """Length of roll of the pinion flank point that meets the rack flank at the height ``y``."""
+
+        return float(self.reference_radius * np.sin(self.alpha_t) - (y - self.shift) / np.sin(self.alpha_t))
+
+    def mesh_data(self) -> Dict[str, Optional[float]]:
+        """Main dimensions of the rack and of the mesh (mm, deg)."""
+
+        m, sin_a = self.module, float(np.sin(self.alpha))
+        profile = self.pinion.profile
+        r, rb = self.reference_radius, self.reference_radius * float(np.cos(self.alpha_t))
+        beta_b = float(np.arctan(np.tan(self.beta) * np.cos(self.alpha_t)))
+        base_pitch = self.pitch * float(np.cos(self.alpha_t))
+        tip, root = _pinion_circles(self)
+
+        def roll(radius):
+            return float(np.sqrt(max(radius * radius - rb * rb, 0.0)))
+
+        form_low, form_high = (roll(v) for v in sorted(profile.involute_radii))
+        start_rack, end_rack = self.roll_length(self.tip_form), self.roll_length(self.root_form)
+        start, end = max(form_low, start_rack), min(form_high, end_rack)
+        nominal = (roll(tip) - self.roll_length(self.addendum)) / base_pitch
+        width = model3d.common_face_width(self.params)
+        overlap = helical.overlap_ratio(width, self.params.helix_angle_deg, m)
+        j_n = 2 * self.params.backlash_factor * m
+        pin = self.pin()
+        return {
+            "normal_module_mm": m,
+            "normal_pressure_angle_deg": float(self.params.pressure_angle_deg),
+            "transverse_pressure_angle_deg": float(np.rad2deg(self.alpha_t)),
+            "helix_angle_deg": float(self.params.helix_angle_deg),
+            "rack_hand": self.hand,
+            "rack_teeth": self.teeth,
+            "rack_length_mm": self.length,
+            "rack_face_width_mm": self.face_width or None,
+            "rack_height_mm": self.height,
+            "rack_datum_line_height_mm": self.pitch_line_height,
+            "rack_body_mm": self.height - self.addendum - self.dedendum,
+            "normal_pitch_mm": self.normal_pitch,
+            "transverse_pitch_mm": self.pitch,
+            "rack_addendum_mm": self.addendum,
+            "rack_dedendum_mm": self.dedendum,
+            "rack_tooth_depth_mm": self.addendum + self.dedendum,
+            "rack_normal_tooth_thickness_mm": self.tooth_thickness,
+            "rack_transverse_tooth_thickness_mm": self.tooth_thickness / float(np.cos(self.beta)),
+            "rack_tip_round_mm": self.tip_round,
+            "rack_root_round_mm": self.root_round,
+            "rack_tip_form_height_mm": self.tip_form,
+            "rack_root_form_depth_mm": -self.root_form,
+            "rack_pin_diameter_mm": pin[0],
+            "rack_over_pin_from_back_mm": pin[1],
+            "pinion_reference_diameter_mm": 2 * r,
+            "pinion_base_diameter_mm": 2 * rb,
+            "pinion_tip_diameter_mm": 2 * tip,
+            "pinion_root_diameter_mm": 2 * root,
+            "pinion_tip_form_diameter_mm": 2 * float(max(profile.involute_radii)),
+            "pinion_root_form_diameter_mm": 2 * float(min(profile.involute_radii)),
+            "pinion_active_root_diameter_mm": 2 * float(np.hypot(rb, start)),
+            "axis_to_datum_line_mm": self.distance,
+            "axis_to_back_mm": self.distance + self.pitch_line_height,
+            "pinion_tip_to_rack_root_mm": self.distance + self.dedendum - tip,
+            "rack_tip_to_pinion_root_mm": self.distance - self.addendum - root,
+            "contact_ratio_nominal": float(nominal),
+            "contact_ratio_drawn": float(max(end - start, 0.0) / base_pitch),
+            "overlap_ratio": None if overlap is None else float(overlap),
+            "path_of_contact_mm": float(max(end - start, 0.0)),
+            "rack_tip_past_pinion_involute_mm": float(max(form_low - start_rack, 0.0)),
+            "normal_backlash_mm": j_n,
+            "backlash_along_rack_mm": j_n / float(np.cos(self.alpha_t) * np.cos(beta_b)),
+            "radial_backlash_mm": j_n / (2 * sin_a),
+            "travel_per_turn_mm": float(2 * np.pi * r),
+        }
+
+    def pin(self) -> Tuple[float, Optional[float]]:
+        """Diameter of the pin that touches both flanks of a space at the datum line, and the
+        height of its top over the back of the rack (the space is measured with a pin along it)."""
+
+        space = self.normal_pitch - self.tooth_thickness
+        diameter = float(space / np.cos(self.alpha))
+        top = 0.5 * diameter * np.sin(self.alpha) + 0.5 * diameter
+        return diameter, (float(self.pitch_line_height + top) if top > self.addendum else None)
+
+
+def _pinion_circles(pair: RackPair) -> Tuple[float, float]:
+    """Tip and root radius of the pinion as drawn."""
+
+    smallest, largest = model3d._outline_radii(pair.pinion.profile)
+    drawn = pair.pinion.profile.tip_radius
+    return float(largest if drawn is None else drawn), smallest
+
+
+# --- Curves ---------------------------------------------------------------------------------
+
+def _between(curve: ToolCurve, low: float, high: float) -> Optional[ToolCurve]:
+    """The part of a curve of the teeth (x grows along it) between two abscissae, or ``None``."""
+
+    x0, x1 = float(curve.start[0]), float(curve.end[0])
+    if x1 <= low + tool_curves.LEAST_LENGTH or x0 >= high - tool_curves.LEAST_LENGTH:
+        return None
+    if x0 >= low - tool_curves.LEAST_LENGTH and x1 <= high + tool_curves.LEAST_LENGTH:
+        return curve
+    a, b = max(x0, low), min(x1, high)
+    if curve.arc is not None:
+        cx, cy, radius, start, end = curve.arc
+        sign = 1.0 if np.sin(0.5 * (start + end)) > 0 else -1.0  # upper or lower half of the circle
+
+        def angle(x, given):
+            found = sign * np.arccos(np.clip((x - cx) / radius, -1.0, 1.0))
+            return float(found + 2 * np.pi * round((given - found) / (2 * np.pi)))
+
+        return tool_curves.arc(curve.role, (cx, cy), radius, angle(a, start), angle(b, end))
+
+    def at(x):
+        return curve.start + (x - x0) / (x1 - x0) * (curve.end - curve.start)
+
+    return tool_curves.line(curve.role, at(a), at(b))
+
+
+def _tooth(params: GearPairParameters):
+    """The rack's half tooth in the normal section and its sizes.
+
+    Returns ``(curves, addendum, dedendum, tip round, root round, tip form height, root form
+    height, notes)``.
+    """
+
+    m, alpha = float(params.module), float(np.deg2rad(params.pressure_angle_deg))
+    a, d, c, e = params.rack_factors("driven")
+    b = float(params.backlash_factor)
+    notes: List[str] = []
+    sin_a, cos_a, tan_a = np.sin(alpha), np.cos(alpha), np.tan(alpha)
+    limit = gear_math.max_rack_tip_radius(params.pressure_angle_deg, 0.0, d)
+    if limit < 0:
+        raise ValueError(f"The flanks of the rack's tooth space meet above its root line: the dedendum d = {d:g} is "
+                         f"too large for a pressure angle of {params.pressure_angle_deg:g} degrees.")
+    if c > limit:
+        notes.append(f"Rack: the root radius c is reduced from {c:g} to {limit:.4f} (x m), a full round root "
+                     "(ISO 21771-1, 4.3.3).")
+        c = float(limit)
+    addendum = a * m
+    dedendum = d * m + gear_math.tool_infeed(b, params.pressure_angle_deg) * m
+    rho, round_ = c * m, e * m
+    half = 0.25 * np.pi * m - 0.5 * b * m / cos_a      # half thickness on the datum line
+
+    def flank(y):
+        return half - y * tan_a
+
+    height, chamfer_deg = params.tip_chamfer("driven")
+    if not flank(addendum) > 0:
+        raise ValueError(f"The rack tooth is pointed below its tip line: reduce its addendum factor a = {a:g}.")
+    middle = 0.5 * np.pi * m
+    # From the tip down: tip line, tip round, chamfer, flank, root fillet, root line.
+    last = alpha                                        # angle of the line that meets the tip
+    corner = np.array([flank(addendum), addendum])      # where it meets the tip line
+    foot = None
+    if height > 0:
+        last = float(np.deg2rad(chamfer_deg))
+        foot = np.array([flank(addendum - height), addendum - height])
+        corner = np.array([foot[0] - height * np.tan(last), addendum])
+        if corner[0] < 0:
+            raise ValueError(f"The tip chamfer h_K = {height:g} mm makes the rack tooth pointed.")
+    widest = float(corner[0] * np.cos(last) / (1 - np.sin(last)))
+    if round_ > widest:
+        notes.append(f"Rack: the tip round e is reduced from {e:g} to {widest / m:.4f} (x m), the largest that fits "
+                     "on the tip.")
+        round_ = widest
+    reach = round_ * (1 - np.sin(last))                 # height of the round
+    if foot is not None and not reach < height:
+        raise ValueError(f"The tip chamfer of the rack (h_K = {height:g} mm) must be higher than its tip round "
+                         f"({reach:.4f} mm).")
+    centre = np.array([corner[0] - round_ * (1 - np.sin(last)) / np.cos(last), addendum - round_])
+    curves = [tool_curves.line("top_land", (0.0, addendum), (centre[0], addendum))]
+    if round_ > 0:
+        curves.append(tool_curves.arc("tip_round", centre, round_, 0.5 * np.pi, last))
+    upper = centre + round_ * np.array([np.cos(last), np.sin(last)])
+    if foot is not None:
+        curves.append(tool_curves.line("tip_chamfer", upper, foot))
+        upper = foot
+    root_y = -dedendum + rho * (1 - sin_a)
+    lower = np.array([flank(root_y), root_y])
+    if not upper[1] > lower[1]:
+        raise ValueError("No straight flank is left on the rack between its tip and its root fillet.")
+    curves.append(tool_curves.line("flank", upper, lower))
+    fillet = lower + rho * np.array([cos_a, sin_a])
+    if rho > 0:
+        curves.append(tool_curves.arc("root_fillet", fillet, rho, np.pi + alpha, 1.5 * np.pi))
+    if c == limit:
+        fillet[0] = middle
+        curves[-1] = tool_curves.arc("root_fillet", fillet, rho, np.pi + alpha, 1.5 * np.pi)
+    curves.append(tool_curves.line("bottom_land", (fillet[0], -dedendum), (middle, -dedendum)))
+    return (tool_curves.chain(curves), float(addendum), float(dedendum), float(round_), float(rho),
+            float(upper[1]), float(root_y), notes)
+
+
+# --- Inputs ------------------------------------------------------------------------------------
+
+# Values of a gear pair that a rack does not use: (field, its value when not given, what it is).
+UNUSED = (
+    ("center_distance", None, "centre distance a_w"),
+    ("tip_shortening", False, "tip shortening"),
+    ("driven_fillet_method", None, "fillet method of gear 2"),
+    ("driven_bore_diameter", 0.0, "bore diameter 2"),
+    ("rim_diameter", None, "ring rim diameter"),
+    ("driven_thickness_upper", None, "thickness deviations of gear 2"),
+    ("driven_thickness_lower", None, "thickness deviations of gear 2"),
+    ("driven_hob_protuberance", None, "hob protuberance of gear 2"),
+    ("driven_hob_protuberance_angle_deg", None, "hob protuberance of gear 2"),
+    ("driven_hob_allowance", None, "hob protuberance of gear 2"),
+    ("driven_tip_relief", 0.0, "profile modifications of gear 2"),
+    ("driven_root_relief", 0.0, "profile modifications of gear 2"),
+    ("driven_profile_slope", 0.0, "profile modifications of gear 2"),
+    ("driven_profile_crowning", 0.0, "profile modifications of gear 2"),
+    ("torque_t1", 0.0, "torque (contact stress and load capacity)"),
+    *((f.attr, None, "load capacity values") for f in RATING_FIELDS),
+)
+
+
+def prepare(params: GearPairParameters) -> Tuple[GearPairParameters, List[str]]:
+    """Parameters with only what a rack and its pinion use, and what was given and left out.
+
+    Raises:
+        ValueError: For an input that changes the pinion but cannot be used with a rack yet.
+    """
+
+    if params.driver.teeth < 0:
+        raise ValueError("A rack meshes with an external gear: give gear 1 a positive number of teeth.")
+    if params.herringbone:
+        raise ValueError("A rack for a herringbone gear is not made yet: switch the herringbone option off.")
+    if params.root_fillet_method == "mating_optimized":
+        raise ValueError("The mating-optimised root fillet is fitted to gear 2, not to a rack: choose "
+                         "rack_trochoid or shaper_trochoid for the pinion.")
+    unused, changes = [], {}
+    for name, blank, what in UNUSED:
+        if getattr(params, name) != blank:
+            changes[name] = blank
+            if what not in unused:
+                unused.append(what)
+    if params.flank_lines.get("gear2"):
+        changes["flank_lines"] = {k: v for k, v in params.flank_lines.items() if k != "gear2"}
+        unused.append("flank line modifications of gear 2")
+    # Gear 2 is only a place holder: nothing of the pinion depends on it.
+    return replace(params, driven=GearSpec(teeth=params.driver.teeth, profile_shift=0.0), **changes), unused
+
+
+def make_rack_pair(params: GearPairParameters, rack: Optional[RackParameters] = None) -> RackPair:
+    """The pinion (gear 1 of ``params``) as it is always drawn, and its rack.
+
+    Raises:
+        ValueError: With the reason, when the teeth or the body cannot be made.
+    """
+
+    rack = rack or RackParameters()
+    given, unused = prepare(params)
+    section = helical.transverse_parameters(given)
+    draw = (geometry_generator.generate_tooth_profile if section.segmentation.tolerance is None
+            else segmentation.fit)
+    profile, teeth, pitch, align, status = draw(section, "driver")
+    if profile.shape_accuracy is None:
+        profile.shape_accuracy = segmentation.measure(section, "driver", profile)
+    model3d.check_body(given, "driver", profile)
+    pinion = GearProfileGeometry(profile=profile, teeth=int(teeth), pitch_angle=float(pitch),
+                                 alignment_angle=float(align), undercut_status=_describe_undercut(status),
+                                 notes=list(profile.notes))
+    curves, addendum, dedendum, tip_round, root_round, tip_form, root_form, notes = _tooth(given)
+    depth = addendum + dedendum
+    height = depth + DEFAULT_BODY * given.module if rack.height is None else float(rack.height)
+    if not height > depth:
+        raise ValueError(f"The rack height {height:g} mm must be above its tooth depth {depth:.4f} mm.")
+    p_t = np.pi * given.module / np.cos(np.deg2rad(given.helix_angle_deg))
+    if rack.length is not None:
+        length, count = float(rack.length), 0
+        if not p_t <= length <= MOST_TEETH * p_t:
+            raise ValueError(f"The rack length must be from one pitch ({p_t:.4f} mm) to {MOST_TEETH} pitches "
+                             f"(got {length:g} mm).")
+        start = -0.5 * length
+    else:
+        count = given.driver.teeth if rack.teeth is None else int(rack.teeth)
+        length = float(count * p_t)
+        start = float((-(count // 2) - 0.5) * p_t)
+    pair = RackPair(params=given, section=section, pinion=pinion, half_tooth=curves, addendum=addendum,
+                    dedendum=dedendum, tip_round=tip_round, root_round=root_round, tip_form=tip_form,
+                    root_form=root_form, teeth=count, length=length, first_end=start, height=height,
+                    face_width=float(given.gear_face_width("driven")), warnings=notes)
+    if rack.length is not None:
+        half = 0.5 * length - (0.5 * p_t)
+        pair.teeth = int(2 * np.floor(half / p_t + 1e-9) + 1)
+        over = abs(length / p_t - round(length / p_t)) * p_t
+        if over > 1e-6 * p_t:
+            pair.notes.append(f"Rack: the length {length:g} mm is {length / p_t:.4f} pitches, so the ends are not in "
+                              f"the middle of a tooth space; racks to be set end to end need a multiple of "
+                              f"p_t = {p_t:.6f} mm.")
+        elif round(length / p_t) % 2 == 0:
+            pair.notes.append("Rack: the length is an even number of pitches laid out from a tooth in the middle, so "
+                              "both ends cut through the middle of a tooth; give the number of teeth instead for "
+                              "ends in the tooth spaces.")
+    if unused:
+        pair.notes.append(f"Not used by a rack and its pinion: {', '.join(unused)}.")
+    _check_mesh(pair)
+    return pair
+
+
+# --- Checks ------------------------------------------------------------------------------------
+
+def rolling_overlap(pair: RackPair) -> float:
+    """Deepest overlap (mm, normal to the rack's flank) of pinion and rack found while the pinion
+    rolls along the rack with its flank on the rack's: about 0 when nothing but the flanks touch."""
+
+    points = np.vstack([seg.points(ROLL_POINTS) for seg in pair.pinion.profile.segments])
+    points = np.column_stack([points[:, 1], -points[:, 0]])      # the space on +x is turned to -y
+    r, cos_b = pair.reference_radius, float(np.cos(pair.beta))
+    play = pair.params.backlash_factor * pair.module / (np.cos(pair.alpha) * cos_b)
+    tip = _pinion_circles(pair)[0]
+
+    def depth(turn: float) -> float:
+        c, s = np.cos(turn), np.sin(turn)
+        x = points[:, 0] * c - points[:, 1] * s - r * turn       # the rack moves with the pitch circle
+        y = points[:, 0] * s + points[:, 1] * c + pair.distance
+        inside = y < pair.addendum
+        if not inside.any():
+            return -np.inf
+        x, y = x[inside], y[inside]
+        half = np.minimum(pair.half_width(y), 1e9)
+        deepest = -np.inf
+        for side in (1.0, -1.0):
+            across = (x + side * play) * cos_b
+            away = np.abs((across + 0.5 * pair.normal_pitch) % pair.normal_pitch - 0.5 * pair.normal_pitch)
+            found = np.minimum((half - away) * np.cos(pair.alpha), pair.addendum - y)
+            deepest = max(deepest, float(found.max()))
+        return deepest
+
+    # Turns at which the drawn pitch can meet the rack; then closer around the deepest one.
+    wide = float(np.arccos(np.clip((pair.distance - pair.addendum) / tip, -1.0, 1.0))) + 2 * np.pi / pair.pinion.teeth
+    turns = np.linspace(-wide, wide, ROLL_STEPS)
+    found = [depth(turn) for turn in turns]
+    step = turns[1] - turns[0]
+    middle = turns[int(np.argmax(found))]
+    return max(max(found), *(depth(turn) for turn in np.linspace(middle - step, middle + step, 41)))
+
+
+def _check_mesh(pair: RackPair) -> None:
+    """Add what is wrong with the mesh to ``pair.warnings``."""
+
+    data = pair.mesh_data()
+    for what, key in (("the pinion's tip and the rack's root line", "pinion_tip_to_rack_root_mm"),
+                      ("the rack's tip line and the pinion's root circle", "rack_tip_to_pinion_root_mm")):
+        if not data[key] > 0:
+            pair.warnings.append(f"No clearance between {what} ({data[key]:.4f} mm).")
+    overlap = rolling_overlap(pair)
+    if overlap > TOUCH:
+        pair.warnings.append(f"Interference (mesh): the teeth overlap by up to {overlap:.4f} mm while the pinion rolls "
+                             "along the rack, where the tip of one meets the root fillet of the other. A shorter "
+                             "addendum, a larger tip round, a smaller root radius or a shaper cutter with more teeth "
+                             "helps.")
+    past = data["rack_tip_past_pinion_involute_mm"]
+    if past > 1e-6 * pair.module:
+        pair.notes.append(f"The rack's tip passes the start of the pinion's involute (d_Ff) by {past:.4f} mm along the "
+                          "line of action: the rack flank near its tip has no involute to touch.")
+    if data["contact_ratio_drawn"] < 1:
+        pair.warnings.append(f"The contact ratio {data['contact_ratio_drawn']:.4f} over the drawn flanks is below 1.")
+    if pair.length < 2 * pair.pitch:
+        pair.notes.append("The rack is shorter than two pitches.")
+
+
+def pinion_inspection(pair: RackPair, pin_diameter: Optional[float] = None) -> inspection.InspectionDimensions:
+    """Span and pin dimensions of the pinion, as for gear 1 of a pair."""
+
+    return inspection.inspect_gear(pair.params, "driver", pair.pinion, pin_diameter)
+
+
+def report_lines(pair: RackPair) -> List[str]:
+    """The main dimensions in words."""
+
+    d = pair.mesh_data()
+    helical_pair = bool(pair.params.helix_angle_deg)
+    p = pair.params
+    out = [
+        f"Rack            : m_n = {d['normal_module_mm']:g} mm, alpha_n = {d['normal_pressure_angle_deg']:g} deg"
+        + (f", beta = {d['helix_angle_deg']:g} deg, {d['rack_hand']} hand (the pinion {p.helix_hand} hand)"
+           if helical_pair else ", straight teeth"),
+        f"Rack            : {d['rack_teeth']} whole teeth, length L = {pair.length:.4f} mm"
+        + (f", face width b = {pair.face_width:g} mm" if pair.face_width > 0 else ", no face width given"),
+        f"Rack            : height {pair.height:.4f} mm (back to tip line), back to datum line "
+        f"{pair.pitch_line_height:.4f} mm, body below the teeth {d['rack_body_mm']:.4f} mm",
+        "Rack tooth      : " + (f"normal pitch p_n = {d['normal_pitch_mm']:.6f}, pitch along the length "
+                                f"p_t = {d['transverse_pitch_mm']:.6f} mm" if helical_pair
+                                else f"pitch p = {d['normal_pitch_mm']:.6f} mm"),
+        f"Rack tooth      : addendum {pair.addendum:.4f}, dedendum {pair.dedendum:.4f}, depth "
+        f"{d['rack_tooth_depth_mm']:.4f} mm; normal tooth thickness on the datum line {pair.tooth_thickness:.4f} mm",
+        f"Rack tooth      : tip round {pair.tip_round:.4f}, root fillet {pair.root_round:.4f} mm; straight flank from "
+        f"{pair.tip_form:.4f} above to {-pair.root_form:.4f} mm below the datum line",
+    ]
+    if d["rack_over_pin_from_back_mm"] is not None:
+        out.append(f"Rack inspection : over a pin of {d['rack_pin_diameter_mm']:.4f} mm in a tooth space, from the back "
+                   f"{d['rack_over_pin_from_back_mm']:.4f} mm")
+    out += [
+        f"Pinion          : z = {p.driver.teeth}, x = {p.driver.profile_shift:g}, d = "
+        f"{d['pinion_reference_diameter_mm']:.4f}, d_b = {d['pinion_base_diameter_mm']:.4f}, d_a = "
+        f"{d['pinion_tip_diameter_mm']:.4f}, d_f = {d['pinion_root_diameter_mm']:.4f} mm",
+        f"Pinion          : d_Fa = {d['pinion_tip_form_diameter_mm']:.4f}, d_Nf = "
+        f"{d['pinion_active_root_diameter_mm']:.4f}, d_Ff = {d['pinion_root_form_diameter_mm']:.4f} mm",
+        f"Pinion undercut : {pair.pinion.undercut_status}",
+        f"Mounting        : pinion axis to the rack's datum line {pair.distance:.4f} mm, to its back "
+        f"{d['axis_to_back_mm']:.4f} mm",
+        f"Clearance       : pinion tip to rack root {d['pinion_tip_to_rack_root_mm']:.4f} mm, rack tip to pinion root "
+        f"{d['rack_tip_to_pinion_root_mm']:.4f} mm",
+        f"Backlash        : normal j_bn = {d['normal_backlash_mm']:.4f} mm, along the rack "
+        f"{d['backlash_along_rack_mm']:.4f} mm, radial j_r = {d['radial_backlash_mm']:.4f} mm (nearer by that "
+        "the teeth touch on both flanks)",
+        f"Contact ratio   : {d['contact_ratio_nominal']:.4f} (nominal{' transverse' if helical_pair else ''}, tip to "
+        f"tip), {d['contact_ratio_drawn']:.4f} (over the drawn flanks)",
+    ]
+    if helical_pair:
+        out.append("Overlap ratio   : " + ("not computed (give the face width)" if d["overlap_ratio"] is None
+                                           else f"{d['overlap_ratio']:.4f} (total contact ratio "
+                                                f"{d['contact_ratio_nominal'] + d['overlap_ratio']:.4f})"))
+    travel = f"Travel          : {d['travel_per_turn_mm']:.6f} mm per turn of the pinion"
+    if p.speed_n1 > 0:
+        travel += f", {d['travel_per_turn_mm'] * p.speed_n1 / 60000:.4f} m/s at {p.speed_n1:g} rpm"
+    out.append(travel)
+    for note in pair.pinion.notes:
+        out.append(f"{'Note' if isinstance(note, InfoNote) else 'Warning'} (pinion): {note}")
+    if pair.pinion.profile.shape_accuracy is not None:
+        out += [f"Shape (pinion)  : {line}" for line in pair.pinion.profile.shape_accuracy.lines()]
+    out += [f"Warning: {text}" for text in pair.warnings]
+    return out + [f"Note: {text}" for text in pair.notes]
+
+
+def chain_gap(curves: Sequence[ToolCurve]) -> float:
+    """Largest distance between the end of a curve and the start of the next."""
+
+    return max((float(np.hypot(*(b.start - a.end))) for a, b in zip(curves[:-1], curves[1:], strict=True)),
+               default=0.0)

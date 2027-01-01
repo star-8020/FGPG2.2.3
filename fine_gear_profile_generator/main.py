@@ -145,6 +145,40 @@ CUTTER_OVERRIDES = (
 )
 
 
+def _with_params_file(config_data: dict, params_file: Optional[str]) -> tuple:
+    """``(configuration with the file's values over its defaults, the file's values)``."""
+
+    if params_file is None:
+        return config_data, {}
+    ok, loaded = config_manager.load_params(params_file)
+    if not ok:
+        raise ValueError(loaded)
+    return config_manager.config_with_inputs(config_data, loaded), loaded
+
+
+def _given_parameters(config_data: dict, fillet_method: Optional[str], cutter_teeth: Optional[int],
+                      overrides: dict):
+    """The inputs of a cylindrical run: the configuration with the direct values over it.
+
+    Call it inside ``unchecked_parameters()`` and check the result with ``replace(params)``.
+    """
+
+    params = config_manager.get_default_gear_pair_parameters(config_data)
+    if fillet_method is not None:
+        params = replace(params, root_fillet_method=fillet_method)
+    if overrides.get('fillet_method_2') is not None:
+        params = replace(params, driven_fillet_method=overrides['fillet_method_2'])
+    if params.shaper_cutter is None and 'shaper_trochoid' in (
+            params.fillet_method_for('driver'), params.fillet_method_for('driven')):
+        params = replace(params, shaper_cutter=config_manager.build_shaper_cutter_parameters(
+            config_manager.get_shaper_defaults(config_data)))
+    params = _apply_overrides(params, overrides)
+    if cutter_teeth is not None:
+        base = params.shaper_cutter or ShaperCutterParameters()
+        params = replace(params, shaper_cutter=replace(base, teeth=cutter_teeth))
+    return params
+
+
 def run_headless_mode(
     output_dir: Optional[str] = None,
     fillet_method: Optional[str] = None,
@@ -211,11 +245,8 @@ def run_headless_mode(
         return 1
 
     try:
+        config_data, loaded = _with_params_file(config_data, params_file)
         if params_file is not None:
-            ok, loaded = config_manager.load_params(params_file)
-            if not ok:
-                raise ValueError(loaded)
-            config_data = config_manager.config_with_inputs(config_data, loaded)
             file_pins = config_manager.pin_diameters_from_inputs(loaded)
             pin_diameters = tuple(
                 given if given is not None else from_file
@@ -223,26 +254,14 @@ def run_headless_mode(
             )
         # The values of the file and of the command line are checked together (issue #128).
         with unchecked_parameters():
-            params = config_manager.get_default_gear_pair_parameters(config_data)
-            if fillet_method is not None:
-                params = replace(params, root_fillet_method=fillet_method)
-            if (overrides or {}).get('fillet_method_2') is not None:
-                params = replace(params, driven_fillet_method=overrides['fillet_method_2'])
-            if params.shaper_cutter is None and 'shaper_trochoid' in (
-                    params.fillet_method_for('driver'), params.fillet_method_for('driven')):
-                params = replace(params, shaper_cutter=config_manager.build_shaper_cutter_parameters(
-                    config_manager.get_shaper_defaults(config_data)))
-            params = _apply_overrides(params, overrides or {})
+            params = _given_parameters(config_data, fillet_method, cutter_teeth, overrides or {})
             if tip_shortening is not None:
                 params = replace(params, tip_shortening=tip_shortening)
-            if cutter_teeth is not None:
-                base = params.shaper_cutter or ShaperCutterParameters()
-                params = replace(params, shaper_cutter=replace(base, teeth=cutter_teeth))
         params = replace(params)
         option_checks.check_cylindrical(params, overrides or {}, cutter_teeth)
         step_exporter.check_tolerance(step_tolerance)
         skiving_inputs = {key: value for source in (config_data.get('defaults') or {},
-                                                    loaded if params_file is not None else {}, skiving or {})
+                                                    loaded, skiving or {})
                           for key, value in source.items()
                           if key in dict(config_manager.SKIVING_KEYS) and value is not None}
         cutter_wanted = config_manager.skiving_parameters(skiving_inputs) if tool_shapes else None
@@ -400,6 +419,79 @@ def run_headless_mode(
     for path in step_paths + tool_path_files + (tool_files.paths if tool_files is not None else []):
         print(f"Wrote {path}")
     print(f"Wrote {record_path}")
+    return 0
+
+
+def run_rack_headless(
+    output_dir: Optional[str] = None,
+    fillet_method: Optional[str] = None,
+    cutter_teeth: Optional[int] = None,
+    name: Optional[str] = None,
+    pin_diameter: Optional[float] = None,
+    params_file: Optional[str] = None,
+    overrides: Optional[dict] = None,
+    dxf_reference: bool = False,
+    step: bool = False,
+    step_tolerance: float = 0.0,
+    rack: Optional[dict] = None,
+    given: Optional[dict] = None,
+) -> int:
+    """A rack in mesh with gear 1, without a GUI (core/rack.py, docs/rack.md).
+
+    The arguments are those of :func:`run_headless_mode`; ``rack`` holds ``rack_teeth``,
+    ``rack_length`` and ``rack_height`` (``None`` entries keep those of the parameter file or the
+    defaults).  ``given`` holds the options given on the command line
+    (:func:`.utils.option_checks.given_options`): one that a rack would not use is an error.
+
+    Returns the process exit code (0 on success).
+    """
+
+    from .core import rack as racks
+    from .io import rack_exporter
+
+    print("Running in headless mode (rack and pinion)...")
+    if step and not step_exporter.available():
+        print(f"An error occurred during the headless run: {cad.INSTALL_HINT}", file=sys.stderr)
+        return 1
+    reserved = None  # (folder, base name) held by output_naming.reserve_basename
+    try:
+        option_checks.check_rack(given or {})
+        config_data, loaded = _with_params_file(config_manager.load_app_config(), params_file)
+        if params_file is not None and pin_diameter is None:
+            pin_diameter = config_manager.pin_diameters_from_inputs(loaded)[0]
+        with unchecked_parameters():
+            params = _given_parameters(config_data, fillet_method, cutter_teeth, overrides or {})
+        params = replace(params)
+        option_checks.check_cylindrical(params, overrides or {}, cutter_teeth)
+        asked = {key: value for key, value in (rack or {}).items() if value is not None}
+        if 'rack_teeth' in asked and 'rack_length' not in asked:
+            loaded = {**loaded, 'rack_length': None}   # one of the two replaces the other of the file
+        elif 'rack_length' in asked and 'rack_teeth' not in asked:
+            loaded = {**loaded, 'rack_teeth': None}
+        wanted = config_manager.rack_parameters({**loaded, **asked})
+        pair = racks.make_rack_pair(params, wanted)
+        working_dir = config_manager.resolve_working_directory(
+            output_dir or config_manager.get_default_working_directory(config_data))
+        base = name
+        if not base:
+            base = output_naming.reserve_basename(working_dir, output_naming.timed_stem(
+                output_naming.describe_rack(pair.params, wanted)))
+            reserved = (working_dir, base)
+        inputs = output_naming.inputs_from_parameters(params)
+        inputs.update({'pin_diameter_1': '' if pin_diameter is None else pin_diameter,
+                       **config_manager.rack_inputs(wanted)})
+        report, paths = rack_exporter.write_rack_pair(pair, working_dir, base, inputs, step=step,
+                                                      dxf_reference=dxf_reference, step_tolerance=step_tolerance,
+                                                      pin_diameter=pin_diameter)
+    except Exception as exc:  # report any failure as a non-zero exit code
+        if reserved is not None:
+            output_naming.release_basename(*reserved)
+        print(f"An error occurred during the headless run: {exc}", file=sys.stderr)
+        return 1
+    print(report)
+    for found in paths.values():
+        for path in [found] if isinstance(found, str) else found:
+            print(f"Wrote {path}")
     return 0
 
 
@@ -615,6 +707,18 @@ def main(argv: Optional[list[str]] = None) -> None:
     parser.add_argument('--herringbone-relief-length', type=float,
                         help='Headless: length [mm] of the middle relief either side of the middle plane '
                              '(default: the rounding).')
+    parser.add_argument('--rack', action='store_true',
+                        help='Headless: a rack in place of gear 2, spur or helical, in mesh with gear 1. Its tooth '
+                             'takes the gear 2 options --addendum-2, --dedendum-2, --hob-edge-2 (root radius), '
+                             '--tooth-edge-2 (tip round), --tip-chamfer-2 and --face-width-2 (default: as gear 1); '
+                             'see docs/rack.md.')
+    parser.add_argument('--rack-teeth', type=int,
+                        help='Headless, with --rack: number of teeth of the rack (default: as many as the pinion).')
+    parser.add_argument('--rack-length', type=float,
+                        help='Headless, with --rack: length of the rack [mm], instead of a number of teeth.')
+    parser.add_argument('--rack-height', type=float,
+                        help='Headless, with --rack: height of the rack [mm], back to tip line (default: 3 m_n of '
+                             'body below the root line).')
     parser.add_argument('--bevel', action='store_true',
                         help='Headless: a straight bevel gear pair instead of a cylindrical one (issue #45): '
                              '--z1, --z2, --module (outer transverse module), --face-width are needed; '
@@ -772,6 +876,14 @@ def main(argv: Optional[list[str]] = None) -> None:
     unused = option_checks.flags(given, skiving)
     if unused and not args.tool_shapes:
         parser.error(f"only for the cutting tools: {unused} (give --tool-shapes too).")
+    unused = option_checks.flags(given, option_checks.RACK_ONLY)
+    rack_wanted = args.rack or (args.headless and not args.bevel and config_manager.file_asks_for_rack(args.params))
+    if unused and not rack_wanted:
+        parser.error(f"only for a rack: {unused} (give --headless --rack).")
+    if args.rack and args.bevel:
+        parser.error("--rack and --bevel are two kinds of gearing: give one of them.")
+    if args.rack and not args.headless:
+        parser.error("--rack needs --headless (in the GUI, tick the rack in frame 1.7).")
     if args.headless and args.bevel:
         sys.exit(run_bevel_headless(args, given))
     bevel_flags = option_checks.flags(given, option_checks.BEVEL_ONLY)
@@ -834,6 +946,11 @@ def main(argv: Optional[list[str]] = None) -> None:
                      'cutter_shift': args.cutter_shift,
                      'cutter_protuberance_angle': args.cutter_protuberance_angle,
                      'shape_tolerance': args.shape_tolerance}
+        rack = {key: getattr(args, key) for key in option_checks.RACK_ONLY}
+        if rack_wanted:
+            sys.exit(run_rack_headless(args.output_dir, args.fillet_method, args.cutter_teeth, args.name,
+                                       args.pin_diameter, args.params, overrides, args.dxf_reference, args.step,
+                                       args.step_tolerance, rack, given))
         sys.exit(run_headless_mode(args.output_dir, args.fillet_method, args.cutter_teeth, args.name,
                                    (args.pin_diameter, args.pin_diameter_2), args.tip_shortening,
                                    args.params, overrides, args.dxf_reference, args.dxf_sections,
