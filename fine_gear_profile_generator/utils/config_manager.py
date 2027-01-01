@@ -12,6 +12,7 @@ from ..core.models import (
     GearSpec,
     SegmentationSettings,
     ShaperCutterParameters,
+    SkivingCutterParameters,
     optional_float,
     parse_flag,
     parse_flank_lines,
@@ -428,6 +429,23 @@ def pin_diameters_from_inputs(inputs: Dict[str, object]) -> Tuple[float | None, 
             raise ValueError(f"{key} must be positive (got {raw}).")
         values.append(value)
     return values[0], values[1]
+
+
+# Inputs of the skiving cutter: key in the files and the GUI, field of SkivingCutterParameters.
+SKIVING_KEYS = (('skiving_teeth', 'teeth'), ('skiving_shaft_angle', 'shaft_angle_deg'),
+                ('skiving_rake_angle', 'rake_angle_deg'), ('skiving_relief_angle', 'relief_angle_deg'),
+                ('skiving_profile_shift', 'profile_shift'), ('skiving_width', 'width'))
+
+
+def skiving_parameters(inputs: Dict[str, object]) -> SkivingCutterParameters:
+    """The skiving cutter asked for in GUI-style ``inputs`` (blank or missing = its default)."""
+
+    values = {}
+    for key, name in SKIVING_KEYS:
+        value = optional_float(inputs.get(key))
+        if value is not None:
+            values[name] = value
+    return SkivingCutterParameters(**values)
 
 
 def save_params(path: str, params_dict: Dict[str, object]) -> Tuple[bool, str]:

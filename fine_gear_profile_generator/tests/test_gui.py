@@ -388,6 +388,35 @@ class TestGearAppGui(unittest.TestCase):
         self.app.run_calculation()
         self.assertEqual(len(self.errors), 3)
 
+    def test_tool_shapes(self):
+        import json
+
+        self.assertEqual(self.app.vars['tool_shapes'].get(), 'off')
+        self.app.run_calculation()
+        self.assertFalse([name for name in os.listdir(self._tmp.name) if 'hob' in name or 'tools' in name])
+        self.app.vars['tool_shapes'].set('on')
+        self.app.vars['skiving_teeth'].set('24')
+        self.app.run_calculation()
+        self.assertEqual(self.errors, [])
+        base = self.app.last_output_base
+        with open(os.path.join(self._tmp.name, base + '.json'), encoding='utf-8') as handle:
+            record = json.load(handle)
+        self.assertEqual(record['files']['tools'], [base + ending for ending in (
+            '_gear1_hob.dxf', '_gear1_skiving.dxf', '_gear2_hob.dxf', '_gear2_skiving.dxf', '_tools.txt')])
+        for name in record['files']['tools']:
+            self.assertTrue(os.path.exists(os.path.join(self._tmp.name, name)), name)
+        self.assertIn('skiving cutter: number of teeth z_0 = 24', self.app.warning_var.get())
+        # A cutter that cannot be is an input error: no files.
+        files = os.listdir(self._tmp.name)
+        self.app.vars['skiving_teeth'].set('3')
+        self.app.run_calculation()
+        self.assertEqual(len(self.errors), 1)
+        self.assertEqual(os.listdir(self._tmp.name), files)
+        # The record brings the settings back.
+        self.app.vars['tool_shapes'].set('off')
+        self.app.load_params_from_file(os.path.join(self._tmp.name, base + '.json'))
+        self.assertEqual((self.app.vars['tool_shapes'].get(), self.app.vars['skiving_teeth'].get()), ('on', '24'))
+
     def test_load_normalises_check_box_values(self):
         # A hand-written parameter file may store JSON true/false (or "1", "yes"...)
         # for a check box; the variable must hold the box's own 'on'/'off', or the
@@ -440,10 +469,10 @@ class TestGearAppGui(unittest.TestCase):
     def test_advanced_inputs_fold_and_open_on_load(self):
         import json
         # gear 1, gear 2, ISO 6336 load capacity (the flank line, herringbone and bevel
-        # contact localisation sections: their own tests)
+        # contact localisation sections: their own tests; the skiving cutter: test_tool_shapes)
         sections = [s for s in self.app.advanced_sections
                     if 'Flank line' not in s['title'] and 'Herringbone' not in s['title']
-                    and 'Contact localisation' not in s['title']]
+                    and 'Contact localisation' not in s['title'] and 'Skiving' not in s['title']]
         self.assertEqual(len(sections), 3)
         for section in sections:
             self.assertFalse(section['open'])

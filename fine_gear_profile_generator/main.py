@@ -21,7 +21,7 @@ from . import cad
 from .core import gear_core, inspection, model3d, segmentation
 from .core.models import (FILLET_METHODS, HELIX_HANDS, RATING_FIELDS, TOOL_ENTRIES, TOOL_MACHINES,
                           ShaperCutterParameters, labelled_notes, unchecked_parameters)
-from .io import dxf_exporter, image_exporter, step_exporter, toolpath_exporter
+from .io import dxf_exporter, image_exporter, step_exporter, tool_exporter, toolpath_exporter
 from .utils import config_manager, option_checks, output_naming
 
 
@@ -158,6 +158,8 @@ def run_headless_mode(
     dxf_sections: bool = False,
     step: bool = False,
     step_tolerance: float = 0.0,
+    tool_shapes: bool = False,
+    skiving: Optional[dict] = None,
 ) -> int:
     """Generate a gear pair without a GUI (config.json defaults or a parameter file).
 
@@ -191,6 +193,10 @@ def run_headless_mode(
             optional CAD layer and the face width.
         step_tolerance: 0 for the full model; otherwise lighter STEP files whose tooth
             surfaces stay within this distance (mm) of it.
+        tool_shapes: Also write the cutting tools of both gears (``io.tool_exporter``) as DXF
+            files, with ``step`` as STEP files too, and their dimensions as ``<name>_tools.txt``.
+        skiving: Values of the skiving cutter (keys of ``config_manager.SKIVING_KEYS``) for
+            ``tool_shapes``; ``None`` entries keep those of the parameter file or the defaults.
 
     Returns:
         Process exit code (0 on success).
@@ -235,6 +241,11 @@ def run_headless_mode(
         params = replace(params)
         option_checks.check_cylindrical(params, overrides or {}, cutter_teeth)
         step_exporter.check_tolerance(step_tolerance)
+        skiving_inputs = {key: value for source in (config_data.get('defaults') or {},
+                                                    loaded if params_file is not None else {}, skiving or {})
+                          for key, value in source.items()
+                          if key in dict(config_manager.SKIVING_KEYS) and value is not None}
+        cutter_wanted = config_manager.skiving_parameters(skiving_inputs) if tool_shapes else None
 
         working_dir = config_manager.resolve_working_directory(
             output_dir or config_manager.get_default_working_directory(config_data)
@@ -292,16 +303,24 @@ def run_headless_mode(
         tool_path_files = toolpath_exporter.export_tool_paths(working_dir, result, base)
         if tool_path_files:
             outputs['tool_path'] = [os.path.basename(path) for path in tool_path_files]
+        tool_files = None
+        if tool_shapes:
+            tool_files = tool_exporter.export_tools(working_dir, params, result, base, cutter_wanted, step)
+            outputs['tools'] = [os.path.basename(path) for path in tool_files.paths]
         record_path = os.path.join(working_dir, base + '.json')
         record_inputs = output_naming.inputs_from_parameters(params)
         for key, value in zip(('pin_diameter_1', 'pin_diameter_2'), pin_diameters, strict=True):
             record_inputs[key] = '' if value is None else value
+        if tool_files is not None:
+            record_inputs['tool_shapes'] = 'on'
+            record_inputs.update({key: getattr(cutter_wanted, name) for key, name in config_manager.SKIVING_KEYS})
         output_naming.write_run_record(
             record_path,
             record_inputs,
             result,
             outputs,
             dims,
+            None if tool_files is None else tool_files.to_dict(),
         )
     except Exception as exc:  # report any failure as a non-zero exit code
         if reserved is not None:
@@ -374,9 +393,11 @@ def run_headless_mode(
             print(f"{kind} ({label} inspection): {note}")
     for line in step_report:
         print(f"STEP accuracy   : {line}")
+    for line in tool_files.lines() if tool_files is not None else ():
+        print(line)
     print(f"Wrote {image_path}")
     print(f"Wrote {dxf_path}")
-    for path in step_paths + tool_path_files:
+    for path in step_paths + tool_path_files + (tool_files.paths if tool_files is not None else []):
         print(f"Wrote {path}")
     print(f"Wrote {record_path}")
     return 0
@@ -713,6 +734,19 @@ def main(argv: Optional[list[str]] = None) -> None:
                              'tooth surfaces stay within this distance [mm] of the full model, for '
                              'example 0.001 (default 0: the full model). The distance reached is '
                              'measured and reported.')
+    parser.add_argument('--tool-shapes', action='store_true',
+                        help='Headless: also write the cutting tools that make the two gears as drawn: the rack '
+                             'or hob, the shaper cutter or the largest ball end mill (by the root fillet '
+                             'method) and a power skiving cutter, as DXF files (with --step also as STEP '
+                             'files), and their dimensions as <name>_tools.txt. See docs/tools.md.')
+    for flag, kind, what in (('--skiving-teeth', int, 'number of teeth z_0 (default 20)'),
+                             ('--skiving-shaft-angle', float, 'shaft angle Sigma [deg] (default 20)'),
+                             ('--skiving-rake-angle', float, 'top rake angle [deg] (default 0)'),
+                             ('--skiving-relief-angle', float,
+                              'top relief angle, tip cone to axis [deg] (default 5)'),
+                             ('--skiving-profile-shift', float, 'profile shift coefficient x_0 (default 0)'),
+                             ('--skiving-width', float, 'length of the teeth along the axis [mm] (default 3 m_n)')):
+        parser.add_argument(flag, type=kind, help=f'Headless, with --tool-shapes: {what} of the skiving cutter.')
     parser.add_argument('--dxf-reference', action='store_true',
                         help='Headless: add a REFERENCE layer to the DXF with the operating pitch '
                              'circles, the gear centres and the line of centres (bevel gears: the '
@@ -734,6 +768,10 @@ def main(argv: Optional[list[str]] = None) -> None:
     given = option_checks.given_options(parser, args)
     if 'step_tolerance' in given and not args.step:
         parser.error("--step-tolerance is for STEP files: give --step too.")
+    skiving = {key: getattr(args, key) for key, _ in config_manager.SKIVING_KEYS}
+    unused = option_checks.flags(given, skiving)
+    if unused and not args.tool_shapes:
+        parser.error(f"only for the cutting tools: {unused} (give --tool-shapes too).")
     if args.headless and args.bevel:
         sys.exit(run_bevel_headless(args, given))
     bevel_flags = option_checks.flags(given, option_checks.BEVEL_ONLY)
@@ -799,7 +837,7 @@ def main(argv: Optional[list[str]] = None) -> None:
         sys.exit(run_headless_mode(args.output_dir, args.fillet_method, args.cutter_teeth, args.name,
                                    (args.pin_diameter, args.pin_diameter_2), args.tip_shortening,
                                    args.params, overrides, args.dxf_reference, args.dxf_sections,
-                                   args.step, args.step_tolerance))
+                                   args.step, args.step_tolerance, args.tool_shapes, skiving))
 
     try:
         import tkinter as tk
