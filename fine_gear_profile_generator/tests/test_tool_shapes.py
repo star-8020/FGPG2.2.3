@@ -27,6 +27,9 @@ from fine_gear_profile_generator.utils import config_manager, output_naming
 # The gears are drawn within 1e-4 mm of the exact shape (the default tolerance), the tools within 1e-5 mm.
 SHAPE = 1.3e-4
 HELICAL = {"helix_angle_deg": 20.0, "face_width": 10.0}
+# Modifications of a ring of 60 teeth (tip circle 116, root circle 125 mm).
+RING_MODS = {"driven_tip_relief": 0.02, "driven_tip_relief_diameter": 118.0, "driven_root_relief": 0.015,
+             "driven_root_relief_diameter": 122.0, "driven_profile_crowning": 0.01}
 
 
 def pair(**values):
@@ -221,6 +224,8 @@ class ExportedToolsCutTheDrawnGears(unittest.TestCase):
         "undercut": {"driver": GearSpec(10, 0.0), "driven": GearSpec(25, 0.3)},
         "protuberance": {"hob_protuberance": 0.1, "hob_protuberance_angle_deg": 8.0},
         "chamfer": {"tip_chamfer_height": 0.2, **HELICAL},
+        "relieved_chamfer": {"tip_chamfer_height": 0.2, "tip_relief": 0.02, "tip_relief_diameter": 39.0,
+                             "profile_crowning": 0.01},
     }
 
     @for_cases(*HOBBED)
@@ -228,8 +233,10 @@ class ExportedToolsCutTheDrawnGears(unittest.TestCase):
         tools, _ = self.export(**self.HOBBED[case])
         for number in (1, 2):
             with self.subTest(gear=number):
-                depth, _ = self.cut_by_hob(tools[number, "hob"], number)
-                self.assertLess(np.abs(depth).max(), SHAPE)
+                depth, roles = self.cut_by_hob(tools[number, "hob"], number)
+                self.assertLess(np.abs(depth[roles != "root_fillet"]).max(), SHAPE)
+                # The corner of a fillet and a crowned flank is not generated to the last um.
+                self.assertLess(np.abs(depth).max(), 2e-3 if case == "relieved_chamfer" else SHAPE)
 
     def test_hob_leaves_the_allowance(self):
         tools, _ = self.export(hob_protuberance=0.1, hob_protuberance_angle_deg=8.0, hob_allowance=0.04)
@@ -243,6 +250,9 @@ class ExportedToolsCutTheDrawnGears(unittest.TestCase):
         "ring": {"shaper_cutter": ShaperCutterParameters(25), "driven": GearSpec(-60, 0.0)},
         "helical_ring": {"shaper_cutter": ShaperCutterParameters(25, profile_shift=0.1),
                          "driven": GearSpec(-60, 0.2), **HELICAL},
+        "modified_ring": {"shaper_cutter": ShaperCutterParameters(25), "driven": GearSpec(-60, 0.0), **RING_MODS},
+        "chamfered_ring": {"shaper_cutter": ShaperCutterParameters(25), "driven": GearSpec(-60, 0.0),
+                           "driven_tip_chamfer_height": 0.2, "driven_profile_slope": 0.01},
     }
 
     @for_cases(*SHAPED)
@@ -260,6 +270,7 @@ class ExportedToolsCutTheDrawnGears(unittest.TestCase):
         "helical_ring_rake": ({**RING, **HELICAL}, SkivingCutterParameters(25, 25.0, 8.0, 6.0, 0.1)),
         "undercut": ({"driver": GearSpec(10, 0.0), "driven": GearSpec(25, 0.3)}, None),
         "chamfer": ({"tip_chamfer_height": 0.2, "hob_protuberance": 0.1}, None),
+        "modified_ring": ({**RING, **RING_MODS, "driven_tip_chamfer_height": 0.2}, None),
     }
 
     @for_cases(*SKIVED)

@@ -37,7 +37,7 @@ its polar angle on the base circle being ``flank_base_angle``.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Tuple
+from typing import Optional, Tuple
 
 import numpy as np
 from scipy.optimize import brentq
@@ -170,6 +170,15 @@ class MatingFilletResult:
     allowance: float
     tool_radius: float = 0.0
     tool_too_large: bool = False
+    # Where the arc meets a modified flank (core.mating_fit); None: on the involute.
+    form_point: Optional[Tuple[float, float]] = None
+    # Angle (rad) of the corner between the arc and a modified flank; 0: they are tangent.
+    corner_angle: float = 0.0
+
+    def _foot(self) -> np.ndarray:
+        if self.form_point is not None:
+            return np.asarray(self.form_point)
+        return _involute_point(self._rb, self._psi, self.form_roll)[0]
 
     @property
     def form_over_dimension(self) -> float:
@@ -180,7 +189,7 @@ class MatingFilletResult:
         """Arc points from the root point to the tangent point on the involute."""
         c = np.asarray(self.centre)
         a0 = np.arctan2(self.root_point[1] - c[1], self.root_point[0] - c[0])
-        f = _involute_point(self._rb, self._psi, self.form_roll)[0]
+        f = self._foot()
         a1 = np.arctan2(f[1] - c[1], f[0] - c[0])
         d = (a1 - a0 + np.pi) % (2 * np.pi) - np.pi
         t = np.linspace(a0, a0 + d, max(int(samples), 2))
@@ -192,7 +201,7 @@ class MatingFilletResult:
         """Counter-clockwise start and end angles of the arc (for an ``Arc`` element)."""
         c = np.asarray(self.centre)
         a0 = np.arctan2(self.root_point[1] - c[1], self.root_point[0] - c[0])
-        f = _involute_point(self._rb, self._psi, self.form_roll)[0]
+        f = self._foot()
         a1 = np.arctan2(f[1] - c[1], f[0] - c[0])
         d = (a1 - a0 + np.pi) % (2 * np.pi) - np.pi
         return (float(a0), float(a0 + d)) if d > 0 else (float(a0 + d), float(a0))
@@ -222,8 +231,13 @@ def _arc_for_roll(work: WorkGear, u: float):
     that axis (A.2.4 and beyond).
     """
 
-    f, n = _involute_point(work.base_radius, work.flank_base_angle, u)
-    rf = work.root_radius
+    return arc_tangent(*_involute_point(work.base_radius, work.flank_base_angle, u), work.root_radius)
+
+
+def arc_tangent(f: np.ndarray, n: np.ndarray, rf: float):
+    """Fillet arc tangent to a flank at its point ``f`` with the unit normal ``n`` into the space,
+    and to the root circle of radius ``rf``: ``(rho, centre, root_point, full)``."""
+
     denom = 2 * (rf - f @ n)
     rho = (f @ f - rf * rf) / denom if abs(denom) > 1e-15 else -1.0
     if rho > 0:

@@ -25,12 +25,14 @@ class ToolCurve:
 
     ``points``: two points are a line; an arc keeps its own ``arc`` (centre x, centre y,
     radius, start angle, end angle in rad; clockwise when the end angle is the smaller) and
-    its two ends; anything else is a smooth curve given by many exact points.
+    its two ends; anything else is a smooth curve given by many exact points, a parabola also by
+    its three Bezier ``poles``.
     """
 
     role: str
     points: np.ndarray
     arc: Optional[Tuple[float, float, float, float, float]] = None
+    poles: Optional[np.ndarray] = None
 
     @property
     def kind(self) -> str:
@@ -54,6 +56,8 @@ class ToolCurve:
         if len(self.points) == 2:
             w = np.linspace(0.0, 1.0, max(int(count), 2))[:, None]
             return self.points[0] + w * (self.points[1] - self.points[0])
+        if self.poles is not None:
+            return _bezier(self.poles, np.linspace(0.0, 1.0, max(int(count), 3)))
         return self.points
 
     def moved(self, turn: float = 0.0, shift=(0.0, 0.0)) -> "ToolCurve":
@@ -66,7 +70,8 @@ class ToolCurve:
         if arc is not None:
             centre = np.array(arc[:2]) @ rot + np.asarray(shift, dtype=float)
             arc = (float(centre[0]), float(centre[1]), arc[2], arc[3] + turn, arc[4] + turn)
-        return replace(self, points=points, arc=arc)
+        poles = None if self.poles is None else self.poles @ rot + np.asarray(shift, dtype=float)
+        return replace(self, points=points, arc=arc, poles=poles)
 
     def mirrored(self, axis: str) -> "ToolCurve":
         """The mirror image about the ``'x'`` or ``'y'`` axis, run backwards (so that a chain stays one)."""
@@ -76,7 +81,8 @@ class ToolCurve:
         if arc is not None:
             turn = 0.0 if axis == "x" else np.pi
             arc = (arc[0] * sign[0], arc[1] * sign[1], arc[2], turn - arc[4], turn - arc[3])
-        return replace(self, points=(self.points * sign)[::-1], arc=arc)
+        poles = None if self.poles is None else (self.poles * sign)[::-1]
+        return replace(self, points=(self.points * sign)[::-1], arc=arc, poles=poles)
 
 
 def line(role: str, start, end) -> ToolCurve:
@@ -89,6 +95,20 @@ def arc(role: str, centre, radius: float, start: float, end: float) -> ToolCurve
     c = np.asarray(centre, dtype=float)
     ends = np.array([c + radius * np.array([np.cos(a), np.sin(a)]) for a in (start, end)])
     return ToolCurve(role, ends, (float(c[0]), float(c[1]), float(radius), float(start), float(end)))
+
+
+def _bezier(poles: np.ndarray, t) -> np.ndarray:
+    t = np.asarray(t, dtype=float)[:, None]
+    return (1 - t) ** 2 * poles[0] + 2 * t * (1 - t) * poles[1] + t ** 2 * poles[2]
+
+
+def parabola(role: str, poles) -> ToolCurve:
+    """A parabola by its three Bezier poles; a line when they lie on one (at even distances)."""
+
+    poles = np.asarray(poles, dtype=float)
+    if np.hypot(*(poles[1] - 0.5 * (poles[0] + poles[2]))) < 1e-12:
+        return line(role, poles[0], poles[2])
+    return ToolCurve(role, _bezier(poles, np.linspace(0.0, 1.0, DENSE_POINTS)), poles=poles)
 
 
 def spline(role: str, points) -> ToolCurve:

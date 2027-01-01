@@ -48,9 +48,15 @@ TRIANGULAR = replace(HELICAL, flank_lines={"gear1": {"both": {"C_Ta": 0.01, "xi_
 SHARP_CUTTER = replace(HELICAL, driver=replace(BASE.driver, teeth=12, profile_shift=0.0),
                        root_fillet_method="shaper_trochoid",
                        shaper_cutter=ShaperCutterParameters(teeth=20, tip_radius_factor=0.0))
+# Profile modifications (8.3) with a tip chamfer: on teeth with the mating-optimised fillet, on a ring.
+MODIFIED = replace(HELICAL, root_fillet_method="mating_optimized", tip_chamfer_height=0.1, profile_slope=-0.005,
+                   profile_crowning=0.01, flank_lines={"gear1": {"both": {"C_beta": 0.01}}})
+MODIFIED_RING = replace(RING, driven_tip_chamfer_height=0.1, driven_profile_crowning=0.01,
+                        driven_tip_relief=0.01, driven_tip_relief_diameter=63.5)
 CASES = {"spur": SPUR, "helical": HELICAL, "offset": HELICAL_OFFSET, "ring": RING,
          "crowned": CROWNED, "crowned spur": CROWNED_SPUR, "crowned ring": CROWNED_RING,
-         "triangular": TRIANGULAR, "sharp cutter": SHARP_CUTTER}
+         "triangular": TRIANGULAR, "sharp cutter": SHARP_CUTTER,
+         "modified": MODIFIED, "modified ring": MODIFIED_RING}
 
 
 @pytest.mark.step
@@ -113,7 +119,7 @@ class SolidTests(unittest.TestCase):
 
     @for_cases(("helical", "driver"), ("ring", "driven"), ("offset", "driver"), ("crowned", "driver"),
                ("crowned", "driven"), ("crowned spur", "driver"), ("crowned ring", "driven"),
-               ("triangular", "driver"))
+               ("triangular", "driver"), ("modified", "driver"), ("modified ring", "driven"))
     def test_sections_follow_the_helix_and_the_modifications(self, case):
         # Between the lofted sections, the solid's section is the face I section with
         # the flank line modifications of its depth, turned by section_turn: within 0.01 um.

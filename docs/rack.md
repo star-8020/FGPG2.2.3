@@ -28,6 +28,21 @@ rack's datum line and the line of centres. Lengths are in mm.
 | `--rack-length` (*Rack Length, L*, `rack_length`) | Length in mm, instead of a number of teeth. |
 | `--rack-height` (*Rack Height*, `rack_height`) | Height of the whole rack, back to tip line. Blank: 3 m_n of body below the root line. |
 
+Profile modifications of the rack (ISO 21771-1, 8.3) have inputs of their own, because a gear starts them at
+diameters and a rack has none: they start at a **height over the datum line**, positive towards the tip and negative
+towards the root. Blank = none.
+
+| Option (GUI field, key) | Meaning |
+|---|---|
+| `--rack-tip-relief`, `--rack-tip-relief-start` (*Rack Tip Relief*, *Tip Relief Start*) | tip relief `C_αa` in mm and the height where it starts |
+| `--rack-root-relief`, `--rack-root-relief-start` (*Rack Root Relief*, *Root Relief Start*) | root relief `C_αf` in mm and the height where it starts |
+| `--rack-profile-slope` (*Rack Profile Slope*) | `C_Hα` in mm: positive takes material off towards the tip, negative towards the root |
+| `--rack-profile-crowning`, `--rack-crowning-centre` (*Rack Profile Crowning*, *Crowning Centre*) | `C_α` in mm and the height of its centre (blank: the middle of the flank) |
+
+The keys are the options with `_` (`rack_tip_relief`, …). Flank line modifications (8.4) and the twists (8.5.3) are those of
+gear 2: `"gear2"` in `flank_line_modifications`, or its folded section in the GUI, over the rack's face width. The right
+flank is the one towards +x in the drawing of the rack.
+
 The rack tooth takes the values that gear 2 would have. Blank, the default, is the gear 1 value:
 
 | Option | On the rack |
@@ -46,8 +61,9 @@ What a gear pair has and a rack does not use is refused on the command line and 
 - Tip shortening: with a rack `x1` moves the axis by exactly `x1·m_n`, so the clearance stays and `k = 0`.
 - The fillet method, protuberance hob, bore and tooth thickness deviations of gear 2. The rack's root is the
   arc of the form tool.
-- Profile and lead modifications of the rack, herringbone racks and a pinion with the mating-optimised root are
-  not made yet. Those of the pinion work, with the rack or shaper fillet.
+- The profile modifications of gear 2, which start at diameters; the rack has its own (above). A triangular end relief
+  and a topographical modification of gear 2 are refused: they are placed by roll angles and diameters.
+- Herringbone racks and a pinion with the mating-optimised root are not made yet.
 - Torque, contact stress and load capacity, the cutting tools and `--dxf-sections`.
 
 ## Definitions
@@ -63,6 +79,12 @@ What a gear pair has and a rack does not use is refused on the command line and 
   line lies deeper by that infeed and the tip line stays. With the pinion thinned the same way, the normal backlash is
   `j_bn = 2·b·m_n`, along the rack `j_bn / (cos α_n cos β)`, and moving the rack nearer by `j_r = j_bn / (2 sin α_n)`
   closes it (5.6.4, 5.6.5).
+- **Modifications.** The amounts are normal to the flank in the transverse section, as on a gear, and add up (8.6). The
+  length of roll of a gear's flank is proportional to the height on a rack, so a relief and a slope are linear in the
+  height and a crowning is a parabola. The full amounts are reached where the unmodified straight flank ends (the
+  report gives both heights). The root fillet and the tip round keep their radii and are tangent to the modified flank;
+  a chamfer moves with the end of the flank. In each transverse section the flank line amount moves the flank, the
+  fillet and the tip round the same way. Root line, tip line, place and backlash `b` stay those of the unmodified rack.
 - **Ends.** Square to the length. With a number of teeth both ends are in the middle of a tooth space at the datum face I,
   so racks can be set end to end, helical ones too. With a length the teeth are laid out from a tooth in its middle, and
   the ends fall where they fall; a note says so.
@@ -71,7 +93,7 @@ What a gear pair has and a rack does not use is refused on the command line and 
   face I lies at z = 0 and the rack extends to z = −b. *In mesh*: the pinion's axis at (`x_0`, `y_0`), the rack below
   it, a rack tooth on the line of centres.
 - **Pin.** The report gives the height over a pin in a tooth space, from the back of the rack, with the pin that touches
-  both flanks at the datum line.
+  both flanks at the datum line (without modification; between modified flanks the same pin lies deeper).
 
 The place of the rack, the default sizes, the ends and the pin are FGPG's choices; the standard does not fix them.
 
@@ -79,7 +101,11 @@ The place of the rack, the default sizes, the ends and the pin are FGPG's choice
 
 The rack is exact: lines and arcs in the normal section. In the transverse section of a helical rack the arcs are
 ellipses, in the DXF as ELLIPSE entities. So the tip round of a helical rack is `e·m_n` measured normal to its teeth,
-while FGPG draws that of a helical gear as an arc in the transverse section. The solid has planes and cylinders only. `--step-tolerance` makes the
+while FGPG draws that of a helical gear as an arc in the transverse section. A relieved flank is two or three lines, and
+with a crowning each piece is an exact parabola (in the DXF a SPLINE of degree 2). The solid has planes and cylinders
+only, and parabolic cylinders with a crowning. With flank line modifications it is lofted through transverse sections
+(measured: within 0.0001 µm of the exact flank). The normal section in the DXF is drawn without the flank line
+modifications, the section in mesh with those at the pinion's face I. `--step-tolerance` makes the
 pinion lighter, as for a gear pair, and leaves the rack as it is.
 
 ## Checks

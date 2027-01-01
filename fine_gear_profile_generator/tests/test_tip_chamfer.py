@@ -174,9 +174,13 @@ class TestPair(unittest.TestCase):
         result = gear_core.generate_gear_pair(params)
         self.assertIsNotNone(chamfer_note(result.gear1.profile.notes))
         self.assertIsNone(chamfer_note(result.gear2.profile.notes))
+        # A ring takes its own height only, not that of gear 1.
         ring = gear_core.generate_gear_pair(make_params(z2=-60, tip_chamfer_height=0.2))
-        self.assertTrue(any("not used for an internal gear" in n
-                            for n in ring.gear2.profile.notes))
+        self.assertIsNone(chamfer_note(ring.gear2.profile.notes))
+        self.assertTrue(any("not used for the internal gear" in n for n in ring.gear2.profile.notes))
+        ring = gear_core.generate_gear_pair(make_params(z2=-60, driven_tip_chamfer_height=0.2))
+        self.assertIsNone(chamfer_note(ring.gear1.profile.notes))
+        self.assertIsNotNone(chamfer_note(ring.gear2.profile.notes))
 
     def test_shaper_fillet(self):
         params = make_params(tip_chamfer_height=0.2, root_fillet_method='shaper_trochoid')
@@ -187,8 +191,6 @@ class TestPair(unittest.TestCase):
         cases = (
             (dict(tip_chamfer_height=1.9, tip_chamfer_angle_deg=60.0), "pointed"),
             (dict(e=0.3, tip_chamfer_height=0.02), "larger than the tip chamfer"),
-            (dict(tip_chamfer_height=0.2, root_fillet_method='mating_optimized', backlash=0.05),
-             "mating-optimised"),
         )
         for extra, message in cases:
             with self.subTest(extra=extra):

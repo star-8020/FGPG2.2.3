@@ -550,7 +550,7 @@ def inspect_gear(
             return 0.0
         return float(modification.amount(roll * rb))
 
-    exact = modification is not None and not helix and z > 0
+    exact = modification is not None and not helix
 
     def on_flank(roll: float) -> bool:
         return roll_lo - 1e-9 <= roll <= roll_hi + 1e-9
@@ -627,18 +627,21 @@ def inspect_gear(
         roll = np.tan(phi) - dp * cos_bb / db if z > 0 else np.tan(phi) + dp * cos_bb / db
         pin_shift = 0.0
         factor = np.cos(np.pi / (2 * zabs)) if zabs % 2 else 1.0
+        # Material off the flanks lets a pin sink in: towards the axis, in a ring away from it.
+        inwards = 1.0 if z > 0 else -1.0
         if exact:
             # Spur gear: place the pin on the modified flank.
             centre, rho = _modified_pin_centre(modification, dp, centre_r, roll_lo * rb,
-                                               roll_hi * rb)
+                                               roll_hi * rb, zabs)
             pin_shift = centre_r - centre
             roll = rho / rb
             measurement = measurement - 2 * pin_shift * factor
             centre_r = centre
         elif modification is not None:
             # Helical: the flanks move by delta along their normals, so the ball centre
-            # moves in by delta / sin(phi) (phi: transverse pressure angle at its centre).
-            pin_shift = modified(roll) / np.sin(phi)
+            # moves in by delta / sin(phi) (phi: transverse pressure angle at its centre),
+            # in a ring out by as much.
+            pin_shift = inwards * modified(roll) / np.sin(phi)
             measurement = measurement - 2 * pin_shift * factor
             centre_r = centre_r - pin_shift
         pins = PinResult(dp, ideal, measurement, diameter_at(roll), z < 0, bool(helix))
@@ -684,12 +687,13 @@ def inspect_gear(
         if span is not None:
             parts.append(f"W by {span_change:.4f} mm")
         if pins is not None:
-            parts.append(f"M by {-pin_change:.4f} mm")
+            parts.append(f"M by {abs(pin_change):.4f} mm")
         if parts:
             how = ("measured on the modified flank" if exact else
                    "first order in the modification's slope")
             notes.append(InfoNote("With the profile slope / crowning, "
-                                  + " and ".join(parts) + " smaller than for the unmodified involute ("
+                                  + " and ".join(parts) + f" {'smaller' if z > 0 else 'larger'} than for "
+                                  "the unmodified involute ("
                                   + how + ")."))
 
     return InspectionDimensions(teeth=z, tooth_thickness=thickness, span=span, pins=pins,
@@ -769,16 +773,19 @@ def _modified_span(modification, z: int, k: int, rho_lo: float,
 
 
 def _modified_pin_centre(modification, dp: float, guess: float, rho_lo: float,
-                         rho_hi: float) -> Tuple[float, float]:
+                         rho_hi: float, teeth: int) -> Tuple[float, float]:
     """Radius of the centre of a pin of diameter ``dp`` that touches the modified
-    flank of a spur gear (tooth space centred on the x axis), and the contact
-    roll length ``rho`` [mm]."""
+    flank of a spur gear of ``teeth`` teeth (tooth space centred on the x axis), and
+    the contact roll length ``rho`` [mm].  A ring is drawn with its tooth on the x axis."""
 
     span = rho_hi - rho_lo
+    ring = modification.direction < 0
 
     def nearest(centre):
         def gap(rho):
             radius, angle = modification.polar(rho)
+            if ring:
+                angle = np.pi / teeth - angle
             return float(np.hypot(radius * np.cos(angle) - centre, radius * np.sin(angle)))
         lo, hi = rho_lo - 0.5 * span, rho_hi + 0.5 * span
         found = minimize_scalar(gap, bounds=(max(lo, 0.0), hi), method="bounded",
@@ -788,13 +795,14 @@ def _modified_pin_centre(modification, dp: float, guess: float, rho_lo: float,
     def miss(centre):
         return nearest(centre)[0] - dp / 2
 
-    step = 0.05 * dp
+    # ``lo``: too tight, ``hi``: with room; outwards the space of a ring gets narrower.
+    step = -0.05 * dp if ring else 0.05 * dp
     lo, hi = guess - step, guess + step
     while miss(lo) > 0:
         lo -= step
     while miss(hi) < 0:
         hi += step
-    centre = float(brentq(miss, lo, hi, xtol=1e-13))
+    centre = float(brentq(miss, *sorted((lo, hi)), xtol=1e-13))
     return centre, nearest(centre)[1]
 
 

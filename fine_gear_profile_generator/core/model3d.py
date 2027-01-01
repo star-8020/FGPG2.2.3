@@ -158,6 +158,28 @@ def herringbone_breaks(params: GearPairParameters, gear_type: str) -> List[float
     return sorted({float(y) for y in breaks if 1e-9 < y < width - 1e-9})
 
 
+def helix_end(params: GearPairParameters, gear_type: str) -> float:
+    """Depth (mm from face I) where the helix that starts at face I ends: face II, or for a
+    herringbone gear the gap or the middle plane (the other helix is its mirror image)."""
+
+    if params.herringbone:
+        return params.herringbone_half_width(gear_type)
+    return params.gear_face_width(gear_type)
+
+
+def _depths_at(params: GearPairParameters, gear_type: str, helix_depth: float) -> List[float]:
+    """The depths inside the face width whose section has the turn of the plain helix at
+    ``helix_depth``: one, or for a herringbone gear one on each helix (or none)."""
+
+    if not params.herringbone:
+        return [helix_depth]
+    last = helix_end(params, gear_type)
+    if not 0.0 < helix_depth < float(herringbone_depth(params, gear_type, last)):
+        return []
+    depth = brentq(lambda y: float(herringbone_depth(params, gear_type, y)) - helix_depth, 0.0, last, xtol=1e-12)
+    return [float(depth), params.gear_face_width(gear_type) - float(depth)]
+
+
 def groove_radius(params: GearPairParameters, profile: StructuredToothProfile) -> float:
     """Radius (mm) of the bottom of a herringbone gear's gap: the given depth (None =
     0.25 m_n) below the root circle; outside it for an internal gear."""
@@ -527,8 +549,9 @@ def _flank_frame(params: GearPairParameters, gear_type: str, profile: Structured
     # unwinds) the section's helix turn is the same.
     unwind = float(np.sign(np.polyfit(radii, np.unwrap(_polar(pts)), 1)[0]))
     direction = float(np.sign(rolls[1] - rolls[0]))
-    width = params.gear_face_width(gear_type)
-    shifts = direction * unwind * np.array([0.0, float(section_turn(params, gear_type, width))])
+    # For a herringbone gear the lines of contact of one helix; the other mirrors them.
+    last = float(section_turn(params, gear_type, helix_end(params, gear_type)))
+    shifts = direction * unwind * np.array([0.0, last])
     tip_end = direction * rolls[1] / rb + shifts.max()
     root_end = direction * rolls[0] / rb + shifts.min()
     # Material off turns a flank away from the drawn space centre (+x): for the
@@ -570,15 +593,15 @@ def triangular_breaks(params: GearPairParameters, gear_type: str, profile: Struc
         if not (mod.triangular_tip or mod.triangular_root):
             continue
         flank = _flank_frame(params, gear_type, profile, side)
-        rate = flank.unwind * float(section_turn(params, gear_type, width)) / width
+        rate = flank.unwind * float(helix_turn(params, gear_type, width)) / width
         if not rate:
             continue  # spur: the start line runs along the flank line
         for seg in profile.segments:
             if seg.role == "flank" and seg.side == side:
                 ends = _roll_range(seg, rb)
                 starts, limits, _ = _triangular_parts(params, mod, flank, rb, *ends)
-                breaks += [(start - rho / rb) / rate for start, pair in zip(starts, limits, strict=True)
-                           for rho in (*pair, *ends)]
+                breaks += [y for start, pair in zip(starts, limits, strict=True) for rho in (*pair, *ends)
+                           for y in _depths_at(params, gear_type, (start - rho / rb) / rate)]
     return sorted(y for y in breaks if 0.0 < y < width)
 
 
@@ -709,7 +732,7 @@ def _pointed_flanks(profile: StructuredToothProfile, rb: float, turn, depth: flo
 
     def polar(r):  # of the last flank, which is drawn up to the centre line
         out = centre + (r - rho[1]) / rb - np.arctan(r / rb) + np.arctan(rho[1] / rb)
-        return out if relief is None else out + (relief.amount(r) - relief.amount(rho[1])) / rb
+        return out if relief is None else out + relief.turn(r) - relief.turn(rho[1])
 
     def apart(r):  # the angle by which the flanks are past each other
         radius = np.hypot(r, rb)

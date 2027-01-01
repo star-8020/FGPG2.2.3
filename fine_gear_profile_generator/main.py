@@ -439,8 +439,8 @@ def run_rack_headless(
     """A rack in mesh with gear 1, without a GUI (core/rack.py, docs/rack.md).
 
     The arguments are those of :func:`run_headless_mode`; ``rack`` holds ``rack_teeth``,
-    ``rack_length`` and ``rack_height`` (``None`` entries keep those of the parameter file or the
-    defaults).  ``given`` holds the options given on the command line
+    ``rack_length``, ``rack_height`` and the rack's profile modifications (``None`` entries keep
+    those of the parameter file or the defaults).  ``given`` holds the options given on the command line
     (:func:`.utils.option_checks.given_options`): one that a rack would not use is an error.
 
     Returns the process exit code (0 on success).
@@ -462,13 +462,14 @@ def run_rack_headless(
         with unchecked_parameters():
             params = _given_parameters(config_data, fillet_method, cutter_teeth, overrides or {})
         params = replace(params)
-        option_checks.check_cylindrical(params, overrides or {}, cutter_teeth)
+        option_checks.check_cylindrical(params, overrides or {}, cutter_teeth, rack=True)
         asked = {key: value for key, value in (rack or {}).items() if value is not None}
         if 'rack_teeth' in asked and 'rack_length' not in asked:
             loaded = {**loaded, 'rack_length': None}   # one of the two replaces the other of the file
         elif 'rack_length' in asked and 'rack_teeth' not in asked:
             loaded = {**loaded, 'rack_teeth': None}
         wanted = config_manager.rack_parameters({**loaded, **asked})
+        option_checks.check_rack_modifications(asked, wanted)
         pair = racks.make_rack_pair(params, wanted)
         working_dir = config_manager.resolve_working_directory(
             output_dir or config_manager.get_default_working_directory(config_data))
@@ -719,6 +720,15 @@ def main(argv: Optional[list[str]] = None) -> None:
     parser.add_argument('--rack-height', type=float,
                         help='Headless, with --rack: height of the rack [mm], back to tip line (default: 3 m_n of '
                              'body below the root line).')
+    for flag, what in (
+            ('--rack-tip-relief', 'tip relief of the rack [mm] (0 = none)'),
+            ('--rack-tip-relief-start', 'where it starts: height over the datum line [mm], negative below it'),
+            ('--rack-root-relief', 'root relief of the rack [mm] (0 = none)'),
+            ('--rack-root-relief-start', 'where it starts: height over the datum line [mm], negative below it'),
+            ('--rack-profile-slope', 'profile slope of the rack [mm] (> 0 towards the tip, < 0 towards the root)'),
+            ('--rack-profile-crowning', 'profile crowning of the rack [mm] (0 = none)'),
+            ('--rack-crowning-centre', 'its centre: height over the datum line [mm] (default: middle of the flank)')):
+        parser.add_argument(flag, type=float, help=f'Headless, with --rack: {what}.')
     parser.add_argument('--bevel', action='store_true',
                         help='Headless: a straight bevel gear pair instead of a cylindrical one (issue #45): '
                              '--z1, --z2, --module (outer transverse module), --face-width are needed; '

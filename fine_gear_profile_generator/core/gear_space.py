@@ -112,7 +112,8 @@ class GearSpace:
         return radius[:, None] * e_r, normal / np.linalg.norm(normal, axis=1, keepdims=True)
 
     def flank_parts(self, tip_roll: float) -> List[FlankPart]:
-        """The modified flank (external gears) from the root form diameter up to ``tip_roll``.
+        """The modified flank from the root form diameter to ``tip_roll`` (beyond the tip form
+        diameter; of a ring, whose tip lies at the smaller roll lengths, below it).
 
         One part for each law between the corners where a relief starts; the last runs on to
         ``tip_roll`` under its own law.  Empty for an unmodified flank.
@@ -121,17 +122,34 @@ class GearSpace:
         relief = self.profile.flank_modification
         if relief is None:
             return []
-        corners = sorted(r for r, c in ((relief.tip_start, relief.tip_amount),
-                                        (relief.root_start, relief.root_amount))
-                         if c > 0 and relief.root_end < r < relief.tip_end)
-        bounds = [relief.root_end, *corners, max(tip_roll, relief.tip_end)]
+        low, high = sorted((relief.root_end, relief.tip_end))
+        corners = sorted((r for r, c in ((relief.tip_start, relief.tip_amount),
+                                         (relief.root_start, relief.root_amount))
+                          if c > 0 and low < r < high), reverse=self.internal)
+        farther = min if self.internal else max
+        bounds = [relief.root_end, *corners, farther(tip_roll, relief.tip_end)]
         parts = []
         for lo, hi in zip(bounds[:-1], bounds[1:], strict=True):
-            middle = 0.5 * (lo + min(hi, relief.tip_end))
-            tip_on = relief.tip_amount > 0 and middle > relief.tip_start
-            root_on = relief.root_amount > 0 and middle < relief.root_start
+            middle = 0.5 * (lo + (max(hi, relief.tip_end) if self.internal else min(hi, relief.tip_end)))
+            towards_tip = -1.0 if self.internal else 1.0
+            tip_on = relief.tip_amount > 0 and towards_tip * (middle - relief.tip_start) > 0
+            root_on = relief.root_amount > 0 and towards_tip * (relief.root_start - middle) > 0
             parts.append(FlankPart("flank", lo, hi, *_law(relief, tip_on, root_on)))
         return parts
+
+    def chamfer_points(self, radii: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
+        """Points of the +y tip chamfer (an involute of ``d_bK``) at ``radii`` and unit normals into the space."""
+
+        chamfer = self.tooth.chamfer
+        angles = chamfer.angle(radii)
+        if self.internal:  # drawn with the ring tooth on +x
+            angles = np.pi / self.teeth - angles
+        e_r = np.column_stack([np.cos(angles), np.sin(angles)])
+        a = np.arccos(chamfer.base_radius / radii)
+        # Into the space: sin(a) e_r - cos(a) e_phi; of a ring, towards the axis.
+        outward = -np.sin(a) if self.internal else np.sin(a)
+        return radii[:, None] * e_r, (outward[:, None] * e_r
+                                      - np.cos(a)[:, None] * np.column_stack([-e_r[:, 1], e_r[:, 0]]))
 
     @property
     def root_turn(self) -> float:
@@ -175,6 +193,9 @@ def gear_space(params: GearPairParameters, result: GearPairResult, gear_type: st
     first, second = (method, second) if gear_type == "driver" else (first, method)
     tooth = tooth_setup.resolve_tooth(
         replace(section, root_fillet_method=first, driven_fillet_method=second), gear_type)
+    relief = profile.flank_modification
+    if tooth.chamfer is not None and relief is not None:  # as drawn: turned with the flank's tip
+        tooth.chamfer = tooth.chamfer.turned(float(relief.turn(relief.tip_end)))
     m, z = section.module, tooth.teeth
     rb = float(0.5 * m * z * np.cos(tooth.base_angle))
     inner = float(m * (z / 2 - tooth.dedendum + tooth.shift))

@@ -477,9 +477,14 @@ def _ring_arc_for_roll(work: RingWork, u: float):
     """
 
     f_c, n_c = _involute_point(work.base_radius, work.flank_base_angle, u)
-    f = _reflect(f_c, work.teeth)
-    m = -_reflect(n_c, work.teeth)  # into the ring space
-    R = work.root_radius
+    return ring_arc_tangent(_reflect(f_c, work.teeth), _reflect(n_c, work.teeth), work.root_radius)
+
+
+def ring_arc_tangent(f: np.ndarray, n: np.ndarray, R: float):
+    """Ring root fillet tangent to a flank at its point ``f`` (local frame) with the unit normal
+    ``n`` into the ring tooth, and to the root circle of radius ``R`` from inside."""
+
+    m = -n  # into the ring space
     denom = 2 * (f @ m + R)
     rho = (R * R - f @ f) / denom if abs(denom) > 1e-15 else -1.0
     if rho > 0:

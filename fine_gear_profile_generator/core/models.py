@@ -681,6 +681,9 @@ class FlankLineModification:
             facewidth; the roll angle ``xi_Ta`` is FGPG's own input.
         triangular_root, triangular_root_angle: The same, ``C_Tf`` from
             ``xi_Tf`` towards the start of roll (the root; ``C_Ef`` in ISO).
+
+    For a herringbone gear they belong to the helix that starts at face I, over its
+    width b_B; the other helix is its mirror image.
     """
 
     helix_slope: float = 0.0
@@ -1266,9 +1269,6 @@ class GearPairParameters:
                 raise ValueError("The herringbone middle relief is for halves that meet in the middle (gap 0).")
             if not self.herringbone_relief_zone > 0:
                 raise ValueError("The herringbone middle relief needs its length (or a rounding).")
-        if any(self.flank_line(g, side).triangular_tip or self.flank_line(g, side).triangular_root
-               for g in ("driver", "driven") for side in FLANK_SIDES):
-            raise ValueError("Triangular end reliefs are not made for herringbone gears yet.")
         widths = {g: self.gear_face_width(g) for g in ("driver", "driven")}
         for gear_type, label in (("driver", "Gear 1"), ("driven", "Gear 2")):
             width = widths[gear_type]
@@ -1439,15 +1439,19 @@ class GearPairParameters:
             values = (self.profile_slope, self.profile_crowning, self.profile_crowning_diameter)
         return tuple(float(v) for v in values)
 
-    def tip_chamfer(self, gear_type: str) -> Tuple[float, float]:
+    def tip_chamfer(self, gear_type: str, rack: bool = False) -> Tuple[float, float]:
         """Tip chamfer ``(h_K [mm], alpha_KP0 [deg])`` of ``'driver'`` or ``'driven'``.
 
-        Gear 2 uses its own values where given and the gear 1 values otherwise.
+        Gear 2 uses its own values where given and the gear 1 values otherwise; only the
+        height of an internal gear 2 is not taken from gear 1 (0 unless given).  ``rack``:
+        the values are for a rack in place of gear 2.
         """
 
         own = (self.tip_chamfer_height, self.tip_chamfer_angle_deg)
         if gear_type != 'driven':
             return tuple(float(v) for v in own)
+        if self.driven.teeth < 0 and not rack:
+            own = (0.0, self.tip_chamfer_angle_deg)
         given = (self.driven_tip_chamfer_height, self.driven_tip_chamfer_angle_deg)
         return tuple(float(o) if g is None else float(g) for o, g in zip(own, given, strict=True))
 

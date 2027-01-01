@@ -10,7 +10,8 @@
 
 On request a layer ``REFERENCE`` has the pinion's reference circle, which rolls on the pitch line of
 the rack, its datum line and the line of centres.  Lines and arcs are exact; an arc of the normal
-section is an exact ellipse in the transverse section of a helical rack.  Lengths in mm.
+section is an exact ellipse in the transverse section of a helical rack, and a flank with profile
+crowning an exact parabola (SPLINE of degree 2).  Lengths in mm.
 """
 
 from __future__ import annotations
@@ -57,6 +58,10 @@ def _add_outline(msp: Modelspace, curves: Sequence[ToolCurve], stretch: float, l
         return float(p[0] * stretch + dx), float(p[1] + dy)
 
     for curve in curves:
+        if curve.poles is not None:  # a parabola: a spline of degree 2 is exact
+            spline = msp.add_open_spline([place(pole) for pole in curve.poles], degree=2, dxfattribs=attribs)
+            spline.control_point_tolerance = 1e-10
+            continue
         if curve.arc is None:
             msp.add_line(place(curve.start), place(curve.end), dxfattribs=attribs)
             continue

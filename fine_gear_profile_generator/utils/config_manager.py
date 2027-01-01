@@ -449,14 +449,20 @@ def skiving_parameters(inputs: Dict[str, object]) -> SkivingCutterParameters:
     return SkivingCutterParameters(**values)
 
 
+# Values of RackParameters by their input key without "rack_": blank = the default, and amounts (blank = 0).
+RACK_LENGTHS = ('length', 'height', 'tip_relief_start', 'root_relief_start', 'crowning_centre')
+RACK_AMOUNTS = ('tip_relief', 'root_relief', 'profile_slope', 'profile_crowning')
+
+
 def rack_parameters(inputs: Dict[str, object]) -> RackParameters:
     """The rack asked for in GUI-style ``inputs`` (blank or missing = its default)."""
 
     teeth = optional_float(inputs.get('rack_teeth'))
     if teeth is not None and teeth != int(teeth):
         raise ValueError(f"The number of teeth of the rack must be a whole number (got {teeth:g}).")
-    return RackParameters(teeth=None if teeth is None else int(teeth), length=optional_float(inputs.get('rack_length')),
-                          height=optional_float(inputs.get('rack_height')))
+    values = {name: optional_float(inputs.get(f'rack_{name}')) for name in RACK_LENGTHS}
+    values.update({name: optional_float(inputs.get(f'rack_{name}')) or 0.0 for name in RACK_AMOUNTS})
+    return RackParameters(teeth=None if teeth is None else int(teeth), **values)
 
 
 def file_asks_for_rack(path: str | None) -> bool:
@@ -474,8 +480,9 @@ def file_asks_for_rack(path: str | None) -> bool:
 def rack_inputs(rack: RackParameters) -> Dict[str, object]:
     """The inverse of :func:`rack_parameters`, with the rack switched on."""
 
-    return {'rack': 'on', **{f'rack_{name}': '' if value is None else value for name, value in
-                             (('teeth', rack.teeth), ('length', rack.length), ('height', rack.height))}}
+    return {'rack': 'on', **{f'rack_{name}': '' if value is None or value == 0 and name in RACK_AMOUNTS else value
+                             for name, value in
+                             ((name, getattr(rack, name)) for name in ('teeth', *RACK_LENGTHS, *RACK_AMOUNTS))}}
 
 
 def save_params(path: str, params_dict: Dict[str, object]) -> Tuple[bool, str]:

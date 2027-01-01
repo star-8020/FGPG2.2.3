@@ -19,6 +19,14 @@ Sizes that are FGPG's choice:
   space at the datum face I, so that racks can be set end to end; or a length, with the teeth laid
   out from its middle.  The ends are square to the length.  Default: as many teeth as the pinion,
   one turn of it.
+* **Profile modifications** (ISO 21771-1, 8.3): amounts normal to the flank in the transverse section, as
+  on a gear, over the height above the datum line: on a rack the length of roll is proportional to it.
+  They start at a height where those of a gear start at a diameter, and reach their amount where the
+  straight flank without them ends (tip form and root form height).  The root fillet and the tip round
+  keep their radii and are tangent to the modified flank; a chamfer moves with the end of the flank.
+* **Flank line modifications** (8.4, 8.5.3): those given for gear 2, over the rack's face width, added
+  to the others (8.6).  A rack has no diameters and no roll angles, so no grid (8.5.1) and no triangular
+  end relief (8.5.2).
 * **Height**: from the back to the tip line; default ``DEFAULT_BODY`` x m_n below the root line.
 
 Frames (mm).  *Rack*: the datum line is the x axis, a tooth is centred on x = 0 at face I, the
@@ -33,10 +41,11 @@ from dataclasses import dataclass, field, replace
 from typing import Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
+from scipy.optimize import brentq
 
 from . import gear_math, geometry_generator, helical, inspection, model3d, segmentation, tool_curves
 from .gear_core import _describe_undercut
-from .models import (RATING_FIELDS, GearPairParameters, GearProfileGeometry, GearSpec, InfoNote)
+from .models import (FLANK_SIDES, RATING_FIELDS, GearPairParameters, GearProfileGeometry, GearSpec, InfoNote)
 from .tool_curves import ToolCurve
 
 # Body (x m_n) between the root line and the back when no height is given (as a ring's rim).
@@ -55,6 +64,15 @@ class RackParameters:
     teeth: Optional[int] = None     # number of teeth; None: from the length, or the pinion's number
     length: Optional[float] = None  # mm, instead of a number of teeth
     height: Optional[float] = None  # mm, back to tip line; None: DEFAULT_BODY below the root line
+    # Profile modifications (mm): amounts as of a gear, starts as heights over the datum line
+    # (negative below it, towards the root).
+    tip_relief: float = 0.0
+    tip_relief_start: Optional[float] = None
+    root_relief: float = 0.0
+    root_relief_start: Optional[float] = None
+    profile_slope: float = 0.0      # > 0 towards the tip, < 0 towards the root, as on a gear
+    profile_crowning: float = 0.0
+    crowning_centre: Optional[float] = None  # None: the middle of the flank
 
     def __post_init__(self) -> None:
         if self.teeth is not None and self.length is not None:
@@ -65,6 +83,19 @@ class RackParameters:
             if value is not None and not value > 0:
                 raise ValueError(f"The {name} of the rack must be positive (got {value:g} mm); "
                                  "leave it blank for the default.")
+        for name, value, start in (("tip relief", self.tip_relief, self.tip_relief_start),
+                                   ("root relief", self.root_relief, self.root_relief_start)):
+            if not value >= 0:
+                raise ValueError(f"The {name} of the rack must not be negative (got {value:g} mm).")
+            if value > 0 and start is None:
+                raise ValueError(f"Give the height over the datum line where the {name} of the rack starts "
+                                 "(mm, negative below the datum line).")
+        if not self.profile_crowning >= 0:
+            raise ValueError(f"The profile crowning of the rack must not be negative (got {self.profile_crowning:g} mm).")
+
+    @property
+    def modified(self) -> bool:
+        return bool(self.tip_relief or self.root_relief or self.profile_slope or self.profile_crowning)
 
 
 @dataclass
@@ -86,6 +117,8 @@ class RackPair:
     first_end: float                 # x of the left end, rack frame
     height: float
     face_width: float
+    asked: RackParameters = RackParameters()
+    sizes: Optional["_Sizes"] = None
     warnings: List[str] = field(default_factory=list)
     notes: List[str] = field(default_factory=list)
 
@@ -155,10 +188,35 @@ class RackPair:
     # -- outline ----------------------------------------------------------------------
 
     def normal_teeth(self, first: int, last: int) -> List[ToolCurve]:
-        """The teeth ``first`` to ``last`` in the normal section, left to right, one chain."""
+        """The teeth ``first`` to ``last`` in the normal section, left to right, one chain
+        (without the flank line modifications)."""
 
         tooth = [c.mirrored("y") for c in reversed(self.half_tooth)] + list(self.half_tooth)
+        return self._row(tooth, first, last)
+
+    def teeth_at(self, depth: float, first: int, last: int) -> List[ToolCurve]:
+        """:meth:`normal_teeth` with the flank line modifications at ``depth`` (mm from face I)."""
+
+        if not self.lead_modified:
+            return self.normal_teeth(first, last)
+        left, right = (_half_tooth(self.sizes, self.asked, self.lead_amount(side, depth)) for side in FLANK_SIDES)
+        return self._row([c.mirrored("y") for c in reversed(left)] + right, first, last)
+
+    def _row(self, tooth: Sequence[ToolCurve], first: int, last: int) -> List[ToolCurve]:
         return [c.moved(shift=(k * self.normal_pitch, 0.0)) for k in range(first, last + 1) for c in tooth]
+
+    @property
+    def lead_modified(self) -> bool:
+        """Whether the flanks have flank line modifications."""
+        return self.face_width > 0 and not all(self.params.flank_line("driven", side).is_zero for side in FLANK_SIDES)
+
+    def lead_amount(self, side: str, depth: float):
+        """Flank line modification of the flank ``side`` at ``depth`` by the position on the
+        profile (0 at the root form, 1 at the tip form height): linear in it."""
+
+        mod, at = self.params.flank_line("driven", side), float(np.clip(depth, 0.0, self.face_width))
+        low, high = (float(mod.amount(at, self.face_width, u)) for u in (0.0, 1.0))
+        return low, high - low
 
     def outline(self, z: float = 0.0) -> List[ToolCurve]:
         """The teeth at the height ``z`` of the rack frame, cut at both ends, as one chain.
@@ -173,7 +231,7 @@ class RackPair:
         first = int(np.floor((low - offset) / self.normal_pitch)) - 1
         last = int(np.ceil((high - offset) / self.normal_pitch)) + 1
         chain = []
-        for curve in self.normal_teeth(first, last):
+        for curve in self.teeth_at(-z, first, last):
             cut = _between(curve.moved(shift=(offset, 0.0)), low, high)
             if cut is not None:
                 chain.append(cut)
@@ -289,6 +347,16 @@ class RackPair:
         space = self.normal_pitch - self.tooth_thickness
         diameter = float(space / np.cos(self.alpha))
         top = 0.5 * diameter * np.sin(self.alpha) + 0.5 * diameter
+        if self.asked.modified:
+            # The pin sinks deeper between the modified flanks until it touches them again.
+            flank = np.vstack([c.sample(20001) for c in self.half_tooth if c.role == "flank"])
+
+            def room(y):
+                return float(np.hypot(0.5 * self.normal_pitch - flank[:, 0], y - flank[:, 1]).min() - 0.5 * diameter)
+
+            centre = 0.5 * diameter * np.sin(self.alpha)
+            if room(centre - 0.5 * self.module) < 0:
+                top = 0.5 * diameter + float(brentq(room, centre - 0.5 * self.module, centre + 0.1 * self.module))
         return diameter, (float(self.pitch_line_height + top) if top > self.addendum else None)
 
 
@@ -321,6 +389,20 @@ def _between(curve: ToolCurve, low: float, high: float) -> Optional[ToolCurve]:
 
         return tool_curves.arc(curve.role, (cx, cy), radius, angle(a, start), angle(b, end))
 
+    if curve.poles is not None:
+        q0, q1, q2 = curve.poles
+
+        def place(x):  # the parameter at the abscissa x, which grows along the curve
+            return float(brentq(lambda t: ((1 - t) ** 2 * q0 + 2 * t * (1 - t) * q1 + t * t * q2)[0] - x, 0.0, 1.0,
+                                xtol=1e-15)) if x0 < x < x1 else float(x >= x1)
+
+        t0, t1 = place(a), place(b)
+
+        def blossom(s, t):
+            return (1 - s) * (1 - t) * q0 + (s * (1 - t) + t * (1 - s)) * q1 + s * t * q2
+
+        return tool_curves.parabola(curve.role, (blossom(t0, t0), blossom(t0, t1), blossom(t1, t1)))
+
     def at(x):
         return curve.start + (x - x0) / (x1 - x0) * (curve.end - curve.start)
 
@@ -328,11 +410,7 @@ def _between(curve: ToolCurve, low: float, high: float) -> Optional[ToolCurve]:
 
 
 def _tooth(params: GearPairParameters):
-    """The rack's half tooth in the normal section and its sizes.
-
-    Returns ``(curves, addendum, dedendum, tip round, root round, tip form height, root form
-    height, notes)``.
-    """
+    """The rack's half tooth in the normal section without modifications, its sizes and notes."""
 
     m, alpha = float(params.module), float(np.deg2rad(params.pressure_angle_deg))
     a, d, c, e = params.rack_factors("driven")
@@ -355,7 +433,7 @@ def _tooth(params: GearPairParameters):
     def flank(y):
         return half - y * tan_a
 
-    height, chamfer_deg = params.tip_chamfer("driven")
+    height, chamfer_deg = params.tip_chamfer("driven", rack=True)
     if not flank(addendum) > 0:
         raise ValueError(f"The rack tooth is pointed below its tip line: reduce its addendum factor a = {a:g}.")
     middle = 0.5 * np.pi * m
@@ -398,8 +476,142 @@ def _tooth(params: GearPairParameters):
         fillet[0] = middle
         curves[-1] = tool_curves.arc("root_fillet", fillet, rho, np.pi + alpha, 1.5 * np.pi)
     curves.append(tool_curves.line("bottom_land", (fillet[0], -dedendum), (middle, -dedendum)))
-    return (tool_curves.chain(curves), float(addendum), float(dedendum), float(round_), float(rho),
-            float(upper[1]), float(root_y), notes)
+    cos_b = np.cos(np.deg2rad(params.helix_angle_deg))
+    return tool_curves.chain(curves), _Sizes(
+        half=float(half), tan_a=float(tan_a), addendum=float(addendum), dedendum=float(dedendum),
+        tip_round=float(round_), root_round=float(rho), chamfer=float(height), chamfer_angle=float(last),
+        tip_form=float(upper[1]), root_form=float(root_y), middle=float(middle),
+        # An amount normal to the flank in the transverse section, along x of the normal section.
+        along=float(cos_b * np.hypot(1.0, tan_a / cos_b))), notes
+
+
+@dataclass(frozen=True)
+class _Sizes:
+    """The half tooth of the rack without modifications, in the normal section (mm, rad)."""
+
+    half: float            # half thickness on the datum line
+    tan_a: float
+    addendum: float
+    dedendum: float
+    tip_round: float
+    root_round: float
+    chamfer: float         # height h_K, 0 = none
+    chamfer_angle: float
+    tip_form: float        # heights over the datum line where the straight flank ends
+    root_form: float
+    middle: float          # half the normal pitch
+    along: float           # shift along x of a flank by 1 mm of modification
+
+
+def _check_starts(sizes: _Sizes, asked: RackParameters) -> None:
+    """Raise ``ValueError`` when a modification does not start on the straight flank."""
+
+    low, high = sizes.root_form, sizes.tip_form
+    for name, used, start in (("tip relief", asked.tip_relief > 0, asked.tip_relief_start),
+                              ("root relief", asked.root_relief > 0, asked.root_relief_start),
+                              ("profile crowning", asked.profile_crowning > 0, asked.crowning_centre)):
+        if used and start is not None and not low < start < high:
+            what = "have its centre" if name == "profile crowning" else "start"
+            raise ValueError(f"Rack: the {name} must {what} on the flank, {low:.4f} to {high:.4f} mm over the "
+                             f"datum line (got {start:g}).")
+    if asked.tip_relief > 0 and asked.root_relief > 0 and not asked.tip_relief_start >= asked.root_relief_start:
+        raise ValueError("Rack: the tip and the root relief overlap: the tip relief must start above the root relief.")
+
+
+def _joint(past, low: float, high: float, what: str) -> float:
+    """Height between ``low`` and ``high`` where an arc is tangent to the modified flank."""
+
+    if not past(low) < 0 < past(high):
+        raise ValueError(f"Rack: there is no room for the {what} on the modified flank: make the modification or the "
+                         "radius smaller.")
+    return float(brentq(past, low, high, xtol=1e-14))
+
+
+def _half_tooth(sizes: _Sizes, asked: RackParameters, lead: Tuple[float, float] = (0.0, 0.0)) -> List[ToolCurve]:
+    """The half tooth x >= 0 in the normal section with the modifications ``asked`` and the amount
+    ``lead[0] + lead[1] u`` of the flank line at this depth (``u``: :meth:`RackPair.lead_amount`).
+
+    Every piece of the flank between two starts is a parabola of the height (or a line).
+    """
+
+    low, high = sizes.root_form, sizes.tip_form
+    height = high - low
+    tip, root = asked.tip_relief_start, asked.root_relief_start
+    centre = 0.5 * (low + high) if asked.crowning_centre is None else float(asked.crowning_centre)
+    reach = max(high - centre, centre - low)
+    slope, crowning = asked.profile_slope, asked.profile_crowning
+
+    def amount(y):
+        """Modification and its derivative by the height."""
+        u = (y - low) / height
+        value, rate = lead[0] + lead[1] * u, lead[1] / height
+        value += slope * u if slope > 0 else -slope * (1 - u)
+        rate += slope / height
+        value += crowning * ((y - centre) / reach) ** 2
+        rate += 2 * crowning * (y - centre) / reach ** 2
+        if asked.tip_relief > 0 and y > tip:
+            value, rate = value + asked.tip_relief * (y - tip) / (high - tip), rate + asked.tip_relief / (high - tip)
+        if asked.root_relief > 0 and y < root:
+            value += asked.root_relief * (root - y) / (root - low)
+            rate -= asked.root_relief / (root - low)
+        return value, rate
+
+    def x(y):
+        return sizes.half - y * sizes.tan_a - sizes.along * amount(y)[0]
+
+    def lean(y):
+        """Angle of the flank to the height."""
+        return float(np.arctan(sizes.tan_a + sizes.along * amount(y)[1]))
+
+    # Tip: the round (radius kept) tangent to the tip line and to the flank or the chamfer.
+    e, top = sizes.tip_round, sizes.addendum
+    curves = []
+    if sizes.chamfer > 0:
+        foot, last = high, sizes.chamfer_angle
+        corner = x(high) - sizes.chamfer * np.tan(last)
+        middle = np.array([corner - e * (1 - np.sin(last)) / np.cos(last), top - e])
+    else:
+        foot = top
+        if e > 0:
+            def over(y):
+                return y - e * np.sin(lean(y)) - (top - e)
+
+            foot = _joint(over, max(low, high - 0.5 * e), min(top, high + 0.5 * e), "tip round")
+        last = lean(foot)
+        middle = np.array([x(foot) - e * np.cos(last), top - e])
+    if middle[0] < -1e-12:
+        raise ValueError("Rack: there is no room for the tip round on the modified tip: make the modification or the "
+                         "tip round smaller.")
+    curves.append(tool_curves.line("top_land", (0.0, top), (middle[0], top)))
+    if e > 0:
+        curves.append(tool_curves.arc("tip_round", middle, e, 0.5 * np.pi, last))
+    if sizes.chamfer > 0:
+        curves.append(tool_curves.line("tip_chamfer", middle + e * np.array([np.cos(last), np.sin(last)]),
+                                       (x(high), high)))
+    # Root: the fillet (radius kept) tangent to the flank and the root line.
+    rho, bottom = sizes.root_round, -sizes.dedendum
+    end = low
+    if rho > 0:
+        def under(y):
+            return y + rho * np.sin(lean(y)) - (bottom + rho)
+
+        end = _joint(under, max(bottom, low - 0.5 * rho), min(foot, low + 0.5 * rho), "root fillet")
+    corners = sorted((y for y, used in ((tip, asked.tip_relief > 0), (root, asked.root_relief > 0)) if used),
+                     reverse=True)
+    corners = [y for k, y in enumerate(corners) if end < y < foot and y not in corners[:k]]
+    for a, b in zip([foot, *corners], [*corners, end], strict=True):
+        m = 0.5 * (a + b)
+        curves.append(tool_curves.parabola("flank", ((x(a), a), (2 * x(m) - 0.5 * (x(a) + x(b)), m), (x(b), b))))
+    fillet = np.array([x(end), end])
+    if rho > 0:
+        angle = lean(end)
+        fillet = fillet + rho * np.array([np.cos(angle), np.sin(angle)])
+        curves.append(tool_curves.arc("root_fillet", fillet, rho, np.pi + angle, 1.5 * np.pi))
+    if fillet[0] > sizes.middle + 1e-9:
+        raise ValueError("Rack: the root fillets of a tooth space meet before the root line with this modification: "
+                         "make the root radius smaller.")
+    curves.append(tool_curves.line("bottom_land", (fillet[0], bottom), (sizes.middle, bottom)))
+    return tool_curves.chain(curves)
 
 
 # --- Inputs ------------------------------------------------------------------------------------
@@ -416,10 +628,10 @@ UNUSED = (
     ("driven_hob_protuberance", None, "hob protuberance of gear 2"),
     ("driven_hob_protuberance_angle_deg", None, "hob protuberance of gear 2"),
     ("driven_hob_allowance", None, "hob protuberance of gear 2"),
-    ("driven_tip_relief", 0.0, "profile modifications of gear 2"),
-    ("driven_root_relief", 0.0, "profile modifications of gear 2"),
-    ("driven_profile_slope", 0.0, "profile modifications of gear 2"),
-    ("driven_profile_crowning", 0.0, "profile modifications of gear 2"),
+    ("driven_tip_relief", 0.0, "profile modifications of gear 2 (the rack has its own)"),
+    ("driven_root_relief", 0.0, "profile modifications of gear 2 (the rack has its own)"),
+    ("driven_profile_slope", 0.0, "profile modifications of gear 2 (the rack has its own)"),
+    ("driven_profile_crowning", 0.0, "profile modifications of gear 2 (the rack has its own)"),
     ("torque_t1", 0.0, "torque (contact stress and load capacity)"),
     *((f.attr, None, "load capacity values") for f in RATING_FIELDS),
 )
@@ -445,9 +657,14 @@ def prepare(params: GearPairParameters) -> Tuple[GearPairParameters, List[str]]:
             changes[name] = blank
             if what not in unused:
                 unused.append(what)
-    if params.flank_lines.get("gear2"):
-        changes["flank_lines"] = {k: v for k, v in params.flank_lines.items() if k != "gear2"}
-        unused.append("flank line modifications of gear 2")
+    for side in FLANK_SIDES:
+        mod = params.flank_line("driven", side)
+        if mod.triangular_tip or mod.triangular_root:
+            raise ValueError("A triangular end relief is placed by roll angles, which a rack does not have: leave out "
+                             "C_Ta and C_Tf of gear 2, or use end reliefs.")
+        if mod.topography is not None and not mod.topography.is_zero:
+            raise ValueError("A topographical modification is given by diameters, which a rack does not have: leave "
+                             "out the one of gear 2.")
     # Gear 2 is only a place holder: nothing of the pinion depends on it.
     return replace(params, driven=GearSpec(teeth=params.driver.teeth, profile_shift=0.0), **changes), unused
 
@@ -471,8 +688,14 @@ def make_rack_pair(params: GearPairParameters, rack: Optional[RackParameters] = 
     pinion = GearProfileGeometry(profile=profile, teeth=int(teeth), pitch_angle=float(pitch),
                                  alignment_angle=float(align), undercut_status=_describe_undercut(status),
                                  notes=list(profile.notes))
-    curves, addendum, dedendum, tip_round, root_round, tip_form, root_form, notes = _tooth(given)
-    depth = addendum + dedendum
+    curves, sizes, notes = _tooth(given)
+    tip_form, root_form = sizes.tip_form, sizes.root_form
+    if rack.modified:
+        _check_starts(sizes, rack)
+        curves = _half_tooth(sizes, rack)
+        flank = [c for c in curves if c.role == "flank"]
+        tip_form, root_form = float(flank[0].start[1]), float(flank[-1].end[1])
+    depth = sizes.addendum + sizes.dedendum
     height = depth + DEFAULT_BODY * given.module if rack.height is None else float(rack.height)
     if not height > depth:
         raise ValueError(f"The rack height {height:g} mm must be above its tooth depth {depth:.4f} mm.")
@@ -487,8 +710,9 @@ def make_rack_pair(params: GearPairParameters, rack: Optional[RackParameters] = 
         count = given.driver.teeth if rack.teeth is None else int(rack.teeth)
         length = float(count * p_t)
         start = float((-(count // 2) - 0.5) * p_t)
-    pair = RackPair(params=given, section=section, pinion=pinion, half_tooth=curves, addendum=addendum,
-                    dedendum=dedendum, tip_round=tip_round, root_round=root_round, tip_form=tip_form,
+    pair = RackPair(params=given, section=section, pinion=pinion, half_tooth=curves,
+                    addendum=sizes.addendum, dedendum=sizes.dedendum, tip_round=sizes.tip_round,
+                    root_round=sizes.root_round, tip_form=tip_form, asked=rack, sizes=sizes,
                     root_form=root_form, teeth=count, length=length, first_end=start, height=height,
                     face_width=float(given.gear_face_width("driven")), warnings=notes)
     if rack.length is not None:
@@ -595,10 +819,13 @@ def report_lines(pair: RackPair) -> List[str]:
                                 f"p_t = {d['transverse_pitch_mm']:.6f} mm" if helical_pair
                                 else f"pitch p = {d['normal_pitch_mm']:.6f} mm"),
         f"Rack tooth      : addendum {pair.addendum:.4f}, dedendum {pair.dedendum:.4f}, depth "
-        f"{d['rack_tooth_depth_mm']:.4f} mm; normal tooth thickness on the datum line {pair.tooth_thickness:.4f} mm",
-        f"Rack tooth      : tip round {pair.tip_round:.4f}, root fillet {pair.root_round:.4f} mm; straight flank from "
+        f"{d['rack_tooth_depth_mm']:.4f} mm; normal tooth thickness on the datum line {pair.tooth_thickness:.4f} mm"
+        + (" before modification" if pair.asked.modified or pair.lead_modified else ""),
+        f"Rack tooth      : tip round {pair.tip_round:.4f}, root fillet {pair.root_round:.4f} mm; "
+        f"{'flank' if pair.asked.modified else 'straight flank'} from "
         f"{pair.tip_form:.4f} above to {-pair.root_form:.4f} mm below the datum line",
     ]
+    out += _modification_lines(pair)
     if d["rack_over_pin_from_back_mm"] is not None:
         out.append(f"Rack inspection : over a pin of {d['rack_pin_diameter_mm']:.4f} mm in a tooth space, from the back "
                    f"{d['rack_over_pin_from_back_mm']:.4f} mm")
@@ -633,6 +860,34 @@ def report_lines(pair: RackPair) -> List[str]:
         out += [f"Shape (pinion)  : {line}" for line in pair.pinion.profile.shape_accuracy.lines()]
     out += [f"Warning: {text}" for text in pair.warnings]
     return out + [f"Note: {text}" for text in pair.notes]
+
+
+def _modification_lines(pair: RackPair) -> List[str]:
+    """The modifications of the rack in words."""
+
+    asked, out = pair.asked, []
+    if asked.modified:
+        parts = []
+        if asked.tip_relief:
+            parts.append(f"tip relief C_alpha_a = {asked.tip_relief:.4f} mm from {asked.tip_relief_start:+.4f} mm")
+        if asked.root_relief:
+            parts.append(f"root relief C_alpha_f = {asked.root_relief:.4f} mm from {asked.root_relief_start:+.4f} mm")
+        if asked.profile_slope:
+            parts.append(f"profile slope C_H_alpha = {asked.profile_slope:+.4f} mm")
+        if asked.profile_crowning:
+            centre = asked.crowning_centre
+            centre = 0.5 * (pair.sizes.tip_form + pair.sizes.root_form) if centre is None else centre
+            parts.append(f"profile crowning C_alpha = {asked.profile_crowning:.4f} mm about {centre:+.4f} mm")
+        out.append("Rack flank      : " + ", ".join(parts) + " (heights over the datum line; full amounts at "
+                   f"{pair.sizes.tip_form:+.4f} and {pair.sizes.root_form:+.4f} mm)")
+    if pair.lead_modified:
+        for side in FLANK_SIDES:
+            values = pair.params.flank_line("driven", side).to_dict()
+            if values:
+                out.append(f"Rack flank      : {side} flank line " + ", ".join(
+                    f"{key} = {value:g}" if isinstance(value, (int, float)) else f"{key} {value}"
+                    for key, value in values.items()) + " (mm; in the STEP file and the section in mesh)")
+    return out
 
 
 def chain_gap(curves: Sequence[ToolCurve]) -> float:

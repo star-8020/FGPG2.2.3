@@ -127,6 +127,13 @@ RACK_FIELDS = [
     ("rack_teeth", "Rack Teeth", "[ea] (blank = z1)"),
     ("rack_length", "Rack Length, L", "[mm] (instead of teeth)"),
     ("rack_height", "Rack Height", "[mm] back to tip (blank = body 3 m_n)"),
+    ("rack_tip_relief", "Rack Tip Relief", "[mm] (blank = none)"),
+    ("rack_tip_relief_start", "Tip Relief Start", "[mm] height over datum line"),
+    ("rack_root_relief", "Rack Root Relief", "[mm] (blank = none)"),
+    ("rack_root_relief_start", "Root Relief Start", "[mm] (negative = below it)"),
+    ("rack_profile_slope", "Rack Profile Slope", "[mm] (+ = tip, blank = none)"),
+    ("rack_profile_crowning", "Rack Profile Crowning", "[mm] (blank = none)"),
+    ("rack_crowning_centre", "Crowning Centre", "[mm] height (blank = middle)"),
 ]
 
 
@@ -852,7 +859,8 @@ class GearApp(tk.Tk):
             row=0, column=0, columnspan=3, sticky="w", pady=2)
         ttk.Label(frame, text="Spur or helical, as gear 1. The rack tooth takes a2, d2, c2 (root radius), e2 (tip "
                               "round), the tip chamfer 2, the face width 2 and the axial offset of frame 1.5 (blank = "
-                              "gear 1); the other values of gear 2 are not used.",
+                              "gear 1) and gear 2's flank line modifications; the other values of gear 2 are "
+                              "not used.",
                   wraplength=320, foreground="gray25").grid(row=1, column=0, columnspan=3, sticky="w")
         for i, (key, label, unit) in enumerate(RACK_FIELDS, 2):
             self.create_entry(frame, i, key, label, self.defaults.get(key), unit)

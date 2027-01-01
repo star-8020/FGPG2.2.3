@@ -20,9 +20,11 @@ from .tooth_setup import (ResolvedTooth, _normal_rack, resolve_tooth)
 
 
 def _flank_points(fillet_points, rb: float, psi: float, roll_start: float, roll_end: float,
-                  samples: int = 400) -> np.ndarray:
-    """Fillet points followed by the involute of flank 1, root to tip."""
+                  samples: int = 400, relief=None) -> np.ndarray:
+    """Fillet points followed by the involute of flank 1, root to tip (``relief``: as modified)."""
     u = np.linspace(roll_start, roll_end, samples)[1:]
+    if relief is not None:
+        return np.vstack([np.asarray(fillet_points), relief.point(rb * u).T])
     r = rb * np.sqrt(1 + u * u)
     a = psi + u - np.arctan(u)
     return np.vstack([np.asarray(fillet_points), np.column_stack([r * np.cos(a), r * np.sin(a)])])
@@ -47,7 +49,7 @@ def _strength_report(method: str, own, load: float, base_radius: float,
 
 def _fillet_report(params: GearPairParameters, gear_type: str, tooth: ResolvedTooth,
                    mating: mating_fillet_generator.MatingFilletResult, root_radius: float,
-                   base_radius: float) -> Tuple[FilletReport, Optional[RootStrengthReport]]:
+                   base_radius: float, relief=None) -> Tuple[FilletReport, Optional[RootStrengthReport]]:
     """Summary of a mating-optimised fillet, with the root strength compared to the rack fillet."""
     report = FilletReport(
         fillet_radius=mating.radius, full_root_radius=mating.full_root_radius,
@@ -61,7 +63,7 @@ def _fillet_report(params: GearPairParameters, gear_type: str, tooth: ResolvedTo
     if params.transverse:
         try:
             flank = _flank_points(mating.points(400), base_radius, tooth.involute_start_angle,
-                                  mating.form_roll, tooth.involute_theta_end)
+                                  mating.form_roll, tooth.involute_theta_end, relief=relief)
             own, ref, virtual = _helical_mating_strength(params, tooth, mating, flank, gear_type)
             report.strength = own.product if own else None
             report.rack_strength = ref.product if ref else None
@@ -79,7 +81,7 @@ def _fillet_report(params: GearPairParameters, gear_type: str, tooth: ResolvedTo
         roll_end = tooth.involute_theta_end
         own = root_strength.root_form_factors(
             _flank_points(mating.points(400), base_radius, tooth.involute_start_angle,
-                          mating.form_roll, roll_end),
+                          mating.form_roll, roll_end, relief=relief),
             params.module, tooth.teeth, tooth.base_angle, tooth.involute_start_angle, load)
         report.strength = own.product if own else None
         ref = None

@@ -262,8 +262,8 @@ class TestPair(unittest.TestCase):
         self.assertTrue(any("8.3.2" in n for n in result.gear2.profile.notes))
         ring = gear_core.generate_gear_pair(make_params(z2=-60, driven_tip_relief=0.01,
                                                         driven_tip_relief_diameter=118.0))
-        self.assertTrue(any("not used for an internal gear" in n
-                            for n in ring.gear2.profile.notes))
+        self.assertFalse(any("8.3.2" in n for n in ring.gear1.profile.notes))
+        self.assertTrue(any("8.3.2" in n for n in ring.gear2.profile.notes))
 
     def test_refused(self):
         params = make_params(e=0.1)
@@ -275,10 +275,6 @@ class TestPair(unittest.TestCase):
             (dict(tip_relief=0.01, tip_relief_diameter=2 * mid - 0.2, root_relief=0.01,
                   root_relief_diameter=2 * mid + 0.2), "overlap"),
             (dict(tip_relief=2.0, tip_relief_diameter=2 * mid), "pointed"),
-            (dict(tip_relief=0.01, tip_relief_diameter=2 * mid, tip_chamfer_height=0.2),
-             "tip chamfer"),
-            (dict(root_relief=0.01, root_relief_diameter=2 * mid,
-                  root_fillet_method='mating_optimized'), "mating-optimised"),
         )
         for extra, message in cases:
             with self.subTest(extra=extra):
