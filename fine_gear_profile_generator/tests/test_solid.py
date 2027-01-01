@@ -52,7 +52,7 @@ SHARP_CUTTER = replace(HELICAL, driver=replace(BASE.driver, teeth=12, profile_sh
 MODIFIED = replace(HELICAL, root_fillet_method="mating_optimized", tip_chamfer_height=0.1, profile_slope=-0.005,
                    profile_crowning=0.01, flank_lines={"gear1": {"both": {"C_beta": 0.01}}})
 MODIFIED_RING = replace(RING, driven_tip_chamfer_height=0.1, driven_profile_crowning=0.01,
-                        driven_tip_relief=0.01, driven_tip_relief_diameter=61.5)
+                        driven_tip_relief=0.01, driven_tip_relief_diameter=63.5)
 CASES = {"spur": SPUR, "helical": HELICAL, "offset": HELICAL_OFFSET, "ring": RING,
          "crowned": CROWNED, "crowned spur": CROWNED_SPUR, "crowned ring": CROWNED_RING,
          "triangular": TRIANGULAR, "sharp cutter": SHARP_CUTTER,

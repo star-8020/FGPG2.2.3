@@ -470,7 +470,7 @@ class HerringboneSolidTests(unittest.TestCase):
                 self.assertLess(worst, 1e-5)
 
     @for_cases(("round", "driver"), ("round", "driven"), ("gap", "driver"), ("ring", "driver"),
-               ("relief", "driver"), ("crowned", "driver"), ("triangular", "driver"))
+               ("relief", "driver"), ("crowned", "driver"))
     def test_mirror_symmetric_about_the_middle_plane(self, case):
         # The solid's own sections at z and -z are the same curves, and its halves either
         # side of the middle plane have the same volume.
@@ -513,6 +513,27 @@ class HerringboneSolidTests(unittest.TestCase):
             explorer.Next()
         self.assertGreater(count, 20)
         self.assertLess(worst, 1e-9)
+
+    def test_mirror_symmetric_faces_with_triangular_end_reliefs(self):
+        # Every face has its mirror image, point by point.  (Cutting these narrow faces with a plane
+        # is good to only about 3e-5 mm, so the sections do not show it.)
+        from OCP.BRepAdaptor import BRepAdaptor_Surface
+        from OCP.BRepTools import BRepTools
+        from OCP.TopAbs import TopAbs_FACE
+        from OCP.TopExp import TopExp_Explorer
+        from OCP.TopoDS import TopoDS
+
+        explorer, points = TopExp_Explorer(self.solids["triangular"]["driver"], TopAbs_FACE), []
+        while explorer.More():
+            face = TopoDS.Face_s(explorer.Current())
+            surface = BRepAdaptor_Surface(face)
+            u0, u1, v0, v1 = BRepTools.UVBounds_s(face)
+            points += [(p.X(), p.Y(), p.Z()) for u in np.linspace(u0, u1, 5) for v in np.linspace(v0, v1, 5)
+                       for p in [surface.Value(u, v)]]
+            explorer.Next()
+        points = np.array(points)
+        self.assertGreater(len(points), 10000)
+        self.assertLess(cKDTree(points).query(points * [1, 1, -1])[0].max(), 1e-9)
 
     def test_pair_in_mesh(self):
         # Placed in mesh, the gears do not touch, and come as close as the sections drawn
