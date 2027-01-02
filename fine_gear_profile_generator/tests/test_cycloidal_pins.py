@@ -11,6 +11,7 @@ from ezdxf.math import fit_points_to_cad_cv
 from scipy.optimize import nnls
 from scipy.spatial import cKDTree
 
+from fine_gear_profile_generator import cad
 from fine_gear_profile_generator.core import cycloidal_pins
 from fine_gear_profile_generator.core.cycloidal import CycloidalParameters, drive_data, make_drive, report_lines
 from fine_gear_profile_generator.core.cycloidal_pins import HollowPin, hollow_pin
@@ -189,11 +190,13 @@ class DrawingTests(unittest.TestCase):
         np.testing.assert_allclose(clearance, drive.relief(39 * angles), atol=2.5e-4)
 
     @pytest.mark.step
+    @unittest.skipUnless(cad.available() or os.environ.get("FGPG_REQUIRE_CAD"), cad.INSTALL_HINT)
     def test_solids(self):
-        from fine_gear_profile_generator.cad import cycloidal_solid
         from OCP.BRepAlgoAPI import BRepAlgoAPI_Common
         from OCP.BRepGProp import BRepGProp
         from OCP.GProp import GProp_GProps
+
+        from fine_gear_profile_generator.cad import cycloidal_solid
 
         def volume(shape):
             props = GProp_GProps()
