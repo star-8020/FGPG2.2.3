@@ -89,16 +89,35 @@ def rot_z(angle) -> np.ndarray:
 
     angle = np.asarray(angle, dtype=float)
     c, s = np.cos(angle), np.sin(angle)
-    zero, one = np.zeros_like(c), np.ones_like(c)
-    return np.stack([np.stack([c, -s, zero], -1), np.stack([s, c, zero], -1),
-                     np.stack([zero, zero, one], -1)], -2)
+    out = np.zeros(angle.shape + (3, 3))
+    out[..., 0, 0] = out[..., 1, 1] = c
+    out[..., 0, 1], out[..., 1, 0] = -s, s
+    out[..., 2, 2] = 1.0
+    return out
+
+
+def vectors(*components) -> np.ndarray:
+    """``np.stack(components, -1)``, several times faster for the few points at a time of the solvers."""
+
+    out = np.empty(np.shape(components[0]) + (len(components),))
+    for k, component in enumerate(components):
+        out[..., k] = component
+    return out
+
+
+def cross(a: np.ndarray, b: np.ndarray) -> np.ndarray:
+    """``np.cross(a, b)`` of 3D vectors (the same products and differences), faster for few points."""
+
+    a0, a1, a2 = a[..., 0], a[..., 1], a[..., 2]
+    b0, b1, b2 = b[..., 0], b[..., 1], b[..., 2]
+    return vectors(a1 * b2 - a2 * b1, a2 * b0 - a0 * b2, a0 * b1 - a1 * b0)
 
 
 def polar_azimuth(points: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
     """Polar angle from +z and azimuth of unit vectors (``(..., 3)``)."""
 
     points = np.asarray(points, dtype=float)
-    return (np.arccos(np.clip(points[..., 2], -1.0, 1.0)), np.arctan2(points[..., 1], points[..., 0]))
+    return (np.arccos(np.minimum(np.maximum(points[..., 2], -1.0), 1.0)), np.arctan2(points[..., 1], points[..., 0]))
 
 
 def _apply(matrices: np.ndarray, points: np.ndarray) -> np.ndarray:
@@ -156,7 +175,7 @@ class CrownTooth:
     @staticmethod
     def axis(psi) -> np.ndarray:
         psi = np.asarray(psi, dtype=float)
-        return np.stack([np.cos(psi), -np.sin(psi), np.zeros_like(psi)], -1)
+        return vectors(np.cos(psi), -np.sin(psi), np.zeros_like(psi))
 
     def flank_contact(self, psi) -> np.ndarray:
         axis = self.axis(psi)
@@ -170,7 +189,7 @@ class CrownTooth:
     def roll_through(self, a: np.ndarray, b: np.ndarray) -> float:
         """The roll at which the instantaneous axis lies on the great circle through ``a`` and ``b``."""
 
-        v = np.cross(a, b)
+        v = cross(a, b)
         return math.atan2(v[0], v[1])
 
     def to_gear(self, points: np.ndarray, psi) -> np.ndarray:

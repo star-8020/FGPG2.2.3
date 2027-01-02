@@ -1,0 +1,19 @@
+{
+  "module_m": 2.0,
+  "teeth_number_z": 20,
+  "offset_factor_x": 0.3,
+  "teeth_number_z2": -60,
+  "offset_factor_x2": 0.3,
+  "pressure_angle_alpha": 20.0,
+  "addendum_factor_a": 1.0,
+  "dedendum_factor_d": 1.25,
+  "hob_edge_radius_c": 0.25,
+  "tooth_edge_radius_e": 0.1,
+  "backlash_factor_b": 0.04,
+  "root_fillet_method": "shaper_trochoid",
+  "shaper_n0": 25,
+  "shaper_tip_radius_factor": 0.2,
+  "face_width": 15.0,
+  "bore_diameter": 12.0,
+  "rim_diameter": 145.0
+}

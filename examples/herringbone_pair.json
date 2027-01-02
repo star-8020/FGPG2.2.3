@@ -1,0 +1,20 @@
+{
+  "module_m": 2.0,
+  "teeth_number_z": 18,
+  "offset_factor_x": 0.0,
+  "teeth_number_z2": 42,
+  "offset_factor_x2": 0.0,
+  "pressure_angle_alpha": 20.0,
+  "addendum_factor_a": 1.0,
+  "dedendum_factor_d": 1.25,
+  "hob_edge_radius_c": 0.25,
+  "tooth_edge_radius_e": 0.1,
+  "helix_angle_beta": 25.0,
+  "helix_hand": "right",
+  "herringbone": true,
+  "herringbone_gap": 6.0,
+  "backlash_factor_b": 0.04,
+  "face_width": 40.0,
+  "bore_diameter": 12.0,
+  "bore_diameter2": 25.0
+}

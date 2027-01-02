@@ -578,68 +578,106 @@ def run_bevel_headless(args, given: dict) -> int:
     return 0
 
 
-def main(argv: Optional[list[str]] = None) -> None:
-    """Parse command-line arguments and execute the requested mode."""
+# Shown at the end of --help; tests/test_examples.py runs them.
+HELP_EXAMPLES = """examples:
+  python -m fine_gear_profile_generator.main --headless --module 2 --z1 20 --z2 41 --x1 0.2
+  python -m fine_gear_profile_generator.main --headless --params examples/helical_pair.json --step
+  python -m fine_gear_profile_generator.main --headless --rack --module 2 --z1 20 --rack-teeth 30
+  python -m fine_gear_profile_generator.main --headless --bevel --z1 20 --z2 40 --module 3 --face-width 22
+
+More of them, with parameter files for typical gears, are in examples/README.md."""
+
+
+def build_parser() -> option_checks.OptionParser:
+    """The command line: its options in groups by subject, which ``--help`` lists in this order."""
 
     parser = option_checks.OptionParser(
-        description="A fine gear profile generator for spur, helical and internal gears."
-    )
-    parser.add_argument('--headless', action='store_true',
+        usage="%(prog)s [--headless] [options]",
+        description="A fine gear profile generator for spur, helical and internal gears, racks and bevel gears. "
+                    "Without options it opens the window; the others need --headless.",
+        epilog=HELP_EXAMPLES, formatter_class=option_checks.HelpFormatter)
+    group = parser.add_argument_group
+    run = group('run and files')
+    pair = group('gear pair', 'Of a helical pair these are values of the normal section.')
+    tooth = group('tooth proportions', 'Factors of the basic rack tooth profile (x m).')
+    root = group('root fillet', 'How the root is made: by a rack or hob, by a shaper cutter, or fitted to the mate.')
+    hob = group('protuberance hob and tip chamfer')
+    profile = group('profile modifications', 'ISO 21771-1, 8.3; each gear has its own. Flank line modifications '
+                    '(8.4, 8.5) are given in a parameter file or the window.')
+    body = group('face width and body')
+    herringbone = group('herringbone gears')
+    rack = group('rack in place of gear 2', 'With --rack; see docs/rack.md.')
+    bevel = group('bevel gears', 'With --bevel; see docs/bevel.md.')
+    spiral = group('spiral bevel gears', 'With --bevel --spiral-angle; see docs/bevel.md.')
+    output = group('output files', 'Every run writes a DXF and a PNG file and a record or report.')
+    tools = group('cutting tool shapes', 'The skiving options need --tool-shapes; see docs/tools.md.')
+    measure = group('measurement')
+    load = group('load and speed')
+    rating = group('load capacity, ISO 6336', 'Reference values, not yet checked against the standard; they need '
+                   '--torque and --face-width.')
+    end_mill = group('ball end mill', 'For a root with --fillet-method mating_optimized; see docs/fillets.md.')
+
+    run.add_argument('--headless', action='store_true',
                         help='Run without a GUI using the defaults from config.json (or --params FILE).')
-    parser.add_argument('--output-dir', help='Headless output directory.')
-    parser.add_argument('--params', metavar='FILE',
-                        help='Headless: read the gear inputs from a parameter file, an old '
+    run.add_argument('--output-dir', help='folder of the output files (default: working_directory of config.json).')
+    run.add_argument('--params', metavar='FILE',
+                        help='read the gear inputs from a parameter file, an old '
                              'Inputs.dat or a result .json (the files the GUI can Load). '
-                             'Values it does not hold come from config.json; the options '
-                             'below override it.')
-    parser.add_argument('--module', type=float, help='Headless: module m [mm].')
-    parser.add_argument('--z1', type=int, help='Headless: teeth of gear 1.')
-    parser.add_argument('--z2', type=int,
-                        help='Headless: teeth of gear 2 (negative for an internal gear).')
-    parser.add_argument('--x1', type=float, help='Headless: profile shift factor of gear 1.')
-    parser.add_argument('--x2', type=float, help='Headless: profile shift factor of gear 2.')
-    parser.add_argument('--helix-angle', type=float,
-                        help='Headless: helix angle beta [deg] (0 = spur). With a helix angle the '
+                             'Values it does not hold come from config.json; the other options '
+                             'override it. Ready-made files are in examples/.')
+    pair.add_argument('--module', type=float, help='module m [mm].')
+    pair.add_argument('--z1', type=int, help='teeth of gear 1.')
+    pair.add_argument('--z2', type=int,
+                        help='teeth of gear 2 (negative for an internal gear).')
+    pair.add_argument('--x1', type=float, help='profile shift factor of gear 1.')
+    pair.add_argument('--x2', type=float, help='profile shift factor of gear 2.')
+    pair.add_argument('--helix-angle', type=float,
+                        help='helix angle beta [deg] (0 = spur). With a helix angle the '
                              'module, pressure angle and profile shifts are normal-plane values.')
-    parser.add_argument('--helix-hand', choices=HELIX_HANDS,
-                        help='Headless: helix hand of gear 1 (an external mate has the other hand).')
-    parser.add_argument('--face-width', type=float,
-                        help='Headless: face width [mm], for the overlap ratio.')
-    parser.add_argument('--speed', dest='speed_n1', type=float,
-                        help='Headless: rotational speed n1 of gear 1 [rpm], for the mesh '
+    pair.add_argument('--helix-hand', choices=HELIX_HANDS,
+                        help='helix hand of gear 1 (an external mate has the other hand).')
+    body.add_argument('--face-width', type=float,
+                        help='face width [mm], for the overlap ratio, the contact stress and the solids.')
+    load.add_argument('--speed', dest='speed_n1', type=float,
+                        help='rotational speed n1 of gear 1 [rpm], for the mesh '
                              'velocities (ISO 21771-1, 5.7).')
-    parser.add_argument('--torque', dest='torque_t1', type=float,
-                        help='Headless: torque T1 on gear 1 [N m], for the Hertz contact stress '
+    load.add_argument('--torque', dest='torque_t1', type=float,
+                        help='torque T1 on gear 1 [N m], for the Hertz contact stress '
                              'along the path of contact (needs --face-width).')
-    parser.add_argument('--elastic-modulus', type=float,
-                        help='Headless: modulus of elasticity of gear 1 [MPa] (default 206000, steel).')
-    parser.add_argument('--elastic-modulus-2', dest='elastic_modulus2', type=float,
-                        help='Headless: modulus of elasticity of gear 2 [MPa] (default: gear 1).')
-    parser.add_argument('--poisson', dest='poisson_ratio', type=float,
-                        help="Headless: Poisson's ratio of gear 1 (default 0.3, steel).")
-    parser.add_argument('--poisson-2', dest='poisson_ratio2', type=float,
-                        help="Headless: Poisson's ratio of gear 2 (default: gear 1).")
-    for rating in RATING_FIELDS:  # ISO 6336 load capacity (issue #44), reference values
-        parser.add_argument(f'--{rating.option}', dest=rating.attr, type=float,
-                            help=f'Headless, ISO 6336 load capacity (reference values): '
-                                 f'{rating.label} {rating.unit}.'.replace('%', '%%'))
-    parser.add_argument('--center-distance', type=float,
-                        help='Headless: given centre distance a_w [mm]; sets the profile shift of '
+    load.add_argument('--elastic-modulus', type=float,
+                        help='modulus of elasticity of gear 1 [MPa] (default 206000, steel).')
+    load.add_argument('--elastic-modulus-2', dest='elastic_modulus2', type=float,
+                        help='modulus of elasticity of gear 2 [MPa] (default: gear 1).')
+    load.add_argument('--poisson', dest='poisson_ratio', type=float,
+                        help="Poisson's ratio of gear 1 (default 0.3, steel).")
+    load.add_argument('--poisson-2', dest='poisson_ratio2', type=float,
+                        help="Poisson's ratio of gear 2 (default: gear 1).")
+    for field in RATING_FIELDS:  # ISO 6336 load capacity (issue #44), reference values
+        rating.add_argument(f'--{field.option}', dest=field.attr, type=float,
+                            help=f'{field.label} {field.unit}.'.replace('%', '%%'))
+    pair.add_argument('--center-distance', type=float,
+                        help='given centre distance a_w [mm]; sets the profile shift of '
                              'gear 2 (x2 is then not used). ISO 21771-1, 5.4.')
+    for flag, key, what in (('--addendum', 'a', 'addendum factor a'),
+                            ('--dedendum', 'd', 'dedendum factor d'),
+                            ('--hob-edge', 'c', 'hob edge radius factor c'),
+                            ('--tooth-edge', 'e', 'tooth edge radius factor e')):
+        tooth.add_argument(flag, dest=key, type=float,
+                            help=f'{what} (gear 1, and gear 2 unless given for it).')
     for flag, key, what in (('--addendum-2', 'a2', 'addendum factor a'),
                             ('--dedendum-2', 'd2', 'dedendum factor d'),
                             ('--hob-edge-2', 'c2', 'hob edge radius factor c'),
                             ('--tooth-edge-2', 'e2', 'tooth edge radius factor e')):
-        parser.add_argument(flag, dest=key, type=float,
-                            help=f'Headless: {what} of the basic rack of gear 2 (default: the '
+        tooth.add_argument(flag, dest=key, type=float,
+                            help=f'{what} of the basic rack of gear 2 (default: the '
                                  f'gear 1 value). ISO 21771-1, 9.2.')
     for flag, key, what in (('--thickness-upper', 'esns', 'upper limit deviation E_sns'),
                             ('--thickness-lower', 'esni', 'lower limit deviation E_sni'),
                             ('--thickness-upper-2', 'esns2', 'upper limit deviation E_sns'),
                             ('--thickness-lower-2', 'esni2', 'lower limit deviation E_sni')):
         gear = 'gear 2' if key.endswith('2') else 'gear 1'
-        parser.add_argument(flag, dest=key, type=float,
-                            help=f'Headless: {what} of the normal tooth thickness of {gear} [mm]; '
+        measure.add_argument(flag, dest=key, type=float,
+                            help=f'{what} of the normal tooth thickness of {gear} [mm]; '
                                  f'gives the W and M ranges (give both limits). ISO 21771-1, 9.4.')
     for flag, key, what in (('--protuberance', 'protuberance', 'protuberance pr [mm]'),
                             ('--protuberance-angle', 'protuberance_angle',
@@ -650,8 +688,8 @@ def main(argv: Optional[list[str]] = None) -> None:
                              'protuberance angle alpha_pr [deg]'),
                             ('--allowance-2', 'allowance2', 'grinding allowance q [mm]')):
         gear = 'gear 2 (default: the gear 1 value)' if key.endswith('2') else 'gear 1'
-        parser.add_argument(flag, dest=key, type=float,
-                            help=f'Headless: protuberance hob {what} of {gear}. '
+        hob.add_argument(flag, dest=key, type=float,
+                            help=f'{what} of {gear}. '
                                  f'ISO 21771-1, 8.2.1 and 9.2.1.')
     for flag, key, what in (('--tip-chamfer', 'chamfer', 'tip chamfer height h_K [mm]'),
                             ('--tip-chamfer-angle', 'chamfer_angle',
@@ -660,8 +698,8 @@ def main(argv: Optional[list[str]] = None) -> None:
                             ('--tip-chamfer-angle-2', 'chamfer_angle2',
                              'chamfering pressure angle alpha_KP0 [deg]')):
         gear = 'gear 2 (default: the gear 1 value)' if key.endswith('2') else 'gear 1'
-        parser.add_argument(flag, dest=key, type=float,
-                            help=f'Headless: {what} of {gear}. ISO 21771-1, 8.2.2.')
+        hob.add_argument(flag, dest=key, type=float,
+                            help=f'{what} of {gear}. ISO 21771-1, 8.2.2.')
     for flag, key, what in (('--tip-relief', 'tip_relief', 'tip relief C_alpha_a [mm]'),
                             ('--tip-relief-diameter', 'tip_relief_d',
                              'tip relief start diameter d_C_alpha_a [mm]'),
@@ -669,8 +707,8 @@ def main(argv: Optional[list[str]] = None) -> None:
                             ('--root-relief-diameter', 'root_relief_d',
                              'root relief start diameter d_C_alpha_f [mm]')):
         for suffix, gear in (('', 'gear 1'), ('-2', 'gear 2')):
-            parser.add_argument(flag + suffix, dest=key + suffix[1:], type=float,
-                                help=f'Headless: {what} of {gear}. ISO 21771-1, 8.3.2.')
+            profile.add_argument(flag + suffix, dest=key + suffix[1:], type=float,
+                                help=f'{what} of {gear}. ISO 21771-1, 8.3.2.')
     for flag, key, what in (('--profile-slope', 'profile_slope',
                              'profile slope modification C_H_alpha [mm] (+ = less material '
                              'towards the tip, 8.3.3)'),
@@ -679,46 +717,46 @@ def main(argv: Optional[list[str]] = None) -> None:
                             ('--profile-crowning-diameter', 'profile_crowning_d',
                              'diameter of the crowning centre [mm] (0 = middle of the flank)')):
         for suffix, gear in (('', 'gear 1'), ('-2', 'gear 2')):
-            parser.add_argument(flag + suffix, dest=key + suffix[1:], type=float,
-                                help=f'Headless: {what} of {gear}. ISO 21771-1.')
-    parser.add_argument('--face-width-2', dest='face_width2', type=float,
-                        help='Headless: face width of gear 2 [mm] (default: that of gear 1).')
-    parser.add_argument('--axial-offset', type=float,
-                        help='Headless: axial offset [mm] of the datum face of gear 2 from that of '
+            profile.add_argument(flag + suffix, dest=key + suffix[1:], type=float,
+                                help=f'{what} of {gear}. ISO 21771-1.')
+    body.add_argument('--face-width-2', dest='face_width2', type=float,
+                        help='face width of gear 2 [mm] (default: that of gear 1).')
+    body.add_argument('--axial-offset', type=float,
+                        help='axial offset [mm] of the datum face of gear 2 from that of '
                              'gear 1, towards face II (3D model).')
-    parser.add_argument('--bore', type=float, help='Headless: bore diameter of gear 1 [mm] (0 = none).')
-    parser.add_argument('--bore-2', dest='bore2', type=float,
-                        help='Headless: bore diameter of gear 2 [mm] (0 = none).')
-    parser.add_argument('--rim-diameter', type=float,
-                        help='Headless: outer (rim) diameter of an internal gear [mm] '
+    body.add_argument('--bore', type=float, help='bore diameter of gear 1 [mm] (0 = none).')
+    body.add_argument('--bore-2', dest='bore2', type=float,
+                        help='bore diameter of gear 2 [mm] (0 = none).')
+    body.add_argument('--rim-diameter', type=float,
+                        help='outer (rim) diameter of an internal gear [mm] '
                              '(default: root diameter + 6 m).')
-    parser.add_argument('--herringbone', action='store_true', default=None,
-                        help='Headless: herringbone (double helical) gears: two helices of opposite hand, '
+    herringbone.add_argument('--herringbone', action='store_true', default=None,
+                        help='herringbone (double helical) gears: two helices of opposite hand, '
                              'symmetric about the middle plane; --face-width is the total width B.')
-    parser.add_argument('--herringbone-gap', type=float,
-                        help='Headless: width of the gap between the two helices [mm] (0 = they meet).')
-    parser.add_argument('--herringbone-round', type=float,
-                        help='Headless: rounding of the middle zone [mm] either side of the middle plane, '
+    herringbone.add_argument('--herringbone-gap', type=float,
+                        help='width of the gap between the two helices [mm] (0 = they meet).')
+    herringbone.add_argument('--herringbone-round', type=float,
+                        help='rounding of the middle zone [mm] either side of the middle plane, '
                              'for halves that meet (0 = sharp apex).')
-    parser.add_argument('--herringbone-groove-depth', type=float,
-                        help='Headless: depth of the gap below the root circle [mm] (default 0.25 m).')
-    parser.add_argument('--herringbone-relief', type=float,
-                        help='Headless: backlash at the middle of halves that meet: relief [mm] of both '
+    herringbone.add_argument('--herringbone-groove-depth', type=float,
+                        help='depth of the gap below the root circle [mm] (default 0.25 m).')
+    herringbone.add_argument('--herringbone-relief', type=float,
+                        help='backlash at the middle of halves that meet: relief [mm] of both '
                              'flanks of both gears at the middle plane (0 = exact shape).')
-    parser.add_argument('--herringbone-relief-length', type=float,
-                        help='Headless: length [mm] of the middle relief either side of the middle plane '
+    herringbone.add_argument('--herringbone-relief-length', type=float,
+                        help='length [mm] of the middle relief either side of the middle plane '
                              '(default: the rounding).')
-    parser.add_argument('--rack', action='store_true',
-                        help='Headless: a rack in place of gear 2, spur or helical, in mesh with gear 1. Its tooth '
+    rack.add_argument('--rack', action='store_true',
+                        help='a rack in place of gear 2, spur or helical, in mesh with gear 1. Its tooth '
                              'takes the gear 2 options --addendum-2, --dedendum-2, --hob-edge-2 (root radius), '
                              '--tooth-edge-2 (tip round), --tip-chamfer-2 and --face-width-2 (default: as gear 1); '
                              'see docs/rack.md.')
-    parser.add_argument('--rack-teeth', type=int,
-                        help='Headless, with --rack: number of teeth of the rack (default: as many as the pinion).')
-    parser.add_argument('--rack-length', type=float,
-                        help='Headless, with --rack: length of the rack [mm], instead of a number of teeth.')
-    parser.add_argument('--rack-height', type=float,
-                        help='Headless, with --rack: height of the rack [mm], back to tip line (default: 3 m_n of '
+    rack.add_argument('--rack-teeth', type=int,
+                        help='number of teeth of the rack (default: as many as the pinion).')
+    rack.add_argument('--rack-length', type=float,
+                        help='length of the rack [mm], instead of a number of teeth.')
+    rack.add_argument('--rack-height', type=float,
+                        help='height of the rack [mm], back to tip line (default: 3 m_n of '
                              'body below the root line).')
     for flag, what in (
             ('--rack-tip-relief', 'tip relief of the rack [mm] (0 = none)'),
@@ -728,128 +766,122 @@ def main(argv: Optional[list[str]] = None) -> None:
             ('--rack-profile-slope', 'profile slope of the rack [mm] (> 0 towards the tip, < 0 towards the root)'),
             ('--rack-profile-crowning', 'profile crowning of the rack [mm] (0 = none)'),
             ('--rack-crowning-centre', 'its centre: height over the datum line [mm] (default: middle of the flank)')):
-        parser.add_argument(flag, type=float, help=f'Headless, with --rack: {what}.')
-    parser.add_argument('--bevel', action='store_true',
-                        help='Headless: a straight bevel gear pair instead of a cylindrical one (issue #45): '
+        rack.add_argument(flag, type=float, help=f'{what}.')
+    bevel.add_argument('--bevel', action='store_true',
+                        help='a straight bevel gear pair instead of a cylindrical one (issue #45): '
                              '--z1, --z2, --module (outer transverse module), --face-width are needed; '
                              'see docs/bevel.md.')
-    parser.add_argument('--shaft-angle', type=float,
-                        help='Headless, with --bevel: shaft angle Sigma [deg] (default 90).')
-    parser.add_argument('--spiral-angle', type=float,
-                        help='Headless, with --bevel: mean spiral angle beta_m [deg]; makes a face-milled '
+    bevel.add_argument('--shaft-angle', type=float,
+                        help='shaft angle Sigma [deg] (default 90).')
+    bevel.add_argument('--spiral-angle', type=float,
+                        help='mean spiral angle beta_m [deg]; makes a face-milled '
                              'spiral bevel pair instead of a straight one.')
-    parser.add_argument('--bevel-depth', choices=('uniform', 'tapered'),
-                        help='Headless, with --bevel --spiral-angle: tooth depth of the spiral bevel pair, uniform '
+    spiral.add_argument('--bevel-depth', choices=('uniform', 'tapered'),
+                        help='tooth depth of the spiral bevel pair, uniform '
                              '(default: face and root cones parallel to the pitch cone) or tapered (through the '
                              'apex; the same flanks).')
-    parser.add_argument('--bevel-tip-cone', choices=('apex', 'parallel'),
-                        help="Headless, with --bevel: tip cone of tapered teeth, through the apex (default) or "
+    bevel.add_argument('--bevel-tip-cone', choices=('apex', 'parallel'),
+                        help="tip cone of tapered teeth, through the apex (default) or "
                              "parallel to the mate's root cone (Gleason's convention: the same clearance along "
                              "the face). A spiral bevel pair needs --bevel-depth tapered for it.")
-    parser.add_argument('--bevel-cutting', choices=('face-milling', 'face-hobbing'),
-                        help='Headless, with --bevel --spiral-angle: face milling (default: single indexing, '
+    spiral.add_argument('--bevel-cutting', choices=('face-milling', 'face-hobbing'),
+                        help='face milling (default: single indexing, '
                              'circular tooth line) or face hobbing (continuous indexing, extended-epicycloid '
                              'tooth line).')
-    parser.add_argument('--blade-groups', type=int,
-                        help='Headless, with --bevel --spiral-angle --bevel-cutting face-hobbing: number of blade '
+    spiral.add_argument('--blade-groups', type=int,
+                        help='with --bevel-cutting face-hobbing: number of blade '
                              'groups z_0 of the cutter (default 5).')
-    parser.add_argument('--spiral-hand', choices=('right', 'left'),
-                        help='Headless, with --bevel --spiral-angle: hand of spiral of gear 1 (default right).')
-    parser.add_argument('--cutter-radius', type=float,
-                        help='Headless, with --bevel --spiral-angle: cutter radius r_c [mm] (default R_m).')
+    spiral.add_argument('--spiral-hand', choices=('right', 'left'),
+                        help='hand of spiral of gear 1 (default right).')
+    spiral.add_argument('--cutter-radius', type=float,
+                        help='cutter radius r_c [mm] (default R_m).')
     for flag, dest, gear in (('--lengthwise-crowning', 'lengthwise_crowning1', 1),
                              ('--lengthwise-crowning-2', 'lengthwise_crowning2', 2)):
-        parser.add_argument(flag, dest=dest, type=float,
-                            help=f'Headless, with --bevel --spiral-angle: lengthwise crowning of gear {gear} [mm], '
+        spiral.add_argument(flag, dest=dest, type=float,
+                            help=f'lengthwise crowning of gear {gear} [mm], '
                                  'nominal relief at toe and heel by a cutter radius mismatch (default 0: '
                                  'exact conjugate teeth).')
     for flag, dest, gear in (('--bevel-profile-crowning', 'bevel_profile_crowning1', 1),
                              ('--bevel-profile-crowning-2', 'bevel_profile_crowning2', 2)):
-        parser.add_argument(flag, dest=dest, type=float,
-                            help=f'Headless, with --bevel --spiral-angle: profile crowning of gear {gear} [mm], '
+        spiral.add_argument(flag, dest=dest, type=float,
+                            help=f'profile crowning of gear {gear} [mm], '
                                  'relief at its tip on the mean sphere by circular-arc blades (default 0).')
     for flag, dest, gear in (('--bevel-bias', 'bevel_bias1', 1), ('--bevel-bias-2', 'bevel_bias2', 2)):
-        parser.add_argument(flag, dest=dest, type=float,
-                            help=f'Headless, with --bevel --spiral-angle: bias (flank twist) of gear {gear} [mm], '
+        spiral.add_argument(flag, dest=dest, type=float,
+                            help=f'bias (flank twist) of gear {gear} [mm], '
                                  'relief at heel tip and toe root, added at heel root and toe tip (default 0).')
     for flag, dest, gear in (('--blade-angle-relief', 'blade_angle_relief1', 1),
                              ('--blade-angle-relief-2', 'blade_angle_relief2', 2)):
-        parser.add_argument(flag, dest=dest, type=float,
-                            help=f'Headless, with --bevel --spiral-angle: blade angle change of gear {gear} [mm], '
+        spiral.add_argument(flag, dest=dest, type=float,
+                            help=f'blade angle change of gear {gear} [mm], '
                                  'relief at its tip on the mean sphere (negative: at its root), about as much '
                                  'added on the other side of the pitch cone (default 0).')
-    parser.add_argument('--pressure-angle', type=float,
-                        help='Headless: pressure angle alpha [deg] (normal for helical gears).')
-    parser.add_argument('--backlash', type=float,
-                        help='Headless: backlash factor b: each flank of both gears moves in by b m / 2 '
+    pair.add_argument('--pressure-angle', type=float,
+                        help='pressure angle alpha [deg] (normal for helical gears).')
+    pair.add_argument('--backlash', type=float,
+                        help='backlash factor b: each flank of both gears moves in by b m / 2 '
                              'normal to itself (bevel gears: default 0; with the module at the heel, for '
                              'spiral teeth the mean normal module).')
-    for flag, key, what in (('--addendum', 'a', 'addendum factor a'),
-                            ('--dedendum', 'd', 'dedendum factor d'),
-                            ('--hob-edge', 'c', 'hob edge radius factor c'),
-                            ('--tooth-edge', 'e', 'tooth edge radius factor e')):
-        parser.add_argument(flag, dest=key, type=float,
-                            help=f'Headless: {what} (gear 1, and gear 2 unless given for it).')
-    parser.add_argument('--mating-allowance', type=float,
-                        help='Headless: centre distance allowance of the mating-optimised fillet '
-                             '(x m).')
-    parser.add_argument('--tool-radius', type=float,
-                        help='Headless: radius (mm) of the ball end mill the mating-optimised '
+    end_mill.add_argument('--tool-radius', type=float,
+                        help='radius (mm) of the ball end mill the mating-optimised '
                              'fillet has to fit (issue #41, external spur pairs; 0 = no limit).')
-    parser.add_argument('--tool-neck', type=float,
-                        help='Headless: neck diameter (mm) of that end mill, checked for access '
+    end_mill.add_argument('--tool-neck', type=float,
+                        help='neck diameter (mm) of that end mill, checked for access '
                              'to the tooth space (default: twice the tool radius).')
-    parser.add_argument('--tool-scallop', type=float,
-                        help='Headless: largest scallop height (mm) between the end mill passes; '
+    end_mill.add_argument('--tool-scallop', type=float,
+                        help='largest scallop height (mm) between the end mill passes; '
                              'writes the tool path as <name>_gear1_toolpath.csv and '
                              '<name>_gear2_toolpath.csv (issue #41).')
-    parser.add_argument('--tool-machine', choices=TOOL_MACHINES,
-                        help='Headless: machine set-up of the end mill (issue #41): 3+1 (default), '
+    end_mill.add_argument('--tool-machine', choices=TOOL_MACHINES,
+                        help='machine set-up of the end mill (issue #41): 3+1 (default), '
                              '3+2, 4axis or 5axis.')
-    parser.add_argument('--tool-entry', choices=TOOL_ENTRIES,
-                        help='Headless: direction of entry of the end mill: radial (default; a ring '
+    end_mill.add_argument('--tool-entry', choices=TOOL_ENTRIES,
+                        help='direction of entry of the end mill: radial (default; a ring '
                              'gear from the bore with an angle head) or axial (from the face).')
-    parser.add_argument('--tool-holder', type=float,
-                        help='Headless: tool holder diameter (mm) checked against the teeth '
+    end_mill.add_argument('--tool-holder', type=float,
+                        help='tool holder diameter (mm) checked against the teeth '
                              '(0 = not checked).')
-    parser.add_argument('--tool-length', type=float,
-                        help='Headless: neck length (mm) from the ball centre to the holder '
+    end_mill.add_argument('--tool-length', type=float,
+                        help='neck length (mm) from the ball centre to the holder '
                              '(0 = not checked).')
-    parser.add_argument('--fillet-method', choices=FILLET_METHODS,
-                        help='Headless: root fillet method (overrides config.json).')
-    parser.add_argument('--fillet-method-2', choices=FILLET_METHODS,
-                        help='Headless: root fillet method of gear 2 (default: as gear 1).')
-    parser.add_argument('--cutter-tip-radius', type=float,
-                        help='Headless: shaper cutter tip radius rho0/m (default: c).')
-    parser.add_argument('--cutter-protuberance', type=float,
-                        help='Headless: shaper cutter protuberance delta0/m.')
-    parser.add_argument('--cutter-shift', type=float,
-                        help='Headless: shaper cutter profile shift x0.')
-    parser.add_argument('--cutter-protuberance-angle', type=float,
-                        help='Headless: normal pressure angle alpha_pr0 (deg) of the shaper '
+    root.add_argument('--fillet-method', choices=FILLET_METHODS,
+                        help='root fillet method (overrides config.json).')
+    root.add_argument('--fillet-method-2', choices=FILLET_METHODS,
+                        help='root fillet method of gear 2 (default: as gear 1).')
+    root.add_argument('--cutter-teeth', type=int,
+                        help='shaper cutter tooth count (overrides config.json).')
+    root.add_argument('--cutter-tip-radius', type=float,
+                        help='shaper cutter tip radius rho0/m (default: c).')
+    root.add_argument('--cutter-protuberance', type=float,
+                        help='shaper cutter protuberance delta0/m.')
+    root.add_argument('--cutter-shift', type=float,
+                        help='shaper cutter profile shift x0.')
+    root.add_argument('--cutter-protuberance-angle', type=float,
+                        help='normal pressure angle alpha_pr0 (deg) of the shaper '
                              "cutter's protuberance flank, a secondary involute (ISO 21771-1, "
                              '11.1.3); default: the tip round runs into the offset main flank.')
-    parser.add_argument('--cutter-teeth', type=int,
-                        help='Headless: shaper cutter tooth count (overrides config.json).')
-    parser.add_argument('--shape-tolerance', type=float,
-                        help='Headless: largest shape error allowed [mm] (config.json: 0.0001); the points of '
+    root.add_argument('--mating-allowance', type=float,
+                        help='centre distance allowance of the mating-optimised fillet '
+                             '(x m).')
+    output.add_argument('--shape-tolerance', type=float,
+                        help='largest shape error allowed [mm] (config.json: 0.0001); the points of '
                              'every flank, root fillet and tip chamfer are then chosen for each gear '
                              'so that its spline stays within it (0 = use the segment counts).')
-    parser.add_argument('--dxf-sections', action='store_true',
-                        help='Headless, helical gears: also write <name>_sections.dxf with the '
+    output.add_argument('--dxf-sections', action='store_true',
+                        help='helical gears: also write <name>_sections.dxf with the '
                              'transverse, normal and axial sections of one tooth space of each '
                              'gear (ISO 21771-1, Annex E).')
-    parser.add_argument('--step', action='store_true',
-                        help='Headless: also write the gear solids as STEP files (mm): <name>.step '
+    output.add_argument('--step', action='store_true',
+                        help='also write the gear solids as STEP files (mm): <name>.step '
                              '(both gears in mesh), <name>_gear1.step and <name>_gear2.step. Needs '
                              'the optional 3D layer (pip install -e ".[cad]") and --face-width.')
-    parser.add_argument('--step-tolerance', type=float, default=0.0, metavar='MM',
-                        help='Headless, with --step: lighter STEP files, for display and assembly: the '
+    output.add_argument('--step-tolerance', type=float, default=0.0, metavar='MM',
+                        help='with --step: lighter STEP files, for display and assembly: the '
                              'tooth surfaces stay within this distance [mm] of the full model, for '
                              'example 0.001 (default 0: the full model). The distance reached is '
                              'measured and reported.')
-    parser.add_argument('--tool-shapes', action='store_true',
-                        help='Headless: also write the cutting tools that make the two gears as drawn: the rack '
+    tools.add_argument('--tool-shapes', action='store_true',
+                        help='also write the cutting tools that make the two gears as drawn: the rack '
                              'or hob, the shaper cutter or the largest ball end mill (by the root fillet '
                              'method) and a power skiving cutter, as DXF files (with --step also as STEP '
                              'files), and their dimensions as <name>_tools.txt. See docs/tools.md.')
@@ -860,23 +892,29 @@ def main(argv: Optional[list[str]] = None) -> None:
                               'top relief angle, tip cone to axis [deg] (default 5)'),
                              ('--skiving-profile-shift', float, 'profile shift coefficient x_0 (default 0)'),
                              ('--skiving-width', float, 'length of the teeth along the axis [mm] (default 3 m_n)')):
-        parser.add_argument(flag, type=kind, help=f'Headless, with --tool-shapes: {what} of the skiving cutter.')
-    parser.add_argument('--dxf-reference', action='store_true',
-                        help='Headless: add a REFERENCE layer to the DXF with the operating pitch '
+        tools.add_argument(flag, type=kind, help=f'{what} of the skiving cutter.')
+    output.add_argument('--dxf-reference', action='store_true',
+                        help='add a REFERENCE layer to the DXF with the operating pitch '
                              'circles, the gear centres and the line of centres (bevel gears: the '
                              'axes, pitch cones and the pitch circles of the developments).')
-    parser.add_argument('--tip-shortening', action=argparse.BooleanOptionalAction, default=None,
-                        help='Headless: shorten the tips of a profile-shifted external pair so the '
+    pair.add_argument('--tip-shortening', action=argparse.BooleanOptionalAction, default=None,
+                        help='shorten the tips of a profile-shifted external pair so the '
                              'clearance stays (d - a)*m (overrides config.json).')
-    parser.add_argument('--name',
-                        help='Headless: base name of the output files '
+    run.add_argument('--name',
+                        help='base name of the output files '
                              '(default: gear data + time stamp, which never '
                              'overwrites earlier files; files of a given name are replaced).')
-    parser.add_argument('--pin-diameter', type=float,
-                        help='Headless: pin/ball diameter [mm] for gear 1 (default: ideal pin).')
-    parser.add_argument('--pin-diameter-2', type=float,
-                        help='Headless: pin/ball diameter [mm] for gear 2 (default: ideal pin).')
+    measure.add_argument('--pin-diameter', type=float,
+                        help='pin/ball diameter [mm] for gear 1 (default: ideal pin).')
+    measure.add_argument('--pin-diameter-2', type=float,
+                        help='pin/ball diameter [mm] for gear 2 (default: ideal pin).')
+    return parser
 
+
+def main(argv: Optional[list[str]] = None) -> None:
+    """Parse command-line arguments and execute the requested mode."""
+
+    parser = build_parser()
     args = parser.parse_args(argv)
 
     given = option_checks.given_options(parser, args)

@@ -11,6 +11,7 @@ from scipy.optimize import minimize_scalar
 from fine_gear_profile_generator.core import spiral_bevel as sb
 from fine_gear_profile_generator.core.bevel import polar_azimuth, rot_z
 from fine_gear_profile_generator.core.bevel_blank import SpiralBevelPair
+from fine_gear_profile_generator.tests.helpers import for_cases, split_cases
 
 PAIR = SpiralBevelPair(teeth1=15, teeth2=41, module=4.0, face_width=25.0, spiral_angle_deg=35.0)
 # Left hand, other cutter radius, profile shift and thickness modification, shaft angle 80 deg.
@@ -746,39 +747,42 @@ class CommandLineTests(unittest.TestCase):
         self.assertNotEqual(stop.exception.code, 0)
 
 
+@split_cases
 class MeshTests(unittest.TestCase):
 
-    def test_conjugate_without_backlash(self):
+    PAIRS = {"uniform": PAIR, "other": OTHER, "tapered": TAPERED, "hobbed": HOBBED_OTHER}
+
+    @for_cases(*PAIRS)
+    def test_conjugate_without_backlash(self, case):
         # On spheres about the apex, at several rolls, both flanks of gear 1 touch gear 2
         # (some pair of teeth) and nowhere cut into it.
-        for pair in (PAIR, OTHER, TAPERED, HOBBED_OTHER):
-            g1, g2 = sb.SpiralBevelGear(pair, 1), sb.SpiralBevelGear(pair, 2)
-            for radius in _radii(pair):
-                s1, s2 = g1.section(radius), g2.section(radius)
-                for roll in np.linspace(-0.06, 0.06, 4):
-                    to_mesh = sb.gear_to_mesh(g1, roll)
-                    from_mesh = sb.gear_to_mesh(g2, roll).T
-                    for side in (s1.lower, s1.upper):
-                        with self.subTest(pair=(pair.hand, pair.depth, pair.cutting), R=radius, roll=roll,
-                                          side=g1.side(side.blade)):
-                            touches = []
-                            grid = np.linspace(*side.flank, 60)
-                            step = abs(grid[1] - grid[0])
-                            for k in range(-3, 4):
-                                gap = partial(_gap, s1, s2, to_mesh, from_mesh, side, k)
-                                values = [(gap(z), z) for z in grid]
-                                values = [(v, z) for v, z in values if v is not None]
-                                if not values:
-                                    continue
-                                self.assertGreater(min(values)[0], -1e-9)
-                                z0 = min(values)[1]
-                                best = minimize_scalar(
-                                    partial(_or_one, gap),
-                                    bounds=(max(z0 - step, min(side.flank)), min(z0 + step, max(side.flank))),
-                                    method='bounded', options={'xatol': 1e-12})
-                                self.assertGreater(best.fun, -1e-11)
-                                touches.append(best.fun)
-                            self.assertAlmostEqual(min(touches), 0.0, delta=1e-10)
+        pair = self.PAIRS[case]
+        g1, g2 = sb.SpiralBevelGear(pair, 1), sb.SpiralBevelGear(pair, 2)
+        for radius in _radii(pair):
+            s1, s2 = g1.section(radius), g2.section(radius)
+            for roll in np.linspace(-0.06, 0.06, 4):
+                to_mesh = sb.gear_to_mesh(g1, roll)
+                from_mesh = sb.gear_to_mesh(g2, roll).T
+                for side in (s1.lower, s1.upper):
+                    with self.subTest(R=radius, roll=roll, side=g1.side(side.blade)):
+                        touches = []
+                        grid = np.linspace(*side.flank, 60)
+                        step = abs(grid[1] - grid[0])
+                        for k in range(-3, 4):
+                            gap = partial(_gap, s1, s2, to_mesh, from_mesh, side, k)
+                            values = [(gap(z), z) for z in grid]
+                            values = [(v, z) for v, z in values if v is not None]
+                            if not values:
+                                continue
+                            self.assertGreater(min(values)[0], -1e-9)
+                            z0 = min(values)[1]
+                            best = minimize_scalar(
+                                partial(_or_one, gap),
+                                bounds=(max(z0 - step, min(side.flank)), min(z0 + step, max(side.flank))),
+                                method='bounded', options={'xatol': 1e-12})
+                            self.assertGreater(best.fun, -1e-11)
+                            touches.append(best.fun)
+                        self.assertAlmostEqual(min(touches), 0.0, delta=1e-10)
 
 
 def _flank_shift(reference, modified, radius, theta, name):
@@ -795,6 +799,7 @@ def _flank_shift(reference, modified, radius, theta, name):
     return shift if name == 'lower' else -shift
 
 
+@split_cases
 class LocalisationTests(unittest.TestCase):
     """Lengthwise crowning by a cutter radius mismatch (contact localisation)."""
 
@@ -953,40 +958,42 @@ class LocalisationTests(unittest.TestCase):
                                   fine_phis)
         self.assertLess(abs(fine - exact), 5e-7)
 
-    def test_contact_moves_off_the_ends(self):
+    @for_cases("mean", "toe", "heel")
+    def test_contact_moves_off_the_ends(self, case):
         # Crowned gear 1 with the exact gear 2: at the mean point the flanks still touch
         # (when the pitch point is in mesh); at toe and heel they keep clear at every roll.
         g1, g2 = self.gears[1][1], self.gears[2][0]
-        for radius, touching in ((PAIR.mean_cone_distance, True), (PAIR.outer_cone_distance - PAIR.face_width, False),
-                                 (PAIR.outer_cone_distance, False)):
-            s1, s2 = g1.section(radius), g2.section(radius)
-            for side in (s1.lower, s1.upper):
-                # The pitch point of the crowned crown flank (on the mean cone distance) is in
-                # mesh at its own roll; elsewhere a range of rolls.
-                pitch = (np.array([side.blade.radius]), np.zeros(1), np.array([-side.blade.n_flank[0]]),
-                         np.array([-side.blade.n_flank[1]]))
-                rolls = g1.contact_rolls(side.blade, pitch, radius) if touching else np.linspace(-0.06, 0.06, 7)
-                for roll in rolls:
-                    to_mesh, from_mesh = sb.gear_to_mesh(g1, roll), sb.gear_to_mesh(g2, roll).T
-                    gaps = []
-                    grid = np.linspace(*side.flank, 200)
-                    step = abs(grid[1] - grid[0])
-                    for k in range(-3, 4):
-                        gap = partial(_gap, s1, s2, to_mesh, from_mesh, side, k)
-                        values = [(v, z) for v, z in ((gap(z), z) for z in grid) if v is not None]
-                        if not values:
-                            continue
-                        z0 = min(values)[1]
-                        best = minimize_scalar(
-                            partial(_or_one, gap),
-                            bounds=(max(z0 - step, min(side.flank)), min(z0 + step, max(side.flank))),
-                            method='bounded', options={'xatol': 1e-12})
-                        gaps += [v for v, _ in values] + [best.fun]
-                    with self.subTest(R=radius, roll=roll, side=g1.side(side.blade)):
-                        if touching:
-                            self.assertAlmostEqual(min(gaps), 0.0, delta=1e-10)
-                        else:
-                            self.assertGreater(min(gaps), 1e-5)
+        radius = {"mean": PAIR.mean_cone_distance, "toe": PAIR.outer_cone_distance - PAIR.face_width,
+                  "heel": PAIR.outer_cone_distance}[case]
+        touching = case == "mean"
+        s1, s2 = g1.section(radius), g2.section(radius)
+        for side in (s1.lower, s1.upper):
+            # The pitch point of the crowned crown flank (on the mean cone distance) is in
+            # mesh at its own roll; elsewhere a range of rolls.
+            pitch = (np.array([side.blade.radius]), np.zeros(1), np.array([-side.blade.n_flank[0]]),
+                     np.array([-side.blade.n_flank[1]]))
+            rolls = g1.contact_rolls(side.blade, pitch, radius) if touching else np.linspace(-0.06, 0.06, 7)
+            for roll in rolls:
+                to_mesh, from_mesh = sb.gear_to_mesh(g1, roll), sb.gear_to_mesh(g2, roll).T
+                gaps = []
+                grid = np.linspace(*side.flank, 200)
+                step = abs(grid[1] - grid[0])
+                for k in range(-3, 4):
+                    gap = partial(_gap, s1, s2, to_mesh, from_mesh, side, k)
+                    values = [(v, z) for v, z in ((gap(z), z) for z in grid) if v is not None]
+                    if not values:
+                        continue
+                    z0 = min(values)[1]
+                    best = minimize_scalar(
+                        partial(_or_one, gap),
+                        bounds=(max(z0 - step, min(side.flank)), min(z0 + step, max(side.flank))),
+                        method='bounded', options={'xatol': 1e-12})
+                    gaps += [v for v, _ in values] + [best.fun]
+                with self.subTest(R=radius, roll=roll, side=g1.side(side.blade)):
+                    if touching:
+                        self.assertAlmostEqual(min(gaps), 0.0, delta=1e-10)
+                    else:
+                        self.assertGreater(min(gaps), 1e-5)
 
 
 def _or_one(f, z):

@@ -1,0 +1,18 @@
+{
+  "module_m": 2.0,
+  "teeth_number_z": 20,
+  "offset_factor_x": 0.0,
+  "pressure_angle_alpha": 20.0,
+  "addendum_factor_a": 1.0,
+  "dedendum_factor_d": 1.25,
+  "hob_edge_radius_c": 0.25,
+  "tooth_edge_radius_e": 0.1,
+  "helix_angle_beta": 15.0,
+  "helix_hand": "right",
+  "backlash_factor_b": 0.04,
+  "face_width": 20.0,
+  "bore_diameter": 12.0,
+  "rack": "on",
+  "rack_teeth": 30,
+  "rack_height": 20.0
+}

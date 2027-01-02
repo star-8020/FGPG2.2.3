@@ -37,7 +37,7 @@ from typing import List, Optional, Tuple
 
 import numpy as np
 
-from .bevel import polar_azimuth, rot_z
+from .bevel import cross, polar_azimuth, rot_z
 from .bevel_blank import SpiralBevelPair
 from .spiral_bevel import Blade, SpiralBevelGear
 
@@ -130,7 +130,7 @@ def _grid(pair: SpiralBevelPair, flank: Tuple[int, int, float], gears, samples: 
             continue
         z = np.linspace(lo, hi, n_z)
         points, normals = a_ref.on_sphere(a_ref.flank_meridian(z), radius)
-        v = np.cross(points, normals)
+        v = cross(points, normals)
         rolls[k] = np.arctan2(v[:, 0], v[:, 1])
         rolls[k] = (rolls[k] + a_ref.near + math.pi / 2) % math.pi - math.pi / 2 - a_ref.near
         ease[k] = _depth(a_mod, points) + _depth(b_mod, points @ to_second.T)

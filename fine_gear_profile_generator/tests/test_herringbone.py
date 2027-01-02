@@ -46,6 +46,7 @@ def _teeth(params, gear_type):
     return abs((params.driven if gear_type == 'driven' else params.driver).teeth)
 
 
+@split_cases
 class HerringboneTurnTests(unittest.TestCase):
 
     def test_symmetric_about_the_middle_plane(self):
@@ -113,12 +114,13 @@ class HerringboneTurnTests(unittest.TestCase):
             with self.subTest(params.herringbone_gap, z2=z2, offset=params.axial_offset):
                 np.testing.assert_allclose(t2[inside], -t1[inside] * z1 / z2, rtol=0, atol=1e-13)
 
-    def test_no_interference_through_a_mesh_cycle(self):
+    @for_cases("round", "unequal", "relief", "crowned")
+    def test_no_interference_through_a_mesh_cycle(self, case):
         # At depths across the rounded zone and its joins, the two sections in mesh
         # (turned as the solids are) do not overlap anywhere through one pitch of rotation,
         # and keep the gap of the pair at face I turned on to the same mesh position.
-        for params in (ROUND, UNEQUAL, RELIEF, CROWNED):
-            self._mesh_cycle(with_counts(params))  # follows the drawn points by chords
+        params = {"round": ROUND, "unequal": UNEQUAL, "relief": RELIEF, "crowned": CROWNED}[case]
+        self._mesh_cycle(with_counts(params))  # follows the drawn points by chords
 
     def _mesh_cycle(self, params):
         result = gear_core.generate_gear_pair(params)
