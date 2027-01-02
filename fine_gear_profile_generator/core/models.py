@@ -203,6 +203,25 @@ class FilletReport:
     internal_pair: bool = False
     # The work gear is the ring: its root and fillet lie on the outer side.
     ring: bool = False
+    # The centre distance the clearance is checked from: of a rack, pinion axis to datum line.
+    distance_name: str = "a_w"
+
+    def to_dict(self) -> Dict[str, object]:
+        """For the run record."""
+        return {
+            "fillet_radius_mm": self.fillet_radius,
+            "full_root_radius": self.full_root_radius,
+            "root_form_diameter_mm": self.form_diameter,
+            "sap_diameter_mm": self.sap_diameter,
+            "sap_diameter_at_min_centre_distance_mm": self.sap_diameter_min,
+            "form_over_dimension_mm": self.form_over_dimension,
+            "root_diameter_mm": self.root_diameter,
+            "nominal_root_diameter_mm": self.nominal_root_diameter,
+            "centre_distance_allowance_mm": self.allowance,
+            "tip_clearance_mm": self.tip_clearance,
+            "YF_YS": self.strength,
+            "YF_YS_rack_fillet": self.rack_strength,
+        }
 
     @property
     def form_over_dimension(self) -> float:
@@ -221,7 +240,7 @@ class FilletReport:
         out = [
             f"rho_f = {self.fillet_radius:.4f} mm ({self.fillet_radius / module:.3f} m, {kind})",
             f"d_Ff = {self.form_diameter:.4f} mm, d_Nf = {self.sap_diameter:.4f} mm "
-            f"({self.sap_diameter_min:.4f} mm at a_w {'+' if self.internal_pair else '-'} "
+            f"({self.sap_diameter_min:.4f} mm at {self.distance_name} {'+' if self.internal_pair else '-'} "
             f"{self.allowance:.4g} mm), "
             f"c_F = {self.form_over_dimension:.4f} mm",
         ]
@@ -966,7 +985,7 @@ class GearPairParameters:
     # fillet must clear the mating tooth with the pair this much closer.
     mating_allowance: float = option(
         0.05, key='mating_allowance', symbol='MATING_ALLOWANCE', flag='--mating-allowance', group='root',
-        section='mating', label="Mating Fillet \u0394a", unit="x m", strict=True, needs='mating_optimized', rack=False,
+        section='mating', label="Mating Fillet \u0394a", unit="x m", strict=True, needs='mating_optimized',
         limit='>= 0', name="Mating fillet allowance",
         help="centre distance allowance of the mating-optimised fillet (x m).")
     # Ball end mill radius (mm) the "mating_optimized" fillet has to fit, for hard
@@ -1061,23 +1080,23 @@ class GearPairParameters:
     # side of the middle plane (0 = a sharp apex).  Off by default.
     herringbone: bool = option(
         False, key='herringbone', symbol='HERRINGBONE', flag='--herringbone', group='herringbone',
-        section='herringbone', label="Herringbone (two helices of opposite hand)", write=bool, rack=False,
+        section='herringbone', label="Herringbone (two helices of opposite hand)", write=bool,
         help="herringbone (double helical) gears: two helices of opposite hand, symmetric about the middle "
              "plane; --face-width is the total width B.")
     herringbone_gap: float = option(
         0.0, key='herringbone_gap', symbol='HB_GAP', section='herringbone', label="Herringbone Gap",
-        unit="[mm] (0 = halves meet)", flag='--herringbone-gap', group='herringbone', needs='herringbone', rack=False,
+        unit="[mm] (0 = halves meet)", flag='--herringbone-gap', group='herringbone', needs='herringbone',
         limit='>= 0', name="Herringbone gap", help="width of the gap between the two helices [mm] (0 = they meet).")
     herringbone_round: float = option(
         0.0, key='herringbone_round', symbol='HB_ROUND', section='herringbone', label="Middle Rounding, L",
         unit="[mm] either side (gap 0; 0 = sharp)", flag='--herringbone-round', group='herringbone',
-        needs='herringbone', rack=False, limit='>= 0', name="Herringbone rounding",
+        needs='herringbone', limit='>= 0', name="Herringbone rounding",
         help="rounding of the middle zone [mm] either side of the middle plane, for halves that meet (0 = "
              "sharp apex).")
     herringbone_groove_depth: Optional[float] = option(
         None, key='herringbone_groove_depth', symbol='HB_GROOVE_DEPTH', section='herringbone', label="Gap Depth",
         unit="[mm] below root (blank = 0.25 m)", flag='--herringbone-groove-depth', group='herringbone',
-        needs='herringbone', rack=False, limit='>= 0', name="Herringbone groove depth",
+        needs='herringbone', limit='>= 0', name="Herringbone groove depth",
         hint="leave it blank for the default", help="depth of the gap below the root circle [mm] (default 0.25 m).")
     # Backlash at the middle of a herringbone pair without a gap: both flanks of both
     # gears are relieved by ``herringbone_relief`` mm (normal to the involute in the
@@ -1087,13 +1106,13 @@ class GearPairParameters:
     herringbone_relief: float = option(
         0.0, key='herringbone_relief', symbol='HB_RELIEF', section='herringbone', label="Middle Relief, C",
         unit="[mm] both flanks (gap 0; 0 = none)", flag='--herringbone-relief', group='herringbone',
-        needs='herringbone', rack=False, limit='>= 0', name="Herringbone middle relief",
+        needs='herringbone', limit='>= 0', name="Herringbone middle relief",
         help="backlash at the middle of halves that meet: relief [mm] of both flanks of both gears at the "
              "middle plane (0 = exact shape).")
     herringbone_relief_length: Optional[float] = option(
         None, key='herringbone_relief_length', symbol='HB_RELIEF_LENGTH', section='herringbone',
         label="Middle Relief Length", unit="[mm] either side (blank = L)", flag='--herringbone-relief-length',
-        group='herringbone', needs='herringbone', rack=False, limit='> 0', name="Herringbone relief length",
+        group='herringbone', needs='herringbone', limit='> 0', name="Herringbone relief length",
         hint="leave it blank to use the rounding",
         help="length [mm] of the middle relief either side of the middle plane (default: the rounding).")
     # Flank line modifications and twist of each flank (ISO 21771-1, 8.4, 8.5.3),
@@ -1420,6 +1439,9 @@ class GearPairParameters:
     # Set by helical.transverse_parameters(): the values above are the
     # transverse section's (spur-equivalent) values.  Not an input.
     transverse: bool = False
+    # Set by rack.make_rack_pair(): the rack tooth (rack_fit.RackTooth) that the mating-optimised root
+    # of gear 1 is fitted to, in place of gear 2.  Not an input.
+    mate_rack: Optional[object] = field(default=None, compare=False)
 
     def __post_init__(self) -> None:
         """Validate scalar configuration values (not inside :func:`unchecked_parameters`)."""

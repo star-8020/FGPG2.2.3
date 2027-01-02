@@ -747,7 +747,8 @@ class TestGearAppGui(unittest.TestCase):
         report = self.app.warning_var.get()
         self.assertIn('right hand (the pinion left hand)', report)
         self.assertIn('Not used by a rack and its pinion: profile modifications of gear 2', report)
-        self.assertIn('Not made for a rack: tool shapes', report)
+        self.assertIn('Tool (Gear 1): hob / rack', report)
+        self.assertIn('_gear1_*.dxf', self.app.status_var.get())
         self.assertIn('axis to datum line', self.app.vars['center_distance'].get())
         with open(os.path.join(self._tmp.name, base + '.json'), encoding='utf-8') as handle:
             record = json.load(handle)
@@ -760,10 +761,24 @@ class TestGearAppGui(unittest.TestCase):
         self.assertEqual(self.app.vars['rack'].get(), 'on')
         self.assertEqual(self.app.vars['rack_teeth'].get(), '6')
 
+    def test_rack_root_fitted_to_the_pinion(self):
+        allowance = self.app.input_widgets["mating_allowance"][1]
+        self.assertFalse(allowance.grid_info())
+        for key, value in {'rack': 'on', 'rack_teeth': '3', 'rack_fillet_method': 'mating_optimized',
+                           'mating_allowance': '0.04'}.items():
+            self.app.vars[key].set(value)
+        self.app._toggle_shaper_widgets()
+        self.assertTrue(allowance.grid_info())
+        self.app.run_calculation()
+        self.assertEqual(self.errors, [])
+        report = self.app.warning_var.get()
+        self.assertIn('Rack root       : mating-optimised', report)
+        self.assertIn('with the axis 0.04 mm nearer', report)
+
     def test_rack_input_errors(self):
         for values, text in (({'rack_teeth': '5', 'rack_length': '30'}, 'not both'), ({'rack_teeth': '2.5'}, 'whole'),
                              ({'bevel': 'on'}, 'choose one'),
-                             ({'root_fillet_method': 'mating_optimized'}, 'mating-optimised')):
+                             ({'rack_fillet_method': 'mating_optimized', 'backlash_factor_b': '0'}, 'jam')):
             with self.subTest(values=values):
                 self.app.vars['rack'].set('on')
                 before = {key: self.app.vars[key].get() for key in values}

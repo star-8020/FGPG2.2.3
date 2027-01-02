@@ -13,8 +13,8 @@ Part of the FGPG documentation; start with the [README](../README.md). The input
 | Tip chamfer on the same gear | yes | - | yes |
 | Helical | yes | yes | yes |
 | Herringbone (gap, sharp or rounded middle) | yes | yes | yes, on each helix |
-| Gear 1 with a rack | yes, rack or shaper fillet | yes, rack or shaper fillet | yes |
-| Rack | yes, [starts given as heights](rack.md#inputs) | yes | yes, but no grid and no triangular end relief |
+| Gear 1 with a rack | yes, every root fillet | yes, every root fillet | yes |
+| Rack, herringbone too | yes, [starts given as heights](rack.md#inputs), both roots | yes, both roots | yes, but no grid and no triangular end relief |
 
 The clause numbers are those of ISO 21771-1:2024. Gear 2 has its own values. All amounts add up (8.6).
 

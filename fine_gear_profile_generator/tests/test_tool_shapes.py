@@ -17,7 +17,7 @@ from matplotlib.path import Path
 from scipy.spatial import cKDTree
 
 from fine_gear_profile_generator import cad, main
-from fine_gear_profile_generator.core import gear_core, skiving, tool_shapes
+from fine_gear_profile_generator.core import gear_core, segmentation, skiving, tool_shapes
 from fine_gear_profile_generator.core.models import (GearPairParameters, GearSpec, SegmentationSettings,
                                                      ShaperCutterParameters, SkivingCutterParameters)
 from fine_gear_profile_generator.io import tool_exporter
@@ -300,6 +300,7 @@ class ExportedToolsCutTheDrawnGears(unittest.TestCase):
                 self.assertAlmostEqual(-depth.min(), tool.value("left_in_root_mm"), delta=3e-3)
 
 
+@split_cases
 class LargestBall(unittest.TestCase):
 
     def ball(self, **values):
@@ -332,6 +333,35 @@ class LargestBall(unittest.TestCase):
                 centre = np.append(point, 0.0) + factor * radius * n
                 deepest = max(deepest, factor * radius - np.linalg.norm(surface - centre, axis=1).min())
             self.assertEqual(deepest > 1e-5, cuts, (factor, deepest))
+
+    SPACES = {
+        "plain": {},
+        "tip_relief": {"tip_relief": 0.02, "tip_relief_diameter": 39.5},
+        "both_reliefs": {"tip_relief": 0.02, "tip_relief_diameter": 39.5,
+                         "root_relief": 0.01, "root_relief_diameter": 36.0},
+        "modified_ring": {"driven": GearSpec(-60, 0.0), **RING_MODS},
+    }
+
+    @for_cases(*SPACES)
+    def test_the_drawing_shows_the_exact_tooth_space(self, case):
+        """Also where a relief leaves a short flank of two points (issue #152: it was drawn as a chord)."""
+
+        params, result = pair(root_fillet_method="mating_optimized", **self.SPACES[case])
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        for tool, gear_type in zip(tool_shapes.pair_tools(params, result)[0], ("driver", "driven"), strict=True):
+            path = tool_exporter.write_dxf(tool, os.path.join(folder.name, gear_type + ".dxf"))
+            exact = np.vstack(segmentation.exact_curves(result.section, gear_type, 4000))
+            if tool.gear.internal:      # drawn with the ring tooth on +x
+                exact = turned(exact, -np.pi / tool.gear.teeth)
+            exact = segmentation._Exact.of_points(exact)
+            splines = [e for e in ezdxf.readfile(path).modelspace() if e.dxf.layer == "TOOTH_SPACE"]
+            # No spline runs over the corner where a relief starts: that takes hundreds of points.
+            self.assertLess(max(len(e.fit_points) for e in splines), 100)
+            drawn = np.vstack([[(p[0], p[1]) for p in e.construction_tool().approximate(300)] for e in splines])
+            either = np.minimum(exact.distance(drawn), exact.distance(drawn * [1.0, -1.0]))   # the one pitch or its image
+            self.assertLess(either.max(), 1.1e-4)
+            self.assertLess(np.abs(drawn[:, 1]).min(), 1e-9)    # both sides meet in the middle of the space
 
 
 class ToolChoice(unittest.TestCase):
@@ -477,6 +507,34 @@ class ToolSolids(unittest.TestCase):
                 half = np.vstack([c.sample(9)[:: 1 if c.kind != "spline" else 60] for c in tool.half_tooth])
                 points = np.column_stack([half, np.zeros(len(half))])
             self.assertLess(self.gap(shape, points), 1e-4, tool.kind)
+
+    RELIEFS = {
+        # Rake angle and helical cutter: the STEP file once held the body without its teeth.
+        "rake": (1, {"root_fillet_method": "shaper_trochoid", "shaper_cutter": ShaperCutterParameters(25),
+                     "driven": GearSpec(-60, 0.0), **HELICAL}, SkivingCutterParameters(25, 25.0, 8.0, 6.0, 0.1)),
+        # The corner at the tip of the edge disappears while the cutter is ground back (issue #140).
+        "corner_goes": (2, {"root_fillet_method": "shaper_trochoid", "shaper_cutter": ShaperCutterParameters(20),
+                            **HELICAL}, SkivingCutterParameters(20)),
+    }
+
+    @for_cases(*RELIEFS)
+    def test_relief_surfaces_follow_the_edge_of_the_reground_cutter(self, case):
+        """Also between the sections the solid is made of."""
+
+        number, values, given = self.RELIEFS[case]
+        params, result = pair(**values)
+        tool = [t for t in skiving.pair_cutters(params, result, given)[0] if t.gear.label == f"Gear {number}"][0]
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        from fine_gear_profile_generator.cad import tool_solid
+        shape = self.solid(tool_solid.write_step(tool, os.path.join(folder.name, "s.step")))
+        cutter = tool.cutter
+        pieces = skiving._with_corners(skiving._space_pieces(cutter.space), cutter.space.internal)
+        sections = skiving.relief_sections(cutter)[0]
+        for depth in 0.5 * (sections[:2] + sections[1:3]):
+            edge = skiving._edge(cutter, pieces, float(depth), cutter.merged)[0]
+            points = np.vstack([part.points[::40] for part in edge])
+            self.assertLess(self.gap(shape, cutter.in_body(points, float(depth))), 3e-4, depth)
 
 
 if __name__ == "__main__":

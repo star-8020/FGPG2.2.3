@@ -237,6 +237,7 @@ do not change. Limits:
   left) stops the run with a message.
 - With profile modifications or a tip chamfer on either gear the arc is tangent to the modified flank and
   clears the mate as modified ([Flank modifications on every tooth form](modifications.md)).
+- With a [rack](rack.md#roots-fitted-to-the-mate) in place of gear 2, the pinion's root and the rack's root can be fitted to each other.
 - The fillet clears this one mating gear. A gear that must run with other mates needs the
   check against each of them.
 

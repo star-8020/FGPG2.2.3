@@ -202,10 +202,11 @@ def _samples(count: int) -> int:
 
 def dxf_reading(points: np.ndarray, tangents=None) -> np.ndarray:
     """Points along the spline a CAD program draws through the DXF fit points
-    (with the end tangents written in the file, if any)."""
+    (with the end tangents written in the file, if any).  Two points with their end
+    tangents are a cubic curve too, two points alone a straight line."""
     from ezdxf.math import fit_points_to_cad_cv
 
-    if len(points) < 3:
+    if len(points) < (3 if tangents is None else 2):
         return points
     spline = fit_points_to_cad_cv([(float(x), float(y), 0.0) for x, y in points],
                                   tangents=None if tangents is None else
@@ -214,8 +215,9 @@ def dxf_reading(points: np.ndarray, tangents=None) -> np.ndarray:
 
 
 def step_reading(points: np.ndarray, start_tangent, end_tangent) -> np.ndarray:
-    """Points along the interpolating spline of the STEP model (chord length, exact end tangents)."""
-    if len(points) < 3:
+    """Points along the interpolating spline of the STEP model (chord length, exact end tangents);
+    through two points it is one cubic curve."""
+    if len(points) < 2:
         return points
     s = np.concatenate([[0.0], np.cumsum(np.hypot(*np.diff(points, axis=0).T))])
     spline = CubicSpline(s, points, bc_type=((1, np.asarray(start_tangent, dtype=float)),

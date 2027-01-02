@@ -61,7 +61,7 @@ class DefinitionTests(unittest.TestCase):
 
         defined = {one.owner or one.name_of_field for one in PAIR_OPTIONS}
         fields = {f.name for f in dataclasses.fields(GearPairParameters)}
-        self.assertEqual(fields - defined, {'transverse'})
+        self.assertEqual(fields - defined, {'transverse', 'mate_rack'})
         for name, cls in PARTS.items():
             self.assertEqual({one.name_of_field for one in PAIR_OPTIONS if one.owner == name},
                              {f.name for f in dataclasses.fields(cls)}, name)
@@ -163,7 +163,7 @@ class RoundTripTests(unittest.TestCase):
                           (SkivingCutterParameters, config_manager.skiving_parameters)):
             self.assertEqual(read({}), cls())
             for one in options_of(cls):
-                value = 7 if one.whole else 1.5 + (one.default or 0)
+                value = one.choices[-1] if one.choices else 7 if one.whole else 1.5 + (one.default or 0)
                 needed = {o.key: 0.01 for o in options_of(cls) if o.name_of_field == one.needs}
                 start = {o.key: 1.0 for o in options_of(cls) if o.needs == one.name_of_field}
                 self.assertEqual(one.value_in(read({one.key: str(value), **needed, **start})), value, one.key)

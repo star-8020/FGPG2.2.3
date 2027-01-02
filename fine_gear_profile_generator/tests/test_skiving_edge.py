@@ -136,6 +136,7 @@ class TheEdgeIsTheLargestSoundOne(unittest.TestCase):
 
     RING = {"root_fillet_method": "shaper_trochoid", "shaper_cutter": ShaperCutterParameters(25),
             "driven": GearSpec(-60, 0.0)}
+    SHAPER = {"root_fillet_method": "shaper_trochoid", "shaper_cutter": ShaperCutterParameters(20)}
     CASES = {
         # The gear of issue #141: another program's edge was trimmed back up to 2 um too far near its tip.
         "issue_141": ({"backlash_factor": 0.0, **HELICAL}, None),
@@ -144,6 +145,11 @@ class TheEdgeIsTheLargestSoundOne(unittest.TestCase):
         "chamfer": ({"tip_chamfer_height": 0.2, "hob_protuberance": 0.1}, None),
         "helical_ring_rake": ({**RING, **HELICAL}, SkivingCutterParameters(25, 25.0, 8.0, 6.0, 0.1)),
         "modified_ring": ({**RING, **RING_MODS, "driven_tip_chamfer_height": 0.2}, None),
+        # The corner at the tip of the edge is just about to disappear: the edge of one gear swung there
+        # by 5 to 11 um (found with issue #140).
+        "corner_goes_spur": (SHAPER, SkivingCutterParameters(20, profile_shift=0.03)),
+        "corner_goes_helical": ({**SHAPER, **HELICAL}, SkivingCutterParameters(20, profile_shift=-0.09)),
+        "corner_goes_ring": (RING, SkivingCutterParameters(20, profile_shift=-0.03)),
     }
 
     def cutters(self, case):

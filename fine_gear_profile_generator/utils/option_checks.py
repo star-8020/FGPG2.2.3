@@ -36,7 +36,7 @@ BEVEL_ONLY = tuple(one.dest for one in BEVEL_OPTIONS if one.flag)
 RACK_OPTIONS = options_of(RackParameters)
 RACK_ONLY = tuple(one.dest for one in RACK_OPTIONS)
 NOT_FOR_RACK = (*(one.dest for one in PAIR_OPTIONS if one.rack is not True),
-                'pin_diameter_2', 'dxf_sections', 'tool_shapes')
+                'pin_diameter_2', 'dxf_sections')
 
 # The same of a planetary set (``--planetary``) and of a cycloidal reducer (``--cycloid``).
 PLANETARY_OPTIONS = options_of(PlanetaryParameters)
@@ -151,7 +151,7 @@ def conditions(params: GearPairParameters, rack: bool = False, ring_method: Opti
 
     Every input is there by its field (met when its value is not 0 or off), and the
     conditions that take more than one input.  ``ring_method``: the fillet method of the ring of a
-    planetary set.
+    planetary set, or of the rack.
     """
 
     methods = (params.fillet_method_for('driver'), params.fillet_method_for('driven'), ring_method)
@@ -162,7 +162,7 @@ def conditions(params: GearPairParameters, rack: bool = False, ring_method: Opti
     return {
         **{one.name_of_field: (one.value_in(params), one.flag) for one in PAIR_OPTIONS if not one.owner},
         'shaper_trochoid': ('shaper_trochoid' in methods, "--fillet-method shaper_trochoid"),
-        'mating_optimized': (mating, "--fillet-method mating_optimized"),
+        'mating_optimized': (mating, "--fillet-method mating_optimized" + (" or --rack-fillet-method mating_optimized" if rack else "")),
         'end_mill': (mating and params.mating_tool_radius > 0, "--fillet-method mating_optimized and --tool-radius"),
         'chamfer': (any(chamfers), "--tip-chamfer"),
         'chamfer2': (chamfers[1], "--tip-chamfer-2" if ring and not rack else "--tip-chamfer or --tip-chamfer-2"),

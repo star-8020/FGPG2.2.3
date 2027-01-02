@@ -110,6 +110,28 @@ class FitGear:
         points = np.vstack([flank, tip]) if len(tip) else flank
         return points if self.internal else _reflect(points, self.teeth)
 
+    def motion_about(self, work: "FitGear", a: float) -> "_Motion":
+        """How this gear moves as the mate of ``work`` at the centre distance ``a``."""
+
+        return _Motion(work, self, a)
+
+    def nearest(self, work: "FitGear") -> float:
+        """The centre distance that leaves no mesh with the external gear ``work``."""
+
+        return work.base_radius + self.base_radius
+
+    def start_of_contact(self, work: "FitGear", a: float) -> Tuple[float, float]:
+        """Radius of the start of active profile ``d_Nf / 2`` of ``work`` in mesh with this gear at the
+        centre distance ``a``, and the roll length there."""
+
+        rb1, rb2, tip = work.base_radius, self.base_radius, self.tip_form_radius
+        if work.internal:
+            return _ring_sap(rb2, rb1, tip, a)
+        if self.internal:
+            return _pinion_sap(rb1, rb2, tip, a)
+        roll = a * np.sin(np.arccos((rb1 + rb2) / a)) - np.sqrt(max(tip ** 2 - rb2 ** 2, 0.0))
+        return float(np.hypot(rb1, max(roll, 0.0))), float(roll)
+
 
 class _Motion:
     """The mating tooth in the frame of the work gear over the mesh."""
@@ -124,8 +146,12 @@ class _Motion:
         """Complex positions (``len(phi) x len(points)``) of points of the mating tooth."""
 
         q = points[:, 0] + 1j * points[:, 1]
-        turn = np.exp(1j * (self.offset + theta + self.ratio * phi))[:, None]
-        return (turn * q[None, :] + self.centre) * np.exp(-1j * phi)[:, None]
+        return self.at(q[None, :], np.asarray(phi)[:, None], np.broadcast_to(theta, np.shape(phi))[:, None])
+
+    def at(self, q: np.ndarray, phi: np.ndarray, theta: np.ndarray) -> np.ndarray:
+        """The same for complex points ``q`` at their own ``phi`` and ``theta``."""
+
+        return (q * np.exp(1j * (self.offset + theta + self.ratio * phi)) + self.centre) * np.exp(-1j * phi)
 
 
 class _Fit:
@@ -133,12 +159,12 @@ class _Fit:
 
     def __init__(self, work: FitGear, mate: FitGear, work_roll: float, mate_roll: float, a: float):
         self.work, self.mate, self.a = work, mate, float(a)
-        self.motion = _Motion(work, mate, a)
+        self.motion = mate.motion_about(work, a)
         self.relief, self.mate_relief = work.relief_at(work_roll), mate.relief_at(mate_roll)
         half = mate.tooth(mate_roll)
         # The side of the mating tooth that faces flank 1 (+y); the whole tooth.
         side = np.array([1.0, -1.0]) if self.motion.external else np.array([1.0, 1.0])
-        self.facing, self.away = half * side, half * -side
+        self.facing, self.away = half * side, half * side * np.array([1.0, -1.0])
         self.pitch = 2 * np.pi / work.teeth
         # Roll lengths of the flank, up to the root circle of a ring, the base circle of an external gear.
         root = np.sqrt(max(work.root_radius ** 2 - work.base_radius ** 2, 0.0)) if work.internal else 0.0
@@ -286,8 +312,7 @@ class _Fit:
         phi = self._near_phi[top][:, None] + np.linspace(-1, 1, 33)[None, :] * self._near_step
         q = self._near_points[self._near_point[top]]
         q = (q[:, 0] + 1j * q[:, 1])[:, None]
-        turn = self.motion.offset + self.theta(phi) + self.motion.ratio * phi
-        z = ((q * np.exp(1j * turn) + self.motion.centre) * np.exp(-1j * phi)).ravel()
+        z = self.motion.at(q, phi, self.theta(phi)).ravel()
         index = arc.past(z, worst)
         return -worst, -max(worst, float(arc.depth(z[index]).max()) if index.size else worst)
 
@@ -361,23 +386,13 @@ def fit_fillet(work: FitGear, mate: FitGear, work_roll: float, mate_roll: float,
         raise ValueError("The centre distance allowance must not be negative.")
     a_w = float(centre_distance)
     external = not (work.internal or mate.internal)
-    rb1, rb2 = work.base_radius, mate.base_radius
+    rb1 = work.base_radius
     tight = "a_w - allowance" if external else "a_w + allowance"
     a = a_w - allowance if external else a_w + allowance
-    if external and a <= rb1 + rb2:
+    if external and a <= mate.nearest(work):
         raise ValueError("The centre distance allowance is larger than the centre distance permits.")
-    if external:
-        def sap(at):
-            roll = at * np.sin(np.arccos((rb1 + rb2) / at)) - np.sqrt(max(mate.tip_form_radius ** 2 - rb2 ** 2, 0.0))
-            return float(np.hypot(rb1, max(roll, 0.0))), float(roll)
-    elif mate.internal:
-        def sap(at):
-            return _pinion_sap(rb1, rb2, mate.tip_form_radius, at)
-    else:
-        def sap(at):
-            return _ring_sap(rb2, rb1, mate.tip_form_radius, at)
-    sap_radius, _ = sap(a_w)
-    sap_min, roll_min = sap(a)
+    sap_radius, _ = mate.start_of_contact(work, a_w)
+    sap_min, roll_min = mate.start_of_contact(work, a)
     if work.internal:
         if sap_min >= work.root_radius:
             raise FilletNotFound(f"the pinion tip reaches the ring root circle at {tight}")

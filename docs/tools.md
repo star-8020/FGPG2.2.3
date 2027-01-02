@@ -16,6 +16,9 @@ python -m fine_gear_profile_generator.main --headless --tool-shapes --module 2 -
 | `<name>_gearN_skiving.dxf` / `.step` | power skiving cutter | every gear |
 | `<name>_tools.txt` | the main dimensions and notes of all of them | |
 
+With a rack in place of gear 2 (`--rack`) these are the tools of the pinion; the form cutter of the rack is the normal
+section in `<name>_rack.dxf` ([Rack and pinion](rack.md)).
+
 The same dimensions are in the report of the run and, under `results.cutting_tools`, in `<name>.json`. To get
 the other tool for a gear, choose the root fillet method that it makes: a shaper cutter cannot cut a hob's
 root, nor the other way round.
@@ -87,8 +90,8 @@ Definitions. Several are in use in the literature; these are FGPG's choices:
 The DXF holds the edge of the new cutter in its rake face, true size (`u` across, `v` outwards from the
 reference cylinder, seen on the rake face), and to the right all edges seen along the cutter's axis. The STEP file
 is the cutter with its step-ground rake faces and relief surfaces on a plain body (axis z, rake faces towards
-+z). The relief surfaces run exactly through the edges of five stages of regrinding; between them they stay within about
-0.3 µm, and within 4 µm where the corner at the tip of the edge disappears on the way.
++z). The relief surfaces run through the edges of five stages of regrinding, and of nine or seventeen where the corner at the
+tip of the edge disappears on the way; between them they stay within about 0.3 µm.
 
 What the report checks:
 

@@ -4,8 +4,8 @@ The rack's teeth are the basic rack tooth in the normal section moved along the 
 line, so its faces are exact planes and cylinders (the fillets and tip rounds).  A spur rack is
 one prism; a helical one is the prism along its teeth, longer and wider than the rack, cut square
 by the block of the rack.  A profile crowning makes the flank a parabola, in the solid too.  With flank
-line modifications the teeth are lofted through transverse sections, as those of a gear
-(:mod:`.solid`), and cut by the block.  Lengths in mm; frames as in :mod:`..core.rack`.
+line modifications, and on a herringbone rack, the teeth are lofted through transverse sections, as
+those of a gear (:mod:`.solid`), and cut by the block.  Lengths in mm; frames as in :mod:`..core.rack`.
 """
 
 from __future__ import annotations
@@ -20,7 +20,7 @@ from . import require
 
 require()
 
-from OCP.BRepAlgoAPI import BRepAlgoAPI_Common  # noqa: E402
+from OCP.BRepAlgoAPI import BRepAlgoAPI_Common, BRepAlgoAPI_Cut  # noqa: E402
 from OCP.BRepBuilderAPI import (BRepBuilderAPI_MakeEdge, BRepBuilderAPI_MakeFace,  # noqa: E402
                                 BRepBuilderAPI_MakeWire)
 from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox, BRepPrimAPI_MakePrism  # noqa: E402
@@ -34,8 +34,7 @@ from OCP.TopExp import TopExp_Explorer  # noqa: E402
 from OCP.TopoDS import TopoDS, TopoDS_Shape  # noqa: E402
 
 from ..core import model3d  # noqa: E402
-from ..core.models import GearPairAnalysis, GearPairResult  # noqa: E402
-from ..core.rack import RackPair  # noqa: E402
+from ..core.rack import RackPair, groove_depth  # noqa: E402
 from ..core.tool_curves import ToolCurve  # noqa: E402
 from . import accuracy, solid as gear_solid  # noqa: E402
 
@@ -109,14 +108,16 @@ def _lofted(pair: RackPair) -> TopoDS_Shape:
 
     width, back = pair.face_width, -pair.pitch_line_height - pair.module
     low, high = pair.first_end - pair.module, pair.first_end + pair.length + pair.module
-    shifts = sorted((0.0, pair.lean * width))
-    first = int(np.floor((low + shifts[0]) / pair.pitch)) - 1
-    last = int(np.ceil((high + shifts[1]) / pair.pitch)) + 1
+    edges = sorted({0.0, *model3d.modification_breaks(pair.params, "driven"),
+                    *model3d.herringbone_breaks(pair.params, "driven"), width})
+    shifts = [-pair.side_step(depth) for depth in edges]
+    first = int(np.floor((low + min(shifts)) / pair.pitch)) - 1
+    last = int(np.ceil((high + max(shifts)) / pair.pitch)) + 1
     stretch = 1.0 / float(np.cos(pair.beta))
 
     def wire(depth):
         curves = pair.teeth_at(depth, first, last)
-        shift = -pair.lean * depth
+        shift = pair.side_step(depth)
 
         def place(x, y):
             return gp_Pnt(float(x * stretch + shift), float(y), float(-depth))
@@ -131,16 +132,21 @@ def _lofted(pair: RackPair) -> TopoDS_Shape:
             raise ValueError("The outline of the rack does not join.")
         return builder.Wire()
 
-    edges = [0.0, *model3d.modification_breaks(pair.params, "driven"), width]
+    middle, rounding = 0.5 * width, float(pair.params.herringbone_round) if pair.params.herringbone else 0.0
     faces = [BRepBuilderAPI_MakeFace(wire(depth), True).Face() for depth in (0.0, width)]
-    for start, end in pairwise(edges):
-        faces.append(gear_solid._side_faces([wire(float(depth)) for depth in
-                                             np.linspace(start, end, gear_solid.MIN_SECTIONS)], "the rack"))
+    pieces = [np.linspace(start, end, gear_solid.ROUND_SECTIONS if max(abs(start - middle), abs(end - middle))
+                          < rounding + 1e-12 else gear_solid.MIN_SECTIONS) for start, end in pairwise(edges)]
+    if rounding:     # no seam in the middle plane
+        k = next(i for i, piece in enumerate(pieces) if abs(piece[-1] - middle) < 1e-9)
+        pieces[k:k + 2] = [np.concatenate([pieces[k], pieces[k + 1][1:]])]
+    for piece in pieces:
+        faces.append(gear_solid._side_faces([wire(float(depth)) for depth in piece], "the rack"))
     return gear_solid._sewn_solid(faces, "the rack")
 
 
 def rack_solid(pair: RackPair) -> TopoDS_Shape:
-    """The rack in its own frame: datum line on x, teeth to +y, face I at ``z = 0``, the body to -z.
+    """The rack in its own frame: datum line on x, teeth to +y, face I at ``z = 0``, the body to -z; the
+    middle plane of a herringbone rack at ``z = 0``, as of a herringbone gear.
 
     Raises:
         ValueError: Without a face width, or when the solid cannot be built.
@@ -153,6 +159,8 @@ def rack_solid(pair: RackPair) -> TopoDS_Shape:
         return _prism_of(pair.outline(), back, np.array([0.0, 0.0, -1.0]), np.array([1.0, 0.0, 0.0]), 0.0, width)
     low, high = pair.first_end, pair.first_end + pair.length
     margin = pair.module
+    if pair.params.herringbone:
+        return gear_solid._moved(_grooved(pair, _cut(pair, _lofted(pair))), z=0.5 * width)
     if pair.lead_modified:
         return _cut(pair, _lofted(pair))
     lean = np.arctan(pair.lean)                          # signed helix angle about +y
@@ -167,6 +175,24 @@ def rack_solid(pair: RackPair) -> TopoDS_Shape:
     return _cut(pair, prism)
 
 
+def _grooved(pair: RackPair, rack: TopoDS_Shape) -> TopoDS_Shape:
+    """``rack`` with the gap of a herringbone one: a slot across all teeth, flat at its bottom."""
+
+    gap, width = float(pair.params.herringbone_gap), pair.face_width
+    if not gap > 0:
+        return rack
+    bottom = -pair.dedendum - groove_depth(pair)
+    if not bottom > -pair.pitch_line_height:
+        raise ValueError("The herringbone gap goes through the back of the rack: make the rack higher.")
+    slot = BRepPrimAPI_MakeBox(
+        gp_Pnt(pair.first_end - pair.module, bottom, -0.5 * (width + gap)),
+        gp_Pnt(pair.first_end + pair.length + pair.module, pair.addendum + pair.module, -0.5 * (width - gap))).Shape()
+    cut = BRepAlgoAPI_Cut(rack, slot)
+    if not cut.IsDone():
+        raise ValueError("The gap of the herringbone rack could not be cut.")
+    return _single(cut.Shape())
+
+
 def _cut(pair: RackPair, teeth: TopoDS_Shape) -> TopoDS_Shape:
     """The part of ``teeth`` within the block of the rack."""
 
@@ -176,7 +202,13 @@ def _cut(pair: RackPair, teeth: TopoDS_Shape) -> TopoDS_Shape:
     common = BRepAlgoAPI_Common(teeth, block)
     if not common.IsDone():
         raise ValueError("The rack could not be cut to its length.")
-    explorer, solids = TopExp_Explorer(common.Shape(), TopAbs_SOLID), []
+    return _single(common.Shape())
+
+
+def _single(shape: TopoDS_Shape) -> TopoDS_Shape:
+    """The one solid of ``shape``."""
+
+    explorer, solids = TopExp_Explorer(shape, TopAbs_SOLID), []
     while explorer.More():
         solids.append(TopoDS.Solid_s(explorer.Current()))
         explorer.Next()
@@ -185,17 +217,10 @@ def _cut(pair: RackPair, teeth: TopoDS_Shape) -> TopoDS_Shape:
     return solids[0]
 
 
-def _as_result(pair: RackPair) -> GearPairResult:
-    """The pinion as gear 1 of a result, for the gear solids."""
-
-    return GearPairResult(analysis=GearPairAnalysis(contact_ratio=0.0, center_distance=0.0),
-                          gear1=pair.pinion, gear2=pair.pinion, section=pair.section)
-
-
 def placed_rack(pair: RackPair, rack: TopoDS_Shape) -> TopoDS_Shape:
-    """The rack in mesh: below the pinion, its face I at ``z = -axial_offset``."""
+    """The rack in mesh: below the pinion, its face I at ``z = -axial_offset`` (herringbone: both middle planes at 0)."""
 
-    (x, y), z = pair.mesh_place(), -float(pair.params.axial_offset)
+    (x, y), z = pair.mesh_place(), 0.0 if pair.params.herringbone else -float(pair.params.axial_offset)
     return gear_solid._moved(rack, 0.0, z, (x, y))
 
 
@@ -212,7 +237,7 @@ def write_steps(pair: RackPair, output_dir: str, base_name: str, tolerance: floa
     A ``tolerance`` (mm) makes the pinion lighter, as for a gear pair; the rack is exact in any case.
     """
 
-    result = _as_result(pair)
+    result = pair.as_result()
     gear_solid.check_inputs(pair.params, "driver")
     detail = gear_solid.FULL_DETAIL
     if tolerance > 0:

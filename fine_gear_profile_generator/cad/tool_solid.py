@@ -23,6 +23,7 @@ require()
 from OCP.BRepAlgoAPI import BRepAlgoAPI_Common, BRepAlgoAPI_Fuse  # noqa: E402
 from OCP.BRepBuilderAPI import (BRepBuilderAPI_MakeEdge, BRepBuilderAPI_MakeFace,  # noqa: E402
                                 BRepBuilderAPI_MakeWire, BRepBuilderAPI_Transform)
+from OCP.BRepCheck import BRepCheck_Analyzer  # noqa: E402
 from OCP.BRepOffsetAPI import BRepOffsetAPI_ThruSections  # noqa: E402
 from OCP.BRepPrimAPI import (BRepPrimAPI_MakeCylinder, BRepPrimAPI_MakePrism,  # noqa: E402
                              BRepPrimAPI_MakeRevol)
@@ -30,10 +31,12 @@ from OCP.GeomAPI import GeomAPI_Interpolate  # noqa: E402
 from OCP.GC import GC_MakeArcOfCircle  # noqa: E402
 from OCP.gp import gp_Ax1, gp_Ax2, gp_Circ, gp_Dir, gp_Pnt, gp_Trsf, gp_Vec  # noqa: E402
 from OCP.TColgp import TColgp_HArray1OfPnt  # noqa: E402
+from OCP.TopAbs import TopAbs_SOLID  # noqa: E402
+from OCP.TopExp import TopExp_Explorer  # noqa: E402
 from OCP.TopoDS import TopoDS_Edge, TopoDS_Shape, TopoDS_Wire  # noqa: E402
 from OCP.TopTools import TopTools_ListOfShape  # noqa: E402
 
-from ..core import tool_curves, tool_shapes  # noqa: E402
+from ..core import skiving, tool_curves, tool_shapes  # noqa: E402
 from ..core.tool_shapes import ToolShape  # noqa: E402
 from . import solid as gear_solid  # noqa: E402
 
@@ -170,10 +173,13 @@ def _skiving(tool: ToolShape) -> TopoDS_Shape:
     if body <= 0.5 * m:
         raise ValueError(f"{space.label}: no body is left below the teeth of the skiving cutter.")
     sections, feet = [], []
-    counts = [_count_for([edge[k].points for edge in cutter.edges]) if len(cutter.edges[0][k].points) > 3 else 2
-              for k in range(len(cutter.edges[0]))]
-    axis_point = np.array([0.0, 0.0, -cutter.reference_radius * np.tan(np.deg2rad(cutter.given.rake_angle_deg))])
-    for depth, edge in zip(cutter.depths, cutter.edges, strict=True):
+    depths, cutting = skiving.relief_sections(cutter)
+    counts = [_count_for([edge[k].points for edge in cutting]) if len(cutting[0][k].points) > 3 else 2
+              for k in range(len(cutting[0]))]
+    # Where the plane of the rake face cuts the axis.
+    axis_point = np.array([0.0, 0.0, -cutter.reference_radius * np.tan(np.deg2rad(cutter.given.rake_angle_deg))
+                           / np.cos(cutter.helix_angle)])
+    for depth, edge in zip(depths, cutting, strict=True):
         curves = [_thinned(part.points, count) for part, count in zip(edge, counts, strict=True)]
         first, last = curves[0][0], curves[-1][-1]
         # Down to inside the body, in the plane of the rake face towards the cutter's axis.
@@ -187,6 +193,7 @@ def _skiving(tool: ToolShape) -> TopoDS_Shape:
         sections.append(_wire(edges))
     loft = BRepOffsetAPI_ThruSections(True, False)
     loft.CheckCompatibility(False)
+    loft.SetMaxDegree(3)    # the kernel's default of 8 swings between the first two and the last two sections
     for wire in sections:
         loft.AddWire(wire)
     loft.Build()
@@ -197,6 +204,8 @@ def _skiving(tool: ToolShape) -> TopoDS_Shape:
     wide = 1.5 * float(tool.value("outside_diameter_mm"))
     room_above = BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(0, 0, bottom), gp_Dir(0, 0, 1)), wide, wide).Shape()
     tooth = BRepAlgoAPI_Common(loft.Shape(), room_above).Shape()
+    if not TopExp_Explorer(tooth, TopAbs_SOLID).More() or not BRepCheck_Analyzer(loft.Shape()).IsValid():
+        raise ValueError(f"{space.label}: the teeth of the skiving cutter are no sound solid.")
     hub = BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(0, 0, bottom), gp_Dir(0, 0, 1)), body, thick).Shape()
     arguments, tools = TopTools_ListOfShape(), TopTools_ListOfShape()
     arguments.Append(hub)
