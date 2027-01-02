@@ -13,9 +13,10 @@ import tempfile
 import unittest
 
 import numpy as np
+from scipy.interpolate import CubicSpline
 
-from fine_gear_profile_generator.core import tool_shapes
-from fine_gear_profile_generator.core.models import GearSpec, ShaperCutterParameters, SkivingCutterParameters
+from fine_gear_profile_generator.core.models import (GearSpec, ShaperCutterParameters, SkivingCutterParameters,
+                                                     Spline)
 from fine_gear_profile_generator.io import tool_exporter
 from fine_gear_profile_generator.tests.helpers import for_cases, split_cases
 from fine_gear_profile_generator.tests.test_tool_shapes import (HELICAL, RING_MODS, SHAPE, Region, joined, pair,
@@ -32,13 +33,35 @@ def drawn_edge(path, tool):
     return joined(parts, (-1e3, 0))
 
 
+def drawn_side(gear, count=200):
+    """One side (+y) of the drawn tooth space from its middle to the tip round: each curve of the drawn
+    tooth as the DXF and STEP files hold it, a spline as the cubic through its points with its end tangents."""
+
+    parts = []
+    for seg in gear.profile.segments:
+        if seg.role not in ("bottom_land", "root_fillet", "flank", "tip_chamfer"):
+            continue
+        points = np.asarray(seg.points(count), dtype=float)
+        if isinstance(seg.curve, Spline):
+            s = np.concatenate([[0.0], np.cumsum(np.hypot(*np.diff(points, axis=0).T))])
+            points = CubicSpline(s, points, bc_type=((1, np.asarray(seg.start_tangent, dtype=float)),
+                                                     (1, np.asarray(seg.end_tangent, dtype=float))))(
+                np.linspace(0.0, s[-1], count))
+        if gear.internal:    # drawn about the middle of a ring tooth: about the middle of a space
+            points = turned(points, np.pi / gear.teeth)
+        points = points[points[:, 1] >= -1e-12]
+        angle = np.arctan2(points[:, 1], points[:, 0])
+        points = points[angle <= np.pi / gear.teeth + 1e-12]
+        if len(points) > 1:
+            parts.append(points if points[0, 1] < points[-1, 1] else points[::-1])
+    return np.vstack(sorted(parts, key=lambda part: part[0, 1]))
+
+
 class DrawnSpace:
     """The drawn tooth space, without the tip round (which no cutter makes), closed outside the gear."""
 
     def __init__(self, gear):
-        points, roles = tool_shapes.space_side(gear, 200)
-        roles = np.array(roles)
-        points = points[np.isin(roles, ("bottom_land", "root_fillet", "flank", "tip_chamfer"))]
+        points = drawn_side(gear)
         self.way = -1.0 if gear.internal else 1.0
         self.end = float(np.max(self.way * np.hypot(*points.T)))
         # The outline runs on straight to the gear's outside.
