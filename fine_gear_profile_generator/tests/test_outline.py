@@ -146,13 +146,13 @@ class PitchChainTests(unittest.TestCase):
         self.assertFalse(flags["tip_chamfer"])
         flags, right = self._flags("sharp tip edge")
         self.assertFalse(flags["top_land"])
-        # A root relief starts with a corner in the flank and at the fillet.
+        # A relief starts with a corner in the flank; the fillet is tangent to the modified flank.
         _, right = self._flags("tip and root relief")
         flanks = [s for s in right if s.role == "flank"]
         self.assertEqual(len(flanks), 3)
-        self.assertEqual([s.smooth for s in flanks], [False, False, False])
+        self.assertEqual([s.smooth for s in flanks], [True, False, False])
         _, right = self._flags("slope and crowning")
-        self.assertFalse([s for s in right if s.role == "flank"][0].smooth)
+        self.assertTrue([s for s in right if s.role == "flank"][0].smooth)
 
 
 class GearOutlineTests(unittest.TestCase):

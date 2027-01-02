@@ -15,7 +15,7 @@ from typing import Callable, List, Optional, Tuple
 
 import numpy as np
 
-from . import model3d, tooth_setup
+from . import fillet_join, model3d, tooth_setup
 from .models import GearPairParameters, GearPairResult, StructuredToothProfile
 
 # How far (x m) a part of a flank is carried on past its ends, for the crossing with the next.
@@ -127,7 +127,8 @@ class GearSpace:
                                          (relief.root_start, relief.root_amount))
                           if c > 0 and low < r < high), reverse=self.internal)
         farther = min if self.internal else max
-        bounds = [relief.root_end, *corners, farther(tip_roll, relief.tip_end)]
+        root_end = relief.root_end if self.joint is None else self.joint.rho
+        bounds = [root_end, *corners, farther(tip_roll, relief.tip_end)]
         parts = []
         for lo, hi in zip(bounds[:-1], bounds[1:], strict=True):
             middle = 0.5 * (lo + (max(hi, relief.tip_end) if self.internal else min(hi, relief.tip_end)))
@@ -152,10 +153,40 @@ class GearSpace:
                                       - np.cos(a)[:, None] * np.column_stack([-e_r[:, 1], e_r[:, 0]]))
 
     @property
+    def joint(self) -> Optional[fillet_join.FilletJoint]:
+        """How the generated fillet meets a flank modified at ``d_Ff``, or ``None``."""
+
+        return self.profile.fillet_joint
+
+    def joint_points(self, count: int) -> Tuple[np.ndarray, np.ndarray]:
+        """Points of the +y side cut by the tool between its round and its curved flank
+        (:meth:`.fillet_join.FilletJoint.tool_flank`), and unit normals into the space."""
+
+        return self._into_space(*self.joint.tool_flank(count))
+
+    def fillet_contact(self, u: float) -> Tuple[np.ndarray, np.ndarray]:
+        """The point of the joint's fillet curve at its parameter ``u`` (one row) and its normal into the space."""
+
+        return self._into_space(*self.joint.contact(u))
+
+    def _into_space(self, points: np.ndarray, normals: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
+        """Points as drawn with normals into the tooth, in this frame with normals into the space."""
+
+        if not self.internal:
+            return points, -normals
+        # Drawn with the ring tooth on +x: turn its space there, seen from the other side.
+        a = np.pi / self.teeth
+        flip = np.array([[np.cos(a), np.sin(a)], [np.sin(a), -np.cos(a)]])
+        return points @ flip, normals @ flip
+
+    @property
     def root_turn(self) -> float:
-        """Turn (rad) of the root fillet into the tooth, with the modification at ``d_Ff``."""
+        """Turn (rad) of the root fillet into the tooth, which brings it to the modified flank."""
 
         relief = self.profile.flank_modification
+        joint = self.joint
+        if joint is not None:
+            return float(joint.turn * relief.direction)
         return 0.0 if relief is None else float(relief.amount(relief.root_end)) / self.base_radius
 
 

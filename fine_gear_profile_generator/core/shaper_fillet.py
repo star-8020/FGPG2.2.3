@@ -35,6 +35,7 @@ from typing import Optional
 import numpy as np
 from scipy.optimize import brentq
 
+from .fillet_join import RoundEnvelope
 from .gear_math import involute as _inv, inverse_involute, rotation_matrix as _rot
 
 _J = np.array([[0.0, -1.0], [1.0, 0.0]])  # +90 degree rotation
@@ -57,6 +58,8 @@ class ShaperFilletResult:
         cutter_outside_radius: Outside radius of the cutter used.
         dense_points: The same fillet with ``dense_samples`` points (for its
             radius of curvature), or ``None``.
+        envelope: The whole curve that the tip round cuts, for a flank with a profile
+            modification; ``None`` with a protuberance.
     """
 
     points: np.ndarray
@@ -68,6 +71,7 @@ class ShaperFilletResult:
     operating_pressure_angle: float
     cutter_outside_radius: float
     dense_points: Optional[np.ndarray] = None
+    envelope: Optional[RoundEnvelope] = None
 
 
 class _Kinematics:
@@ -237,6 +241,7 @@ def generate_shaper_fillet(
         return float(np.hypot(*contact(theta)[0]))
 
     tangent = True
+    touch = theta_end
     tol = 1e-7 * m
     end_gap = gap(theta_end)
     if end_gap <= tol:
@@ -286,6 +291,7 @@ def generate_shaper_fillet(
         operating_pressure_angle=float(alpha_w),
         cutter_outside_radius=float(ra0),
         dense_points=dense_points,
+        envelope=None if protuberance > 0 else RoundEnvelope(contact, theta_deep, touch, theta_end),
     )
 
 

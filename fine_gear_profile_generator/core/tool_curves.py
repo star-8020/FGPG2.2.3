@@ -85,6 +85,13 @@ class ToolCurve:
         return replace(self, points=(self.points * sign)[::-1], arc=arc, poles=poles)
 
 
+def turned(points: np.ndarray, angle: float) -> np.ndarray:
+    """Points turned by ``angle`` (rad) about the origin."""
+
+    c, s = np.cos(angle), np.sin(angle)
+    return points @ np.array([[c, s], [-s, c]])
+
+
 def line(role: str, start, end) -> ToolCurve:
     return ToolCurve(role, np.array([start, end], dtype=float))
 

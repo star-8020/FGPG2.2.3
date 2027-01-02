@@ -226,6 +226,12 @@ class ExportedToolsCutTheDrawnGears(unittest.TestCase):
         "chamfer": {"tip_chamfer_height": 0.2, **HELICAL},
         "relieved_chamfer": {"tip_chamfer_height": 0.2, "tip_relief": 0.02, "tip_relief_diameter": 39.0,
                              "profile_crowning": 0.01},
+        # Modifications with a slope where the root fillet starts (issue #146).
+        "crowned": {"profile_crowning": 0.02, "driven_profile_slope": -0.02, **HELICAL},
+        "sloped": {"driver": GearSpec(20, 0.0), "profile_slope": 0.02, "driven_root_relief": 0.02,
+                   "driven_root_relief_diameter": 70.0},
+        "undercut_sloped": {"driver": GearSpec(14, 0.0), "profile_slope": 0.02, "driven_profile_slope": 0.02},
+        "full_round_sloped": {"driver": GearSpec(20, 0.0), "hob_edge_radius": 0.6, "profile_slope": 0.04},
     }
 
     @for_cases(*HOBBED)
@@ -233,10 +239,8 @@ class ExportedToolsCutTheDrawnGears(unittest.TestCase):
         tools, _ = self.export(**self.HOBBED[case])
         for number in (1, 2):
             with self.subTest(gear=number):
-                depth, roles = self.cut_by_hob(tools[number, "hob"], number)
-                self.assertLess(np.abs(depth[roles != "root_fillet"]).max(), SHAPE)
-                # The corner of a fillet and a crowned flank is not generated to the last um.
-                self.assertLess(np.abs(depth).max(), 2e-3 if case == "relieved_chamfer" else SHAPE)
+                depth, _ = self.cut_by_hob(tools[number, "hob"], number)
+                self.assertLess(np.abs(depth).max(), SHAPE)
 
     def test_hob_leaves_the_allowance(self):
         tools, _ = self.export(hob_protuberance=0.1, hob_protuberance_angle_deg=8.0, hob_allowance=0.04)
@@ -253,6 +257,10 @@ class ExportedToolsCutTheDrawnGears(unittest.TestCase):
         "modified_ring": {"shaper_cutter": ShaperCutterParameters(25), "driven": GearSpec(-60, 0.0), **RING_MODS},
         "chamfered_ring": {"shaper_cutter": ShaperCutterParameters(25), "driven": GearSpec(-60, 0.0),
                            "driven_tip_chamfer_height": 0.2, "driven_profile_slope": 0.01},
+        "crowned": {"shaper_cutter": ShaperCutterParameters(20), "profile_crowning": 0.02,
+                    "driven_profile_slope": 0.02, **HELICAL},
+        "sloped_ring": {"shaper_cutter": ShaperCutterParameters(25), "driven": GearSpec(-60, 0.0),
+                        "driver": GearSpec(18, 0.0), "profile_slope": 0.04, "driven_profile_slope": -0.02},
     }
 
     @for_cases(*SHAPED)
