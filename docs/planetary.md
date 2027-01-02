@@ -15,6 +15,7 @@ python -m fine_gear_profile_generator.main --headless --params examples/planetar
 | `<name>.dxf` | the set in mesh, in the plane of the sun's face I: layers `SUN`, `PLANET`, `RING`, with the bores and the outside of the ring |
 | `<name>_sun.dxf`, `<name>_planet.dxf`, `<name>_ring.dxf` | each part alone, a tooth space on +x |
 | `<name>.step`, `<name>_sun.step`, `<name>_planet.step`, `<name>_ring.step` | with `--step`: the set and each part (needs the face width) |
+| `<name>_load.png`, `<name>_load.csv` | with `--torque`: the [load](#load) along the flanks and over a pitch |
 | `<name>.png`, `<name>.txt`, `<name>.json` | preview, report, and the inputs with all values (the GUI's **Load** and `--params` read it) |
 
 `--dxf-reference` adds the layer `REFERENCE`: the operating pitch circles of both meshes, the circle of the planets'
@@ -49,7 +50,17 @@ The keys in a parameter file are the options with `_` (`ring_addendum`, …). Fl
 pair, those of the ring under `"ring"` in `flank_line_modifications`, or in its folded section in the GUI. Every
 modification of [Flank modifications on every tooth form](modifications.md) applies to the three gears.
 
-Load and speed, the ISO 6336 load capacity, the end mill check, helical sections and tool shapes are not made for a set:
+With a torque, the inputs of the [load](#load):
+
+| Option (key) | Meaning |
+|---|---|
+| `--torque` (`torque_t1`) | torque of the sun in N m, with the ring standing. Needs the face width |
+| `--planet-position-tolerance` (`planet_position_tolerance`) | how far a planet's axis may be off its place along the circle of the planets, ± mm |
+| `--planetary-floating` (`planetary_floating`) | the part that finds its own centre: `none` (default), `sun` or `ring` |
+| `--planet-pin-stiffness` (`planet_pin_stiffness`) | stiffness of a planet's pin with its bearing and the carrier, N/µm; 0 (default): rigid |
+| `--elastic-modulus`, `--poisson`, `--elastic-modulus-2`, `--poisson-2`, `--ring-elastic-modulus`, `--ring-poisson-ratio` | materials of sun, planet and ring. Default: steel, and as the sun |
+
+The speed, the ISO 6336 load capacity, the end mill check, helical sections and tool shapes are not made for a set:
 their options are refused on the command line and named in a note when a file has them. For the tools, run the pairs.
 
 ## Definitions
@@ -96,9 +107,61 @@ involutes only.
 A ring with the sun's full addendum often reaches below the base circle of a planet; `--ring-addendum 0.8` or a positive
 profile shift of the planet avoids that in many sets. FGPG warns and does not change the ring by itself.
 
+## Load
+
+```
+python -m fine_gear_profile_generator.main --headless --planetary --module 2 --z1 30 --z2 18 --x1 0 --planets 4 --ring-addendum 0.8 --face-width 20 --torque 100 --planet-position-tolerance 0.01 --planetary-floating sun
+```
+
+With `--torque` FGPG works out, at 48 positions of a pitch, how the teeth of all planets carry the load at once, in the
+set as drawn. The report, `<name>_load.png`, `<name>_load.csv` and the record give:
+
+- the share of each planet, and `K_γ`, the largest force of a planet over the mean;
+- the contact pressure (Hertz) along each flank, with the largest and its place on both flanks;
+- the transmission error of the sun, and the largest force on a planet pin;
+- for each tip the relief from which a pair comes in and leaves without load. Use it for `--tip-relief` and the like; the
+  next run then shows the effect.
+
+**How.** Each pair of teeth in contact is a spring on the line of action, slice by slice along the face width, which only
+pushes and only after its clearance is closed. The clearance is what the modifications take off both flanks, read from
+the drawn sections, so every profile and flank line modification counts. Forces and movements are those with which
+sun, planets and pins are all in balance. The phases between the planets, and between a planet's two meshes, are those of the
+set as drawn.
+
+**Stiffness of the teeth.** Bending, shear and compression of the tooth as drawn, with its real root, the give of the body
+at its foot, and the flattening of the contact: Weber and Banaschek (1953). For the set m = 2, 24 / 18 / 60 in steel, one
+pair of sun and planet has 8.7 to 12.8 N/(mm µm), depending on the place; the usual value `c'` after ISO 6336-1 is 11.7
+(14.6 without its factor 0.8). A finite element calculation of the three teeth, made once for this comparison, gives 3 to 14 %
+less deflection of a tooth.
+
+**Planets off their places.** With a tolerance, every combination of +, − is tried and the worst shown beside
+the set without errors (more than 8 planets: one planet against the others, and every second). An error in the radial
+direction hardly matters and is not asked for; an error of tooth thickness or a runout of a planet acts like an error of place.
+
+Example (the command above, 30 / 18 / 66, N = 4, 100 N m, ±0.01 mm):
+
+| | in their places | worst way |
+|---|---:|---:|
+| `K_γ` | 1.28 | 2.00 |
+| largest pressure sun and planet | 762 MPa | 982 MPa |
+| transmission error | 0.9 µm | 6.2 µm |
+
+In their places the four planets carry the same on average; the 1.28 is a moment when two of them have one more pair in
+mesh than the other two. A tip relief of 0.005 mm on all three parts lowers it to 1.13, for a transmission error of 1.7 µm. A floating sun between three planets levels every error (`K_γ` = 1); with four it can rest on two planets, as here. Then finer
+places, softer pins or three planets help.
+
+**Not in it.** Rims, the bodies of the gears and neighbouring teeth are rigid. Contact outside the drawn flanks, at the tip
+corners, is left out. The carrier does not tilt. There are no load factors, no root stress and no life: these
+wait for the texts of ISO 6336. The sun turns counter-clockwise against the carrier; if left and right flanks are modified
+differently, the other way round is different, and a note says so.
+
 ## Checks
 
 `tests/test_planetary.py` compares the ratios and angles with the formulas above, rolls every mesh in the set's own
 placement with the whole set turning (all planets at once, in another way than the rolled check), and checks that the
 planet is one and the same outline in both meshes and that the solids of a set (spur, helical with offsets and unequal
 spacing, herringbone) share no volume.
+
+`tests/test_planetary_load.py` turns the drawn outlines until they touch and finds the places of contact of the calculation
+there, works the forces out a second way (least complementary energy), and compares the pressure of single contact with
+that of the gear pair, and the load sharing with the formula for small errors.

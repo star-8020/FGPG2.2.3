@@ -32,12 +32,14 @@ import numpy as np
 from matplotlib.path import Path
 from scipy.spatial import cKDTree
 
-from . import gear_core, gear_math, helical, inspection, model3d, outline, segmentation, transformations
+from . import (gear_core, gear_math, helical, inspection, model3d, outline, planetary_load, segmentation,
+               transformations)
 from .models import (FILLET_METHODS, PAIR_OPTIONS, GearPairParameters, GearPairResult, GearProfileGeometry, GearSpec,
                      InfoNote, ShaperCutterParameters, labelled_notes)
 from .options import check_limits, option
 
 SPACINGS = ("equal", "nearest")
+FLOATING = ("none", "sun", "ring")
 MOST_PLANETS = 60
 # Interference (mm) of the rolled check that is reported, and its positions per pitch.
 TOUCH = 5e-4
@@ -47,8 +49,9 @@ NEAR_CONTACT = 0.999
 # The parts: name, and the layer and colour of the drawings.
 PARTS = ("sun", "planet", "ring")
 # Inputs of a pair that a set does not use, by what they are called in a note.
-_GROUPS_LEFT_OUT = {"rating": "load capacity", "load": "load and speed", "end_mill": "end mill"}
+_GROUPS_LEFT_OUT = {"rating": "load capacity", "end_mill": "end mill"}
 NOT_USED = {**{one.key: _GROUPS_LEFT_OUT[one.group] for one in PAIR_OPTIONS if one.group in _GROUPS_LEFT_OUT},
+            "speed_n1": "speed",
             "rim_diameter": "ring rim diameter (the set has its own, ring_rim_diameter)"}
 
 
@@ -146,8 +149,33 @@ class PlanetaryParameters:
         "driven_profile_crowning_diameter", "ring_profile_crowning_diameter", "Ring Crowning Centre, d",
         needs="profile_crowning", help="diameter [mm] of its centre (0: middle of the flank).")
 
+    # Load (core.planetary_load), with the torque of the sun and the materials of the pair's own inputs.
+    floating: str = option(
+        "none", key="planetary_floating", section="planetary_load", label="Floating Part", choices=FLOATING,
+        flag="--planetary-floating", group="planetary", name="The floating part",
+        help="with --torque: the part that finds its own centre between the planets, none (default), sun or ring.")
+    position_tolerance: float = option(
+        0.0, key="planet_position_tolerance", section="planetary_load", label="Planet Position Tol.", unit="[mm] +- along the circle",
+        flag="--planet-position-tolerance", group="planetary", limit=">= 0", name="Planet position tolerance",
+        help="with --torque: how far a planet's axis may be off its place along the circle of the planets, +- [mm]; the "
+             "worst combination is worked out.")
+    pin_stiffness: float = option(
+        0.0, key="planet_pin_stiffness", section="planetary_load", label="Planet Pin Stiffness", unit="[N/um] (0 = rigid)",
+        flag="--planet-pin-stiffness", group="planetary", limit=">= 0", name="Planet pin stiffness",
+        help="with --torque: stiffness of a planet's pin with its bearing and the carrier [N/um] (0 = rigid).")
+    elastic_modulus: Optional[float] = _ring(
+        "driven_elastic_modulus", "ring_elastic_modulus", "Ring Modulus of Elasticity",
+        help="modulus of elasticity of the ring [MPa] (default: as gear 1).")
+    poisson_ratio: Optional[float] = _ring(
+        "driven_poisson_ratio", "ring_poisson_ratio", "Ring Poisson's Ratio",
+        help="Poisson's ratio of the ring (default: as gear 1).")
+
     def __post_init__(self) -> None:
         check_limits(self)
+        if self.floating not in FLOATING:
+            raise ValueError(f"The floating part must be one of {', '.join(FLOATING)} (got {self.floating!r}).")
+        if self.poisson_ratio is not None and not 0 <= self.poisson_ratio < 0.5:
+            raise ValueError(f"Poisson's ratio of the ring must be at least 0 and below 0.5 (got {self.poisson_ratio:g}).")
         if not 1 <= self.planets <= MOST_PLANETS:
             raise ValueError(f"The number of planets must be from 1 to {MOST_PLANETS} (got {self.planets}).")
         if self.ring_teeth is not None and self.ring_teeth < 0:
@@ -168,6 +196,8 @@ class PlanetarySet:
     overlaps: Dict[str, float] = field(default_factory=dict)
     warnings: List[str] = field(default_factory=list)
     notes: List[str] = field(default_factory=list)
+    given: Optional[GearPairParameters] = None     # with the torque and the materials, which the pairs are without
+    load: Optional[planetary_load.PlanetaryLoad] = None         # with a torque (core.planetary_load)
 
     @property
     def teeth(self) -> Tuple[int, int, int]:
@@ -258,6 +288,8 @@ def prepare(params: GearPairParameters) -> Tuple[GearPairParameters, List[str]]:
             changes[one.name_of_field] = one.default
             if NOT_USED[one.key] not in unused:
                 unused.append(NOT_USED[one.key])
+        elif one.group == "load":      # for the load of the whole set
+            changes[one.name_of_field] = one.default
     return replace(params, **changes), unused
 
 
@@ -385,10 +417,13 @@ def make_set(params: GearPairParameters, asked: Optional[PlanetaryParameters] = 
     ringed = replace(ringed, center_distance=None, driven=GearSpec(teeth=-zr, profile_shift=shift))
     sun_mesh, ring_mesh = _meshes(sun_pair, ringed)
     made = PlanetarySet(asked=asked, sun_pair=sun_pair, ring_pair=ringed, sun_mesh=sun_mesh, ring_mesh=ring_mesh,
-                        angles=angles, tip_shortening=k)
+                        angles=angles, tip_shortening=k, given=params)
     _check(made)
     if unused:
         made.notes.append(f"Not used by a planetary set: {', '.join(unused)}.")
+    if params.torque_t1 > 0:
+        made.load = planetary_load.solve(made, params.torque_t1)
+        made.notes += planetary_load.notes(made)
     return made
 
 
@@ -545,6 +580,7 @@ def set_data(made: PlanetarySet) -> Dict[str, object]:
         "overlap_ratio": {"sun_planet": sun.analysis.overlap_ratio, "planet_ring": ring.analysis.overlap_ratio},
         "parts": {name: data.to_dict() for name, data in parts.items()},
         "mesh": {"sun_planet": sun.basic.mesh.to_dict(), "planet_ring": ring.basic.mesh.to_dict()},
+        "load": None if made.load is None else planetary_load.to_dict(made.load),
     }
 
 
@@ -643,6 +679,7 @@ def report_lines(made: PlanetarySet, pins: Sequence[Optional[float]] = (None, No
         out += [f"{kind} ({part} inspection): {note}" for kind, note in labelled_notes(found.notes)]
     out += [f"Herringbone     : {in_set(line, 'sun')}" for line in model3d.herringbone_lines(p, made.sun_mesh)]
     out += [f"{kind}: {text}" for kind, text in notes_of(made)]
+    out += planetary_load.report_lines(made)
     return out + [f"Warning: {text}" for text in made.warnings] + [f"Note: {text}" for text in made.notes]
 
 

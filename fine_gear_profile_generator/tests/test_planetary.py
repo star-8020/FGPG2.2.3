@@ -246,7 +246,7 @@ class RunTests(unittest.TestCase):
     def test_option_errors(self):
         with tempfile.TemporaryDirectory() as folder:
             for args, text in ((["--planets", "3"], "only for a planetary set"),
-                               (["--planetary", "--torque", "5"], "not used by a planetary set: --torque"),
+                               (["--planetary", "--speed", "5"], "not used by a planetary set: --speed"),
                                (["--planetary", "--rim-diameter", "200"], "--ring-rim-diameter"),
                                (["--planetary", "--rack"], "different kinds"),
                                (["--planetary", "--ring-tip-relief-diameter", "90"], "no effect without --ring-tip-relief"),
