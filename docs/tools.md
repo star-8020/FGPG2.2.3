@@ -109,4 +109,6 @@ Chip thickness, cutting forces, tool holder and machine limits are not checked.
 `tests/test_tool_shapes.py` generates the gears again from the exported DXF files with code of its own and compares
 them with the drawn tooth space: external, ring, helical, shifted, undercut, protuberance, chamfer. The largest
 difference is 0.13 µm for the rack and the shaper cutter, which is the 0.1 µm shape tolerance of the drawn gear and
-the DXF splines together. The skiving cutter never cuts deeper than that and cuts the flanks as closely.
+the DXF splines together. The skiving cutter never cuts deeper than that and cuts the flanks as closely. `tests/test_skiving_edge.py` looks at it from the other side:
+every point of the edge touches the drawn gear somewhere in the cut, within the same 0.13 µm, so the edge is not
+trimmed back further than it must be.
