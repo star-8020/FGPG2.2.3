@@ -33,11 +33,10 @@ What the curves next to it do is FGPG's choice:
   roll. An external tooth and the tooth of an internal gear both get thinner. In an internal gear the tip
   is at the smaller diameter, so a tip relief starts at a diameter `d_Cαa` *above* `d_Fa` and a root
   relief at a diameter `d_Cαf` *below* `d_Ff`.
-- **Generated root fillet** (rack, protuberance hob, shaper cutter). Turned as it is with the amount at
-  `d_Ff`, as the tool that makes the modified flank would cut it. Where the modification has a slope at
-  `d_Ff` the fillet meets the flank at a small angle. It is the larger the closer `d_Ff` lies to the
-  base circle, and the shorter the piece of flank it needs to fade: 11.9° for z = 20, m = 2 and 0.02 mm of
-  crowning, 2.0° for z = 40. A note gives both from 1° on.
+- **Generated root fillet** (rack, shaper cutter). The fillet of the tool that has the modification on its own
+  flank, with its tip round tangent to it. It runs into the modified flank without a corner. See
+  [below](#the-generated-fillet-against-a-modified-flank). The fillet of a protuberance hob or cutter meets
+  the flank at a corner without a modification too; it is turned as it is with the amount at `d_Ff`.
 - **Root arc of an internal gear** with the rack method, and **tip rounds**: made again, tangent to the
   modified flank and to the root or tip circle.
 - **Tip chamfer.** Turned as it is with the amount at `d_Fa`, so `d_Fa` and the height `h_K` stay and
@@ -46,6 +45,49 @@ What the curves next to it do is FGPG's choice:
 
 An internal gear 2 takes a tip chamfer only from its own height `h_K2`; a blank field does not copy that of
 gear 1 (a note says so).
+
+## The generated fillet against a modified flank
+
+Implemented in `core/fillet_join.py` (issue #146); used for a rack, hob or shaper-cut root, external or internal,
+when the modification has a slope at `d_Ff` (root relief, slope, crowning). Other gears are drawn as before.
+
+The tip round of the modified tool stands a little to the side of where it stands on the plain tool. Such a shift
+only turns the curve that the round cuts about the gear's axis, so the fillet is the plain tool's curve, run on or cut
+short, and turned to the one place where it touches the modified flank. With `ρ` the length of roll and `C(ρ)`
+the amount, the flank makes the angle `χ` with the radius, `tan χ = (ρ² + C′(ρ)·r²) / (r_b·ρ)`; the fillet
+touches it where both have the same `χ` at the same radius `r`. The root circle stays.
+
+- **`d_Ff` moves.** It is the point of contact, and the modification reaches its amounts there, so both are
+  found together. Crowning, root relief and a negative slope raise `d_Ff` (z = 20, x = 0.1, m = 2, 20 µm of
+  crowning: by 0.15 mm), a positive slope mostly lowers it. Since `C_α` and `C_Hα` are reached at the new `d_Ff`,
+  the flank itself changes by up to some µm against one that ends at the plain `d_Ff`. A note gives both diameters, and
+  `c_F` in the basic data says whether the mate's contact still ends above it.
+- **Next to the base circle** a flank with a positive slope, defined by its amount over the length of roll, turns
+  towards the circumference faster than any tool can cut. The tool's flank is then straight below the point that
+  cuts `d_Ff`, and the tooth gets the involute which that piece cuts: tangent to the flank and to the fillet, and the
+  shortest that there is. It is off the involute with the amount run on by less than 0.5 µm for
+  `C_Hα` = 20 µm (m = 2, z = 12 to 24). The note gives its length.
+- **An undercut tooth** has a corner where the fillet crosses the flank, modified or not (4.7° for z = 17,
+  x = 0). A positive slope makes it smaller, crowning and a root relief may take it away. What is left is in the note.
+- **A short, steep root relief** (20 µm within a tenth of the flank) would get steeper the more the fillet cuts off
+  and never meet it. It keeps the slope that it has up to the plain `d_Ff`; the note gives the amount that is left.
+
+| m = 2, 20 µm | corner before | now | `d_Ff` | fillet moved by |
+|---|---|---|---|---|
+| z = 17, x = 0, hob, β = 0°, crowning | 11.3° | < 0.03° | 31.962 → 32.023 mm | 3.2 µm |
+| z = 17, x = 0, hob, β = 0°, slope + | 8.8° | 3.3° (undercut) | 31.962 → 31.972 mm | 7.0 µm |
+| z = 17, x = 0, shaper, β = 0°, crowning | 30.5° | < 0.03° | 31.952 → 32.088 mm | 4.0 µm |
+| z = 20, x = 0.1, hob, β = 0°, crowning | 11.8° | < 0.03° | 37.610 → 37.760 mm | 3.5 µm |
+| z = 20, x = 0.1, hob, β = 0°, slope + | 3.0° | < 0.03° | 37.610 → 37.612 mm | 1.3 µm |
+| z = 20, x = 0.1, hob, β = 0°, root relief | 5.9° | < 0.03° | 37.610 → 37.696 mm | 1.3 µm |
+| z = 25, x = 0, hob, β = 0°, crowning | 5.3° | < 0.03° | 47.119 → 47.296 mm | 3.0 µm |
+| z = 25, x = 0, hob, β = 20°, crowning | 3.3° | < 0.03° | 50.026 → 50.186 mm | 2.0 µm |
+| z = 40, x = 0, hob, β = 0°, crowning | 2.1° | < 0.03° | 76.434 → 76.571 mm | 1.3 µm |
+| z = 80, x = 0, hob, β = 0°, crowning | 1.4° | < 0.03° | 155.887 → 155.963 mm | 0.5 µm |
+| z = −60, x = 0, shaper, β = 0°, crowning | 0.8° | < 0.03° | 124.265 → 124.217 mm | 0.2 µm |
+
+The exported tools show that one smooth tool cuts these teeth: gears generated again from the DXF files of the hob and the
+shaper cutter agree with the drawn ones within 0.1 µm, fillet and joint included (`tests/test_tool_shapes.py`).
 
 ## The mating-optimised fillet against modified teeth
 
@@ -84,7 +126,8 @@ its own turn), so the two halves meet with slope 0.
 
 - every flank point of the outline against the involute and the wanted amount (10⁻⁹ mm), external and internal,
   spur and helical, with every fillet method, with and without a chamfer;
-- the joints: closed, and the mating-optimised fillet tangent to the modified flank;
+- the joints: closed, and every fillet tangent to the modified flank (from the points of both curves), but for
+  the corners named above;
 - the drawn outlines rolled together with the mate pressed on the flank at `a_w ∓ Δa`: no overlap, and no room
   for a larger fillet;
 - without modifications the same fillet as before.

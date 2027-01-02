@@ -58,6 +58,7 @@ import numpy as np
 from scipy.optimize import brentq
 
 from . import shaper_fillet as shaper
+from .fillet_join import RoundEnvelope
 from .gear_math import involute as _inv, inverse_involute, rotation_matrix as _rot
 
 _J = np.array([[0.0, -1.0], [1.0, 0.0]])  # +90 degree rotation
@@ -87,6 +88,8 @@ class InternalShaperFilletResult:
         operating_pressure_angle: Generating pressure angle in radians.
         cutter_outside_radius: Cutter outside radius ``ra0``.
         warnings: Generation interferences found (empty when none).
+        envelope: The whole curve that the tip round cuts, for a flank with a profile
+            modification; ``None`` with a protuberance.
     """
 
     points: np.ndarray
@@ -98,6 +101,7 @@ class InternalShaperFilletResult:
     operating_pressure_angle: float
     cutter_outside_radius: float
     warnings: List[str] = field(default_factory=list)
+    envelope: Optional[RoundEnvelope] = None
 
 
 class _Kinematics:
@@ -295,6 +299,7 @@ def generate_internal_shaper_fillet(
         return (np.arctan2(p[1], p[0]) - (eta - _inv(np.arccos(rb / r)))) * r
 
     tangent = True
+    touch = theta_end
     tol = 1e-7 * m
     probe = np.linspace(theta_deep, theta_end, 400)
     probe_gap = np.array([gap(t) for t in probe])
@@ -320,6 +325,11 @@ def generate_internal_shaper_fillet(
     points = _to_complement_frame(local, N)
     soi_radius = float(np.hypot(*points[-1]))
 
+    def drawn(theta):
+        """The envelope in the complement's frame, its normal into the complement's tooth."""
+        point, outward = contact(theta)
+        return _to_complement_frame(point[None], N)[0], -_to_complement_frame(outward[None], N)[0]
+
     warnings: List[str] = []
     if ring_tip_radius is not None:
         warnings = _generation_warnings(
@@ -336,6 +346,7 @@ def generate_internal_shaper_fillet(
         operating_pressure_angle=float(alpha_w),
         cutter_outside_radius=float(ra0),
         warnings=warnings,
+        envelope=None if delta > 0 else RoundEnvelope(drawn, theta_deep, touch, theta_end),
     )
 
 

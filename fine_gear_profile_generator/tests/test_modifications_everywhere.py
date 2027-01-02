@@ -154,8 +154,9 @@ class FlankTests(unittest.TestCase):
         profile = self.check(params, "driver")
         self.assertAlmostEqual(2 * max(profile.involute_radii), 2 * 2.0 * 11.1 - 0.6, places=9)
 
-    def test_a_generated_fillet_that_meets_the_flank_at_a_corner_is_noted(self):
-        result = gear_core.generate_gear_pair(pair(profile_crowning=0.02))
+    def test_a_fillet_that_meets_the_flank_at_a_corner_is_noted(self):
+        # A protuberance cuts into the flank, modified or not (the others: test_fillet_join).
+        result = gear_core.generate_gear_pair(pair(profile_crowning=0.02, hob_protuberance=0.06, hob_allowance=0.02))
         profile = result.gear1.profile
         corner = max(kink(a, b) for a, b in pairwise(profile.segments) if {a.role, b.role} == {"flank", "root_fillet"})
         notes = [n for n in profile.notes if "at a corner of" in n]

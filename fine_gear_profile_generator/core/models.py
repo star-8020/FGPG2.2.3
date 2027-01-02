@@ -160,6 +160,9 @@ class StructuredToothProfile:
     # Profile modification of the flank (core.profile_relief.ProfileRelief:
     # relief, slope, crowning), None without one.
     flank_modification: Optional[object] = None
+    # How the generated root fillet meets a flank modified at its root form diameter
+    # (core.fillet_join.FilletJoint), None without such a modification.
+    fillet_joint: Optional[object] = None
     # The outline of one pitch as an oriented chain of curves with roles, sides
     # and end tangents (see core.outline); the DXF still draws ``elements``.
     segments: List["ProfileSegment"] = field(default_factory=list)

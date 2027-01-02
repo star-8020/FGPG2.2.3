@@ -434,6 +434,7 @@ fine_gear_profile_generator/
     internal_mating_fillet.py  fillet of an internal pair optimised against the mating gear
     root_strength.py      Y_F, Y_S estimate (ISO 6336-3 method B) from a drawn outline
     mating_fit.py         mating-optimised fillet against modified teeth
+    fillet_join.py        generated fillet tangent to a modified flank (issue #146)
     contact_stress.py     Hertz contact stress, stiffness and relief suggestion (issue #40)
     load_capacity.py      ISO 6336 load factors, stresses and safety factors (issue #44, reference values)
     transformations.py    mirror / rotate / translate helpers

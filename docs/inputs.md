@@ -171,9 +171,10 @@ With a torque `T1` and a face width, the run suggests an amount and two start di
 short relief) from the tooth deflection; see
 [Relief suggestion](gear-data.md#relief-suggestion).
 
-The tip round `e` is drawn tangent to the relieved flank and the tip circle. The root fillet is
-turned with the root relief (as the tool that relieves the root generates it), so it still meets
-the flank and the root is `C_αf` thinner on each side; `Y_F·Y_S` is estimated on this drawn root.
+The tip round `e` is drawn tangent to the relieved flank and the tip circle. The root fillet is the
+one that the tool which relieves the root generates: it meets the relieved flank
+[tangentially](modifications.md#the-generated-fillet-against-a-modified-flank), a little above the `d_Ff` of the
+plain tooth, and the root is about `C_αf` thinner on each side; `Y_F·Y_S` is estimated on this drawn root.
 A note gives the amounts, the start diameters and the relief lengths `L_Cαa`, `L_Cαf` on the line of
 action. The drawn contact ratio still counts the relieved parts as flank, since the relief is meant
 to come into contact under load. The span and pin measurements must touch the unrelieved part
@@ -181,8 +182,8 @@ to come into contact under load. The span and pin measurements must touch the un
 and a relief that makes the tooth pointed are refused.
 
 Example: the default pair with `C_αa = 0.01` mm from `d_Cαa = 19.8` mm and `C_αf = 0.005` mm from
-`d_Cαf = 18.0` mm on gear 1 gives `L_Cαa = 0.475` mm and `L_Cαf = 2.899` mm; the drawn contact ratio
-stays 1.478 and `Y_F·Y_S` of gear 1 goes from 3.589 to 3.611.
+`d_Cαf = 18.0` mm on gear 1 gives `L_Cαa = 0.475` mm and `L_Cαf = 2.642` mm; the drawn contact ratio
+stays 1.478 and `Y_F·Y_S` of gear 1 goes from 3.589 to 3.610.
 
 The relief applies to external and internal gears, spur or helical, with every fillet method and with
 a tip chamfer ([Flank modifications on every tooth form](modifications.md)). In an internal gear the tip is at
@@ -205,8 +206,8 @@ function of the length of roll; they add to a tip or root relief.
 
 Gear 2 has its own three values (`profile_slope_cha2`, `profile_crowning_ca2`,
 `profile_crowning_dca2`, flags ending in `-2`). Both modifications only take material off, so the
-tooth gets thinner where they act; the root fillet is turned with the amount at `d_Ff` (as for a
-root relief), so it still meets the flank, and `Y_F·Y_S` is estimated on this drawn root. The tip
+tooth gets thinner where they act; the root fillet meets the modified flank tangentially, as for a
+root relief, and `Y_F·Y_S` is estimated on this drawn root. The tip
 round is drawn tangent to the modified flank. A note gives the amounts and, for the crowning, its
 centre diameter.
 
@@ -218,7 +219,7 @@ the modification's slope; about 1 µm for `C_Hα = 0.03` mm). A note gives how m
 amounts. The contact ratio over the drawn flanks still counts the whole flank.
 
 Example: the default pair with `C_α = 0.01` mm and `C_Hα = −0.005` mm on gear 1 gives
-`W` = 7.7136 mm (7.7192 unmodified), `M` = 21.1132 mm (21.1238) and `Y_F·Y_S` 3.648 (3.589).
+`W` = 7.7142 mm (7.7192 unmodified), `M` = 21.1139 mm (21.1238) and `Y_F·Y_S` 3.662 (3.589).
 
 Like the relief they apply to every gear, fillet method and tip
 ([Flank modifications on every tooth form](modifications.md)).

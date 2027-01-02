@@ -32,6 +32,7 @@ from typing import List, Optional, Tuple
 import numpy as np
 from scipy.optimize import brentq
 
+from .fillet_join import RoundEnvelope
 from .fillet_curvature import radii_of_curvature
 from .models import GearPairParameters, GearSpec
 
@@ -221,6 +222,33 @@ def rack_fillet(params: GearPairParameters, teeth: int, shift: float, backlash: 
     radius = np.hypot(x[-1], y[-1])
     theta_start = float(np.sqrt(max((radius / rb) ** 2 - 1.0, 0.0)))
     return theta_start, list(zip(map(float, x), map(float, y), strict=True)), root_angle, True
+
+
+def rack_envelope(params: GearPairParameters, teeth: int, shift: float, backlash: float, dedendum: float,
+                  tip_radius: float, theta_start: float) -> RoundEnvelope:
+    """The whole curve that the tip round of a plain hob cuts, by the normal angle ``psi`` of the round.
+
+    Arguments as for :func:`rack_fillet`, of a spur gear or a transverse section; ``theta_start`` is
+    the roll parameter where its fillet ends."""
+
+    m_n, alpha_n, beta = normal_values(params)
+    tip = _rack_tip(m_n, alpha_n, beta, shift, backlash, dedendum, tip_radius)
+    r = 0.5 * params.module * teeth
+
+    def at(psi):
+        h, t, nh, nt = (float(v) for v in tip(psi))
+        x, y = _generated(h, t, nh, nt, r)
+        phi = (h * nt / nh - t) / r
+        c, s = np.cos(phi), np.sin(phi)
+        normal = np.array([c * nh + s * nt, -s * nh + c * nt])
+        return np.array([x, y]), normal / np.hypot(nh, nt)
+
+    end = np.pi / 2 - alpha_n
+    joint = end
+    radius = r * np.cos(np.deg2rad(params.pressure_angle_deg)) * np.hypot(1.0, theta_start)
+    if radius < np.hypot(*at(end)[0]) * (1 - 1e-12):  # undercut: it crosses the flank before that
+        joint = float(brentq(lambda psi: np.hypot(*at(psi)[0]) - radius, 0.0, end, xtol=1e-15))
+    return RoundEnvelope(at, 0.0, float(end), joint)
 
 
 def _protuberance_tool(m_n: float, alpha_n: float, beta: float, shift: float, backlash: float,

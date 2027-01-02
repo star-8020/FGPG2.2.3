@@ -80,6 +80,7 @@ class TestFlank(unittest.TestCase):
         relieved = replace(params, tip_relief=tip, tip_relief_diameter=d_ca, root_relief=root,
                            root_relief_diameter=d_cf)
         profile = gear_core.generate_gear_pair(relieved).gear1.profile
+        r_ff = profile.involute_radii[0]  # where the fillet meets the relieved flank (#146)
         pts = flank_vertices(profile)
         r, dev = deviation(pts, rb, start)
         on_flank = (r > r_ff * (1 + 1e-9)) & (r < r_fa)
@@ -152,21 +153,25 @@ class TestFlank(unittest.TestCase):
     def test_root_fillet_turns_with_the_root_relief(self):
         for method in ('rack_trochoid', 'shaper_trochoid'):
             with self.subTest(method=method):
-                params = make_params(root_fillet_method=method)
+                params = replace(make_params(root_fillet_method=method),
+                                 segmentation=SegmentationSettings(involute=40, edge=30, root_round=600))
                 rb, start, r_ff, r_fa = section(params)
                 root, d_cf = 0.01, 2 * (r_ff + 0.3 * (r_fa - r_ff))
                 plain = gear_core.generate_gear_pair(params).gear1.profile
                 relieved = gear_core.generate_gear_pair(
                     replace(params, root_relief=root, root_relief_diameter=d_cf)).gear1.profile
                 a, b = flank_vertices(plain), flank_vertices(relieved)
-                ra, rb_ = np.hypot(a[:, 0], a[:, 1]), np.hypot(b[:, 0], b[:, 1])
-                fa, fb = a[ra < r_ff * (1 - 1e-9)], b[rb_ < r_ff * (1 - 1e-9)]
-                self.assertEqual(len(fa), len(fb))
-                fa = fa[np.argsort(np.hypot(fa[:, 0], fa[:, 1]))]
-                fb = fb[np.argsort(np.hypot(fb[:, 0], fb[:, 1]))]
-                np.testing.assert_allclose(np.arctan2(fb[:, 1], fb[:, 0])
-                                           - np.arctan2(fa[:, 1], fa[:, 0]), root / rb,
-                                           atol=1e-12)
+                # The same curve, turned to where it is tangent to the relieved flank (#146): by
+                # about the amount, and run on past the plain d_Ff.
+                turn = relieved.fillet_joint.turn
+                self.assertAlmostEqual(turn * rb, root, delta=0.1 * root)
+                self.assertGreater(relieved.involute_radii[0], r_ff)
+                (ra, ta), (rb_, tb) = ((np.hypot(*p.T), np.arctan2(p[:, 1], p[:, 0])) for p in
+                                       (v[np.argsort(np.hypot(*v.T))] for v in (a, b)))
+                low = ra[0]
+                on = (rb_ > low + 0.02) & (rb_ < r_ff * (1 - 1e-9))
+                self.assertGreater(on.sum(), 100)
+                np.testing.assert_allclose(tb[on] - np.interp(rb_[on], ra, ta), turn, atol=2e-6)
                 self.check_relief(params, 0.0, 0.0, root, d_cf)
 
     def test_protuberance_hob_and_helical_shaper(self):
@@ -224,7 +229,10 @@ class TestPair(unittest.TestCase):
         plain = gear_core.generate_gear_pair(params)
         relieved = gear_core.generate_gear_pair(self.relieved(params))
         self.assertEqual(plain.analysis.contact_ratio_drawn, relieved.analysis.contact_ratio_drawn)
-        self.assertEqual(plain.gear1.profile.involute_radii, relieved.gear1.profile.involute_radii)
+        # The root relief moves d_Ff (#146); contact still starts above it.
+        (low, high), (relieved_low, relieved_high) = (p.gear1.profile.involute_radii for p in (plain, relieved))
+        self.assertEqual(high, relieved_high)
+        self.assertTrue(low < relieved_low < low + 0.1)
         self.assertTrue(any("tip relief C_alpha_a = 0.0100 mm" in n and "8.3.2" in n
                             for n in relieved.gear1.profile.notes))
 

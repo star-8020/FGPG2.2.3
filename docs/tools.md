@@ -37,8 +37,8 @@ space, with the ball) and `REFERENCE` (datum line, reference circle, centres). S
 - **Shaper cutter.** The protuberance, tip radius and shift of the cutter inputs. The STEP file is the
   generating gear (the edges moved along the cutter's teeth), without clearance angles.
 - **Modified flanks.** The tool's flank is then the curve conjugate to the modified flank, so the tool fits that
-  gear only. Where such a flank meets the root fillet, the two parts of the tool cannot both reach the corner:
-  up to about 0.6 µm stays there.
+  gear only. The tip round is tangent to it, with a straight piece (of a cutter, a plain involute) between them
+  where the gear [needs one](modifications.md#the-generated-fillet-against-a-modified-flank).
 - The bottom of the tool's own tooth space, which cuts nothing, is FGPG's choice: 0.25 m_n below the gear's tip.
 - A ring gear drawn with `rack_trochoid` has no hob; the report says so.
 

@@ -54,6 +54,7 @@ class TestFlank(unittest.TestCase):
         modified = replace(params, profile_slope=slope, profile_crowning=crowning,
                            profile_crowning_diameter=centre or 0.0)
         profile = gear_core.generate_gear_pair(modified).gear1.profile
+        r_ff = profile.involute_radii[0]  # where the fillet meets the modified flank (#146)
         r, dev = deviation(flank_vertices(profile), rb, start)
         on_flank = (r > r_ff * (1 + 1e-9)) & (r < r_fa * (1 - 1e-9))
         if params.tooth_edge_radius > 0:
@@ -87,6 +88,7 @@ class TestFlank(unittest.TestCase):
         combined = replace(params, profile_slope=-0.01, profile_crowning=0.005, tip_relief=0.01,
                            tip_relief_diameter=d_ca)
         profile = gear_core.generate_gear_pair(combined).gear1.profile
+        r_ff = profile.involute_radii[0]
         r, dev = deviation(flank_vertices(profile), rb, start)
         on_flank = (r > r_ff * (1 + 1e-9)) & (r < d_ca / 2)
         np.testing.assert_allclose(dev[on_flank],
@@ -103,7 +105,9 @@ class TestFlank(unittest.TestCase):
         tip_side = gear_core.generate_gear_pair(
             replace(params, profile_slope=0.01)).gear1.profile.root_strength
         self.assertLess(crowned.critical_thickness, plain.critical_thickness)
-        self.assertAlmostEqual(tip_side.critical_thickness, plain.critical_thickness, places=9)
+        # Nothing is taken off at d_Ff; only the move to the tangent flank (#146) is left, far below the crowning's.
+        self.assertLess(abs(tip_side.critical_thickness - plain.critical_thickness), 1e-3)
+        self.assertGreater(plain.critical_thickness - crowned.critical_thickness, 0.01)
 
     def test_no_modification_changes_nothing(self):
         params = make_params(e=0.1)
@@ -156,7 +160,9 @@ class TestInspection(unittest.TestCase):
         rb, _, r_ff, r_fa = section(params)
         plain = inspection.inspect_gear_pair(params, gear_core.generate_gear_pair(params))[0]
         sloped = replace(params, profile_slope=0.02)
-        dims = inspection.inspect_gear_pair(sloped, gear_core.generate_gear_pair(sloped))[0]
+        result = gear_core.generate_gear_pair(sloped)
+        dims = inspection.inspect_gear_pair(sloped, result)[0]
+        r_ff = result.gear1.profile.involute_radii[0]
 
         def delta(diameter):
             rho = roll(diameter / 2, rb)
