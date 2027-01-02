@@ -81,11 +81,13 @@ class ToolFiles:
 
 
 def make_tools(params: GearPairParameters, result: GearPairResult,
-               given: Optional[SkivingCutterParameters] = None) -> ToolFiles:
-    """The tools of both gears (centre distance resolved in ``params``) without writing them."""
+               given: Optional[SkivingCutterParameters] = None,
+               gears: Sequence[str] = ("driver", "driven")) -> ToolFiles:
+    """The tools of both gears (centre distance resolved in ``params``), or of those in ``gears``, without
+    writing them."""
 
-    made, problems = tool_shapes.pair_tools(params, result)
-    cutters, others = skiving.pair_cutters(params, result, given or SkivingCutterParameters())
+    made, problems = tool_shapes.pair_tools(params, result, gears)
+    cutters, others = skiving.pair_cutters(params, result, given or SkivingCutterParameters(), gears)
     notes = []
     if params.flank_lines:
         notes.append("the lead modifications come from the motion of the machine and are not in the tools.")
@@ -96,8 +98,9 @@ def make_tools(params: GearPairParameters, result: GearPairResult,
 
 
 def export_tools(working_dir: str, params: GearPairParameters, result: GearPairResult, base: str,
-                 given: Optional[SkivingCutterParameters] = None, step: bool = False) -> ToolFiles:
-    """Write the tools of both gears as DXF (and with ``step`` as STEP) files and the sheet of their dimensions.
+                 given: Optional[SkivingCutterParameters] = None, step: bool = False,
+                 gears: Sequence[str] = ("driver", "driven")) -> ToolFiles:
+    """Write the tools of both gears (or of those in ``gears``) as DXF (and with ``step`` as STEP) files and the sheet of their dimensions.
 
     Raises:
         ImportError: ``step`` without the CAD layer.
@@ -106,7 +109,7 @@ def export_tools(working_dir: str, params: GearPairParameters, result: GearPairR
 
     if step:
         cad.require()
-    found = make_tools(params, result, given)
+    found = make_tools(params, result, given, gears)
     for tool in found.tools:
         number = 1 if tool.gear.label == "Gear 1" else 2
         stem = os.path.join(working_dir, f"{base}_gear{number}_{tool.kind}")

@@ -203,6 +203,25 @@ class FilletReport:
     internal_pair: bool = False
     # The work gear is the ring: its root and fillet lie on the outer side.
     ring: bool = False
+    # The centre distance the clearance is checked from: of a rack, pinion axis to datum line.
+    distance_name: str = "a_w"
+
+    def to_dict(self) -> Dict[str, object]:
+        """For the run record."""
+        return {
+            "fillet_radius_mm": self.fillet_radius,
+            "full_root_radius": self.full_root_radius,
+            "root_form_diameter_mm": self.form_diameter,
+            "sap_diameter_mm": self.sap_diameter,
+            "sap_diameter_at_min_centre_distance_mm": self.sap_diameter_min,
+            "form_over_dimension_mm": self.form_over_dimension,
+            "root_diameter_mm": self.root_diameter,
+            "nominal_root_diameter_mm": self.nominal_root_diameter,
+            "centre_distance_allowance_mm": self.allowance,
+            "tip_clearance_mm": self.tip_clearance,
+            "YF_YS": self.strength,
+            "YF_YS_rack_fillet": self.rack_strength,
+        }
 
     @property
     def form_over_dimension(self) -> float:
@@ -221,7 +240,7 @@ class FilletReport:
         out = [
             f"rho_f = {self.fillet_radius:.4f} mm ({self.fillet_radius / module:.3f} m, {kind})",
             f"d_Ff = {self.form_diameter:.4f} mm, d_Nf = {self.sap_diameter:.4f} mm "
-            f"({self.sap_diameter_min:.4f} mm at a_w {'+' if self.internal_pair else '-'} "
+            f"({self.sap_diameter_min:.4f} mm at {self.distance_name} {'+' if self.internal_pair else '-'} "
             f"{self.allowance:.4g} mm), "
             f"c_F = {self.form_over_dimension:.4f} mm",
         ]
@@ -966,7 +985,7 @@ class GearPairParameters:
     # fillet must clear the mating tooth with the pair this much closer.
     mating_allowance: float = option(
         0.05, key='mating_allowance', symbol='MATING_ALLOWANCE', flag='--mating-allowance', group='root',
-        section='mating', label="Mating Fillet \u0394a", unit="x m", strict=True, needs='mating_optimized', rack=False,
+        section='mating', label="Mating Fillet \u0394a", unit="x m", strict=True, needs='mating_optimized',
         limit='>= 0', name="Mating fillet allowance",
         help="centre distance allowance of the mating-optimised fillet (x m).")
     # Ball end mill radius (mm) the "mating_optimized" fillet has to fit, for hard
@@ -1420,6 +1439,9 @@ class GearPairParameters:
     # Set by helical.transverse_parameters(): the values above are the
     # transverse section's (spur-equivalent) values.  Not an input.
     transverse: bool = False
+    # Set by rack.make_rack_pair(): the rack tooth (rack_fit.RackTooth) that the mating-optimised root
+    # of gear 1 is fitted to, in place of gear 2.  Not an input.
+    mate_rack: Optional[object] = field(default=None, compare=False)
 
     def __post_init__(self) -> None:
         """Validate scalar configuration values (not inside :func:`unchecked_parameters`)."""

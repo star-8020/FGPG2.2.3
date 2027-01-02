@@ -594,15 +594,16 @@ class GearApp(tk.Tk):
         try:
             rack = config_manager.rack_parameters(self._texts(options_of(RackParameters)))
             pin_diameter = self._pin_diameters_from_ui()[0]
+            skiving = (config_manager.skiving_parameters(self._texts(options_of(SkivingCutterParameters)))
+                       if parse_flag(self.vars['tool_shapes'].get()) else None)
         except ValueError as error:
             messagebox.showerror("Input Error", f"Invalid or missing input value: {error}")
             return
         working_dir = self._working_dir()
         step = parse_flag(self.vars['step_output'].get())
         notes = []
-        for key, what in (('dxf_sections', "helical sections"), ('tool_shapes', "tool shapes")):
-            if parse_flag(self.vars[key].get()):
-                notes.append(f"Not made for a rack: {what}.")
+        if parse_flag(self.vars['dxf_sections'].get()):
+            notes.append("Not made for a rack: helical sections.")
         if step and not step_exporter.available():
             step = False
             notes.append(f"STEP: no STEP file was written. {cad.INSTALL_HINT}")
@@ -617,7 +618,7 @@ class GearApp(tk.Tk):
             report, paths = rack_exporter.write_rack_pair(
                 pair, working_dir, base, self._ui_values(), step=step,
                 dxf_reference=parse_flag(self.vars['dxf_reference'].get()), step_tolerance=step_tolerance,
-                pin_diameter=pin_diameter)
+                pin_diameter=pin_diameter, tools=skiving)
         except Exception as exc:  # pragma: no cover - UI feedback
             messagebox.showerror("Calculation Error", f"An error occurred: {exc}")
             self.status_var.set(f"Run: Failed. {exc}")
@@ -637,7 +638,8 @@ class GearApp(tk.Tk):
             f"Rack: over a pin of {data['rack_pin_diameter_mm']:.4f} mm, from the back "
             f"{data['rack_over_pin_from_back_mm']:.4f} mm" if data['rack_over_pin_from_back_mm'] else "Rack: --")
         run_state = "Interference, see the warnings" if any("Interference" in w for w in pair.warnings) else "OK"
-        saved = ".png .dxf _rack.dxf .txt" + (" .step" if 'step' in paths else "")
+        saved = (".png .dxf _rack.dxf .txt" + (" .step" if 'step' in paths else "")
+                 + (" _gear1_*.dxf _tools.txt" if 'tools' in paths else ""))
         self.status_var.set(f"Run: {run_state} (rack and pinion). Saved {base} ({saved} .json)")
         lines = [f"\u26a0 {line}" if line.startswith("Warning") else f"\u2139 {line}" for line in report.splitlines()]
         lines.sort(key=lambda line: not line.startswith("\u26a0"))  # the warnings first, the rest in its order

@@ -34,7 +34,6 @@ from OCP.TopExp import TopExp_Explorer  # noqa: E402
 from OCP.TopoDS import TopoDS, TopoDS_Shape  # noqa: E402
 
 from ..core import model3d  # noqa: E402
-from ..core.models import GearPairAnalysis, GearPairResult  # noqa: E402
 from ..core.rack import RackPair  # noqa: E402
 from ..core.tool_curves import ToolCurve  # noqa: E402
 from . import accuracy, solid as gear_solid  # noqa: E402
@@ -185,13 +184,6 @@ def _cut(pair: RackPair, teeth: TopoDS_Shape) -> TopoDS_Shape:
     return solids[0]
 
 
-def _as_result(pair: RackPair) -> GearPairResult:
-    """The pinion as gear 1 of a result, for the gear solids."""
-
-    return GearPairResult(analysis=GearPairAnalysis(contact_ratio=0.0, center_distance=0.0),
-                          gear1=pair.pinion, gear2=pair.pinion, section=pair.section)
-
-
 def placed_rack(pair: RackPair, rack: TopoDS_Shape) -> TopoDS_Shape:
     """The rack in mesh: below the pinion, its face I at ``z = -axial_offset``."""
 
@@ -212,7 +204,7 @@ def write_steps(pair: RackPair, output_dir: str, base_name: str, tolerance: floa
     A ``tolerance`` (mm) makes the pinion lighter, as for a gear pair; the rack is exact in any case.
     """
 
-    result = _as_result(pair)
+    result = pair.as_result()
     gear_solid.check_inputs(pair.params, "driver")
     detail = gear_solid.FULL_DETAIL
     if tolerance > 0:

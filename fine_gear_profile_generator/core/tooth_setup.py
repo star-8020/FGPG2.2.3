@@ -539,7 +539,7 @@ def _cached(kind: str, params: GearPairParameters, gear_type: str, args: tuple, 
 def _mating_fillet(params: GearPairParameters, gear_type: str, tooth: ResolvedTooth,
                    root_radius: float) -> mating_fillet_generator.MatingFilletResult:
     """Largest root fillet of the external gear ``gear_type`` that clears the other gear (issue #21)."""
-    if _modified_teeth(params):
+    if params.mate_rack is not None or _modified_teeth(params):
         return _fitted_to_modified(params, gear_type)
     return _cached("pinion", params, gear_type, (tooth, root_radius),
                    lambda: _find_mating_fillet(params, gear_type, tooth, root_radius))
@@ -768,6 +768,13 @@ def _fitted_to_modified(params: GearPairParameters, gear_type: str) -> mating_fi
 def _fit_modified_pair(params: GearPairParameters) -> Dict[str, object]:
     from .geometry_generator import generate_tooth_profile  # drawing needs the set-up
 
+    if params.mate_rack is not None:    # gear 1 and a rack (core.rack), whose own root is not fitted
+        gears = {'driver': _fit_gear(params, 'driver'), 'driven': params.mate_rack}
+        try:
+            return dict(mating_fit_generator.fit_pair(gears, {'driver': None, 'driven': 0.0}, params.mate_rack.distance,
+                                                      params.mating_allowance * params.module))
+        except mating_fillet_generator.FilletNotFound as exc:
+            return {'driver': exc}
     gears = {g: _fit_gear(params, g) for g in ('driver', 'driven')}
     out: Dict[str, object] = {}
     while True:

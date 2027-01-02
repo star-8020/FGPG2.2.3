@@ -747,7 +747,8 @@ class TestGearAppGui(unittest.TestCase):
         report = self.app.warning_var.get()
         self.assertIn('right hand (the pinion left hand)', report)
         self.assertIn('Not used by a rack and its pinion: profile modifications of gear 2', report)
-        self.assertIn('Not made for a rack: tool shapes', report)
+        self.assertIn('Tool (Gear 1): hob / rack', report)
+        self.assertIn('_gear1_*.dxf', self.app.status_var.get())
         self.assertIn('axis to datum line', self.app.vars['center_distance'].get())
         with open(os.path.join(self._tmp.name, base + '.json'), encoding='utf-8') as handle:
             record = json.load(handle)

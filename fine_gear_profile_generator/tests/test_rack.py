@@ -68,6 +68,8 @@ def _points(e):
         major = _xy(e.dxf.major_axis)
         minor = e.dxf.ratio * np.array([-major[1], major[0]])
         return _xy(e.dxf.center) + np.outer(np.cos(a), major) + np.outer(np.sin(a), minor)
+    if not len(e.fit_points):       # a crowned flank of a rack: a parabola by its control points
+        return np.array([_xy(v) for v in e.construction_tool().approximate(200)])
     fit = np.array([_xy(v) for v in e.fit_points])
     s = np.concatenate([[0.0], np.cumsum(np.hypot(*np.diff(fit, axis=0).T))])
     ends = ((1, _xy(e.dxf.start_tangent)), (1, _xy(e.dxf.end_tangent)))
@@ -273,7 +275,6 @@ class RackTests(unittest.TestCase):
         for params, wanted, text in (
                 (given(-40), {}, "external gear"),
                 (given(helix_angle_deg=20.0, herringbone=True), {}, "herringbone"),
-                (given(root_fillet_method="mating_optimized"), {}, "mating-optimised"),
                 (given(), {"height": 2.0}, "tooth depth"),
                 (given(), {"length": 1.0}, "one pitch"),
                 (given(driven_addendum_factor=2.3), {}, "pointed"),
@@ -504,7 +505,7 @@ class RackCommandLineTests(unittest.TestCase):
     def test_options_that_do_not_fit_are_refused(self):
         for args, text in ((("--rack", "--z2", "30"), "--z2"), (("--rack", "--x2", "0.1"), "--x2"),
                            (("--rack", "--tip-relief-2", "0.01"), "--tip-relief-2"),
-                           (("--rack", "--torque", "3"), "--torque"), (("--rack", "--tool-shapes"), "--tool-shapes"),
+                           (("--rack", "--torque", "3"), "--torque"), (("--rack", "--tool-radius", "0.5"), "--tool-radius"),
                            (("--rack", "--ka", "1.2"), "--ka"), (("--rack", "--bevel"), "--bevel"),
                            (("--rack-teeth", "5"), "--rack-teeth"), (("--rack", "--helix-hand", "left"), "--helix-angle"),
                            (("--rack", "--rack-teeth", "5", "--rack-length", "30"), "not both"),

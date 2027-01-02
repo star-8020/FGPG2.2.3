@@ -27,10 +27,10 @@ from ezdxf.layouts import Modelspace
 from matplotlib.figure import Figure
 
 from ..core import rack as racks, transformations
-from ..core.models import InfoNote
+from ..core.models import InfoNote, SkivingCutterParameters
 from ..core.rack import RackPair
 from ..core.tool_curves import ToolCurve
-from . import step_exporter
+from . import step_exporter, tool_exporter
 from .dxf_exporter import GEAR_LAYERS, REFERENCE_LAYER, _render_tooth_profile
 from .image_exporter import _structured_profile_to_polyline
 
@@ -168,8 +168,11 @@ def export_image(pair: RackPair, path: str) -> str:
 
 def write_rack_pair(pair: RackPair, working_dir: str, base: str, inputs: Dict[str, object], step: bool = False,
                     dxf_reference: bool = False, step_tolerance: float = 0.0,
-                    pin_diameter: Optional[float] = None) -> Tuple[str, Dict[str, object]]:
+                    pin_diameter: Optional[float] = None,
+                    tools: Optional[SkivingCutterParameters] = None) -> Tuple[str, Dict[str, object]]:
     """Write every file of a run; returns the report and the paths by kind.
+
+    ``tools``: also write the cutting tools of the pinion, with this skiving cutter.
 
     ``inputs`` go into the ``.json`` record, which both the GUI and ``--params`` can load again.
 
@@ -201,6 +204,12 @@ def write_rack_pair(pair: RackPair, working_dir: str, base: str, inputs: Dict[st
         accuracies: List[object] = []
         paths["step"] = rack_solid.write_steps(pair, working_dir, base, step_tolerance, accuracies)
         lines += [f"STEP accuracy   : {one.line()}" for one in accuracies]
+    tool_files = None
+    if tools is not None:
+        tool_files = tool_exporter.export_tools(working_dir, pair.params, pair.as_result(), base, tools, step,
+                                                gears=("driver",))
+        paths["tools"] = tool_files.paths
+        lines += tool_files.lines()
     report = "\n".join(lines)
     with open(path(".txt"), "w", encoding="utf-8") as handle:
         handle.write(report + "\n")
@@ -210,6 +219,10 @@ def write_rack_pair(pair: RackPair, working_dir: str, base: str, inputs: Dict[st
                         for kind, one in paths.items()},
               "rack": pair.mesh_data(), "pinion_inspection": found.to_dict(),
               "warnings": pair.warnings, "notes": pair.notes}
+    if pair.pinion.fillet_info is not None:
+        record["pinion_fillet"] = pair.pinion.fillet_info.to_dict()
+    if tool_files is not None:
+        record["tools"] = tool_files.to_dict()
     with open(path(".json"), "w", encoding="utf-8") as handle:
         json.dump(record, handle, indent=2, ensure_ascii=False)
     paths["json"] = path(".json")

@@ -43,9 +43,10 @@ from typing import Dict, List, Optional, Sequence, Tuple
 import numpy as np
 from scipy.optimize import brentq
 
-from . import gear_math, geometry_generator, helical, inspection, model3d, segmentation, tool_curves
+from . import gear_math, geometry_generator, helical, inspection, model3d, rack_fit, segmentation, tool_curves
 from .gear_core import _describe_undercut
-from .models import FLANK_SIDES, PAIR_OPTIONS, GearPairParameters, GearProfileGeometry, GearSpec, InfoNote
+from .models import (FLANK_SIDES, PAIR_OPTIONS, GearPairAnalysis, GearPairParameters, GearPairResult,
+                     GearProfileGeometry, GearSpec, InfoNote)
 from .options import option
 from .tool_curves import ToolCurve
 
@@ -278,6 +279,13 @@ class RackPair:
         back = -self.pitch_line_height
         return np.array([[self.first_end + self.length, back], [self.first_end, back]])
 
+    def as_result(self) -> GearPairResult:
+        """The pinion as gear 1 of a result, for what is made of gear pairs (solids, cutting tools); there
+        is no gear 2 in it."""
+
+        return GearPairResult(analysis=GearPairAnalysis(contact_ratio=0.0, center_distance=0.0),
+                              gear1=self.pinion, gear2=self.pinion, section=self.section)
+
     def mesh_place(self) -> Tuple[float, float]:
         """Where the origin of the rack frame lies in mesh, so that in the plane of the pinion's
         face I a tooth of the rack stands on the line of centres (also with an axial offset)."""
@@ -394,8 +402,8 @@ def _pinion_circles(pair: RackPair) -> Tuple[float, float]:
     """Tip and root radius of the pinion as drawn."""
 
     smallest, largest = model3d._outline_radii(pair.pinion.profile)
-    drawn = pair.pinion.profile.tip_radius
-    return float(largest if drawn is None else drawn), smallest
+    drawn, root = pair.pinion.profile.tip_radius, pair.pinion.profile.root_radius
+    return float(largest if drawn is None else drawn), float(smallest if root is None else root)
 
 
 # --- Curves ---------------------------------------------------------------------------------
@@ -661,10 +669,9 @@ def prepare(params: GearPairParameters) -> Tuple[GearPairParameters, List[str]]:
         raise ValueError("A rack meshes with an external gear: give gear 1 a positive number of teeth.")
     if params.herringbone:
         raise ValueError("A rack for a herringbone gear is not made yet: switch the herringbone option off.")
-    if params.root_fillet_method == "mating_optimized":
-        raise ValueError("The mating-optimised root fillet is fitted to gear 2, not to a rack: choose "
-                         "rack_trochoid or shaper_trochoid for the pinion.")
-    unused, changes = [], {}
+    unused, changes = [], {"mating_tool_radius": 0.0}   # the end mill check is made for gear pairs only
+    if params.root_fillet_method == "mating_optimized" and params.mating_tool_radius > 0:
+        unused.append("end mill")
     for one in UNUSED:
         if one.value_in(params) != one.default:
             changes[one.name_of_field] = one.default
@@ -692,6 +699,19 @@ def make_rack_pair(params: GearPairParameters, rack: Optional[RackParameters] = 
     rack = rack or RackParameters()
     given, unused = prepare(params)
     section = helical.transverse_parameters(given)
+    curves, sizes, notes = _tooth(given)
+    tip_form, root_form = sizes.tip_form, sizes.root_form
+    if rack.modified:
+        _check_starts(sizes, rack)
+        curves = _half_tooth(sizes, rack)
+        flank = [c for c in curves if c.role == "flank"]
+        tip_form, root_form = float(flank[0].start[1]), float(flank[-1].end[1])
+    if section.root_fillet_method == "mating_optimized":
+        radius = 0.5 * section.module * given.driver.teeth
+        section = replace(section, mate_rack=rack_fit.rack_tooth(
+            curves, given.driver.teeth, radius, float(np.deg2rad(section.pressure_angle_deg)),
+            float(np.cos(np.deg2rad(given.helix_angle_deg))), radius + given.driver.profile_shift * given.module,
+            rack.tip_relief + rack.root_relief + abs(rack.profile_slope) + rack.profile_crowning))
     draw = (geometry_generator.generate_tooth_profile if section.segmentation.tolerance is None
             else segmentation.fit)
     profile, teeth, pitch, align, status = draw(section, "driver")
@@ -701,13 +721,6 @@ def make_rack_pair(params: GearPairParameters, rack: Optional[RackParameters] = 
     pinion = GearProfileGeometry(profile=profile, teeth=int(teeth), pitch_angle=float(pitch),
                                  alignment_angle=float(align), undercut_status=_describe_undercut(status),
                                  notes=list(profile.notes))
-    curves, sizes, notes = _tooth(given)
-    tip_form, root_form = sizes.tip_form, sizes.root_form
-    if rack.modified:
-        _check_starts(sizes, rack)
-        curves = _half_tooth(sizes, rack)
-        flank = [c for c in curves if c.role == "flank"]
-        tip_form, root_form = float(flank[0].start[1]), float(flank[-1].end[1])
     depth = sizes.addendum + sizes.dedendum
     height = depth + DEFAULT_BODY * given.module if rack.height is None else float(rack.height)
     if not height > depth:
@@ -742,6 +755,9 @@ def make_rack_pair(params: GearPairParameters, rack: Optional[RackParameters] = 
                               "ends in the tooth spaces.")
     if unused:
         pair.notes.append(f"Not used by a rack and its pinion: {', '.join(unused)}.")
+    if profile.fillet_info is not None:
+        profile.fillet_info.distance_name = "the axis distance"
+        profile.fillet_info.tip_clearance = pair.mesh_data()["rack_tip_to_pinion_root_mm"]
     _check_mesh(pair)
     return pair
 
@@ -849,6 +865,8 @@ def report_lines(pair: RackPair) -> List[str]:
         f"Pinion          : d_Fa = {d['pinion_tip_form_diameter_mm']:.4f}, d_Nf = "
         f"{d['pinion_active_root_diameter_mm']:.4f}, d_Ff = {d['pinion_root_form_diameter_mm']:.4f} mm",
         f"Pinion undercut : {pair.pinion.undercut_status}",
+        *(f"Pinion fillet   : {line}" for line in
+          (pair.pinion.fillet_info.lines(pair.section.module) if pair.pinion.fillet_info is not None else ())),
         f"Mounting        : pinion axis to the rack's datum line {pair.distance:.4f} mm, to its back "
         f"{d['axis_to_back_mm']:.4f} mm",
         f"Clearance       : pinion tip to rack root {d['pinion_tip_to_rack_root_mm']:.4f} mm, rack tip to pinion root "

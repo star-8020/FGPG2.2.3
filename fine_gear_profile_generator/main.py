@@ -154,10 +154,7 @@ def run_headless_mode(
         params = replace(params)
         option_checks.check_cylindrical(params, overrides or {}, cutter_teeth)
         step_exporter.check_tolerance(step_tolerance)
-        skiving_inputs = {one.key: source[one.key] for source in (config_data.get('defaults') or {},
-                                                                  loaded, skiving or {})
-                          for one in options_of(SkivingCutterParameters) if source.get(one.key) is not None}
-        cutter_wanted = config_manager.skiving_parameters(skiving_inputs) if tool_shapes else None
+        cutter_wanted = _skiving_cutter(config_data, loaded, skiving) if tool_shapes else None
 
         working_dir = config_manager.resolve_working_directory(
             output_dir or config_manager.get_default_working_directory(config_data)
@@ -316,6 +313,14 @@ def run_headless_mode(
     return 0
 
 
+def _skiving_cutter(config_data: dict, loaded: dict, given: Optional[dict]) -> SkivingCutterParameters:
+    """The skiving cutter of the tool shapes: the values ``given``, then those of the parameter file, then the defaults."""
+
+    inputs = {one.key: source[one.key] for source in (config_data.get('defaults') or {}, loaded, given or {})
+              for one in options_of(SkivingCutterParameters) if source.get(one.key) is not None}
+    return config_manager.skiving_parameters(inputs)
+
+
 def run_rack_headless(
     output_dir: Optional[str] = None,
     fillet_method: Optional[str] = None,
@@ -329,6 +334,8 @@ def run_rack_headless(
     step_tolerance: float = 0.0,
     rack: Optional[dict] = None,
     given: Optional[dict] = None,
+    tool_shapes: bool = False,
+    skiving: Optional[dict] = None,
 ) -> int:
     """A rack in mesh with gear 1, without a GUI (core/rack.py, docs/rack.md).
 
@@ -365,6 +372,7 @@ def run_rack_headless(
             loaded = {**loaded, 'rack_teeth': None}
         wanted = config_manager.rack_parameters({**loaded, **asked})
         option_checks.check_needs(asked, wanted)
+        cutter_wanted = _skiving_cutter(config_data, loaded, skiving) if tool_shapes else None
         pair = racks.make_rack_pair(params, wanted)
         working_dir = config_manager.resolve_working_directory(
             output_dir or config_manager.get_default_working_directory(config_data))
@@ -376,9 +384,12 @@ def run_rack_headless(
         inputs = output_naming.inputs_from_parameters(params)
         inputs.update({'pin_diameter_1': '' if pin_diameter is None else pin_diameter,
                        **config_manager.rack_inputs(wanted)})
+        if cutter_wanted is not None:
+            inputs['tool_shapes'] = 'on'
+            inputs.update({one.key: one.value_in(cutter_wanted) for one in options_of(SkivingCutterParameters)})
         report, paths = rack_exporter.write_rack_pair(pair, working_dir, base, inputs, step=step,
                                                       dxf_reference=dxf_reference, step_tolerance=step_tolerance,
-                                                      pin_diameter=pin_diameter)
+                                                      pin_diameter=pin_diameter, tools=cutter_wanted)
     except Exception as exc:  # report any failure as a non-zero exit code
         if reserved is not None:
             output_naming.release_basename(*reserved)
@@ -744,7 +755,7 @@ def main(argv: Optional[list[str]] = None) -> None:
         if 'rack' in asked_for:
             sys.exit(run_rack_headless(args.output_dir, args.fillet_method, args.cutter_teeth, args.name,
                                        args.pin_diameter, args.params, overrides, args.dxf_reference, args.step,
-                                       args.step_tolerance, rack, given))
+                                       args.step_tolerance, rack, given, args.tool_shapes, skiving))
         sys.exit(run_headless_mode(args.output_dir, args.fillet_method, args.cutter_teeth, args.name,
                                    (args.pin_diameter, args.pin_diameter_2), args.tip_shortening,
                                    args.params, overrides, args.dxf_reference, args.dxf_sections,

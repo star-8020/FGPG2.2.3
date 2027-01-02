@@ -36,7 +36,7 @@ BEVEL_ONLY = tuple(one.dest for one in BEVEL_OPTIONS if one.flag)
 RACK_OPTIONS = options_of(RackParameters)
 RACK_ONLY = tuple(one.dest for one in RACK_OPTIONS)
 NOT_FOR_RACK = (*(one.dest for one in PAIR_OPTIONS if one.rack is not True),
-                'pin_diameter_2', 'dxf_sections', 'tool_shapes')
+                'pin_diameter_2', 'dxf_sections')
 
 # The same of a planetary set (``--planetary``) and of a cycloidal reducer (``--cycloid``).
 PLANETARY_OPTIONS = options_of(PlanetaryParameters)

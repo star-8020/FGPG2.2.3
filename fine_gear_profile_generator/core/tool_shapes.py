@@ -833,14 +833,15 @@ def gear_tool(space: GearSpace) -> Tuple[Optional[ToolShape], Optional[str]]:
         return None, f"{error}"
 
 
-def pair_tools(params: GearPairParameters, result: GearPairResult) -> Tuple[List[ToolShape], List[str]]:
-    """The tools of both gears and the reasons for those that do not exist.
+def pair_tools(params: GearPairParameters, result: GearPairResult,
+               gears: Sequence[str] = ("driver", "driven")) -> Tuple[List[ToolShape], List[str]]:
+    """The tools of both gears (or those in ``gears``) and the reasons for those that do not exist.
 
     ``params`` are the inputs the ``result`` was generated from (centre distance resolved).
     """
 
     tools, problems = [], []
-    for gear_type in ("driver", "driven"):
+    for gear_type in gears:
         tool, problem = gear_tool(gear_space(params, result, gear_type))
         if tool is not None:
             tools.append(tool)

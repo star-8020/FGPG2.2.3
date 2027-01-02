@@ -976,11 +976,12 @@ def tool_shape(space: GearSpace, given: SkivingCutterParameters) -> ToolShape:
 
 
 def pair_cutters(params: GearPairParameters, result: GearPairResult,
-                 given: SkivingCutterParameters) -> Tuple[List[ToolShape], List[str]]:
-    """Skiving cutters of both gears and the reasons for those that cannot be made."""
+                 given: SkivingCutterParameters,
+                 gears: Sequence[str] = ("driver", "driven")) -> Tuple[List[ToolShape], List[str]]:
+    """Skiving cutters of both gears (or those in ``gears``) and the reasons for those that cannot be made."""
 
     tools, problems = [], []
-    for gear_type in ("driver", "driven"):
+    for gear_type in gears:
         space = gear_space(params, result, gear_type)
         try:
             tools.append(tool_shape(space, given))
