@@ -15,6 +15,7 @@ from scipy.optimize import minimize_scalar
 from fine_gear_profile_generator.core import bevel_drawing as bd
 from fine_gear_profile_generator.core.bevel import polar_azimuth
 from fine_gear_profile_generator.core.bevel_blank import BevelGearPair, SpiralBevelPair, blank
+from fine_gear_profile_generator.tests.helpers import for_cases, split_cases
 
 STRAIGHT = BevelGearPair(teeth1=10, teeth2=30, module=3, face_width=20)  # gear 1 undercut
 SPIRAL = SpiralBevelPair(teeth1=12, teeth2=20, module=2, face_width=6, spiral_angle_deg=35)
@@ -30,6 +31,9 @@ TAPERED_PARALLEL = replace(TAPERED, dedendum_factor=1.4, tip_cone="parallel")
 HOBBED_PARALLEL = replace(TAPERED_PARALLEL, cutting="face_hobbing", blade_groups=3)
 LOCALISED = SpiralBevelPair(teeth1=12, teeth2=20, module=2, face_width=6, spiral_angle_deg=35,
                             lengthwise_crowning1=0.01, profile_crowning2=0.005, bias1=-0.004)
+PAIRS = {"straight": STRAIGHT, "spiral": SPIRAL, "undercut": UNDERCUT, "meeting": MEETING, "tapered": TAPERED,
+         "hobbed": HOBBED, "straight_parallel": STRAIGHT_PARALLEL, "tapered_parallel": TAPERED_PARALLEL,
+         "hobbed_parallel": HOBBED_PARALLEL, "localised": LOCALISED}
 
 
 def _distance_to_section(gear, point, side_name, role):
@@ -54,28 +58,28 @@ def _distance_to_section(gear, point, side_name, role):
     return best
 
 
+@split_cases
 class BackConeTests(unittest.TestCase):
 
-    def test_spiral_back_cone_lies_on_the_teeth(self):
+    @for_cases(("spiral", "1"), ("spiral", "2"), ("undercut", "1"), ("meeting", "2"), ("localised", "1"),
+               ("localised", "2"), ("tapered", "1"), ("tapered", "2"), ("hobbed", "1"), ("hobbed", "2"))
+    def test_spiral_back_cone_lies_on_the_teeth(self, case):
         # Every point of the outline is on the generated tooth (on its sphere about the apex)
         # and on the back cone (R cos(theta - delta) = R_c), at heel, mean point and toe,
         # also with an undercut pinion and where gear 2's root fillets meet.
-        cases = [(SPIRAL, 1), (SPIRAL, 2), (UNDERCUT, 1), (MEETING, 2), (LOCALISED, 1), (LOCALISED, 2),
-                 (TAPERED, 1), (TAPERED, 2), (HOBBED, 1), (HOBBED, 2)]
-        for pair, number in cases:
-            gear = bd.DrawingGear(pair, number)
-            for cone_distance in (gear.outer, gear.mean, gear.inner):
-                tooth = gear.back_cone_tooth(cone_distance)
-                for role, side, phi_t in tooth.parts:
-                    points = tooth.point_3d(phi_t)
-                    theta, _ = polar_azimuth(points / np.linalg.norm(points, axis=1)[:, None])
-                    on_cone = np.linalg.norm(points, axis=1) * np.cos(theta - gear.delta)
-                    np.testing.assert_allclose(on_cone, cone_distance, rtol=0, atol=1e-9)
-                    if role not in ("flank", "root_fillet"):
-                        continue
-                    for point in points[::9]:
-                        with self.subTest(pair=pair.teeth1, gear=number, R=cone_distance, role=role, side=side):
-                            self.assertLess(_distance_to_section(gear, point, side, role), 1e-7)
+        gear = bd.DrawingGear(PAIRS[case[0]], int(case[1]))
+        for cone_distance in (gear.outer, gear.mean, gear.inner):
+            tooth = gear.back_cone_tooth(cone_distance)
+            for role, side, phi_t in tooth.parts:
+                points = tooth.point_3d(phi_t)
+                theta, _ = polar_azimuth(points / np.linalg.norm(points, axis=1)[:, None])
+                on_cone = np.linalg.norm(points, axis=1) * np.cos(theta - gear.delta)
+                np.testing.assert_allclose(on_cone, cone_distance, rtol=0, atol=1e-9)
+                if role not in ("flank", "root_fillet"):
+                    continue
+                for point in points[::9]:
+                    with self.subTest(R=cone_distance, role=role, side=side):
+                        self.assertLess(_distance_to_section(gear, point, side, role), 1e-7)
 
     def test_spiral_back_cone_parts_and_depths(self):
         gear = bd.DrawingGear(MEETING, 2)
@@ -229,75 +233,74 @@ class OtherViewTests(unittest.TestCase):
             gears[0].blank_outline(1000.0)
 
 
+@split_cases
 class NormalSectionTests(unittest.TestCase):
     """The tooth in the plane square to its middle line at the mean point."""
 
-    CASES = [(STRAIGHT, 1), (STRAIGHT, 2), (SPIRAL, 1), (SPIRAL, 2), (UNDERCUT, 1), (MEETING, 2), (LOCALISED, 1),
-             (TAPERED, 2), (HOBBED, 1), (HOBBED, 2), (STRAIGHT_PARALLEL, 1), (STRAIGHT_PARALLEL, 2),
-             (TAPERED_PARALLEL, 1), (HOBBED_PARALLEL, 2)]
+    @staticmethod
+    def section(name, number):
+        gear = bd.DrawingGear(PAIRS[name], number)
+        return gear, gear.normal_section()
 
-    @classmethod
-    def setUpClass(cls):
-        cls.sections = {(id(p), g): (bd.DrawingGear(p, g), bd.DrawingGear(p, g).normal_section()) for p, g in cls.CASES}
-
-    def test_in_the_plane_and_on_the_teeth(self):
-        for pair, number in self.CASES:
-            gear, section = self.sections[(id(pair), number)]
-            self.assertEqual([r for r, _, _ in section.parts],
-                             ["bottom_land", "root_fillet", "flank", "top_land", "flank", "root_fillet", "bottom_land"])
-            for (_, _, a), (_, _, b) in zip(section.parts[:-1], section.parts[1:], strict=True):
-                np.testing.assert_allclose(a[-1], b[0], atol=1e-9)
-            for role, side, wh in section.parts:
-                points = section.point_3d(wh)
-                np.testing.assert_allclose((points - section.origin) @ section.along, 0.0, atol=1e-9)
-                theta, _ = polar_azimuth(points / np.linalg.norm(points, axis=1)[:, None])
-                radius = np.linalg.norm(points, axis=1)
-                with self.subTest(pair=pair.teeth1, gear=number, role=role, side=side):
-                    if role in ("top_land", "bottom_land"):
-                        if gear.spiral:
-                            cone = gear.model.face_polar if role == "top_land" else gear.model.root_polar
-                            expect = np.array([cone(float(r)) for r in radius])
-                        else:
-                            expect = (np.array([gear.blank.tip_polar(float(r)) for r in radius]) if role == "top_land"
-                                      else gear.blank.root_angle)
-                        np.testing.assert_allclose(theta, expect, atol=1e-11)
-                    elif gear.spiral:
-                        for point in points[1:-1:9]:  # the ends: the joins, checked by continuity
-                            self.assertLess(_distance_to_section(gear, point, side, role), 1e-7)
-                    else:
-                        # Straight: every point's direction lies on the tooth of the unit sphere.
-                        half = np.array([gear.section.half_thickness(float(t)) for t in theta])
-                        _, phi = polar_azimuth(points / radius[:, None])
-                        np.testing.assert_allclose(np.abs(phi), half, atol=1e-10)
-
-    def test_chord_and_tip(self):
-        for pair, number in self.CASES:
-            gear, section = self.sections[(id(pair), number)]
-            with self.subTest(pair=pair.teeth1, gear=number):
-                ends = section.point_3d(np.array(section.chord))
-                theta, phi = polar_azimuth(ends / np.linalg.norm(ends, axis=1)[:, None])
-                np.testing.assert_allclose(theta, gear.delta, atol=1e-12)  # on the pitch cone
-                for point, name, azimuth in zip(ends, ("lower", "upper"), phi, strict=True):
-                    radius = float(np.linalg.norm(point))
+    @for_cases(("straight", "1"), ("straight", "2"), ("spiral", "1"), ("spiral", "2"), ("undercut", "1"),
+               ("meeting", "2"), ("localised", "1"), ("tapered", "2"), ("hobbed", "1"), ("hobbed", "2"),
+               ("straight_parallel", "1"), ("straight_parallel", "2"), ("tapered_parallel", "1"),
+               ("hobbed_parallel", "2"))
+    def test_in_the_plane_and_on_the_teeth(self, case):
+        gear, section = self.section(case[0], int(case[1]))
+        self.assertEqual([r for r, _, _ in section.parts],
+                         ["bottom_land", "root_fillet", "flank", "top_land", "flank", "root_fillet", "bottom_land"])
+        for (_, _, a), (_, _, b) in zip(section.parts[:-1], section.parts[1:], strict=True):
+            np.testing.assert_allclose(a[-1], b[0], atol=1e-9)
+        for role, side, wh in section.parts:
+            points = section.point_3d(wh)
+            np.testing.assert_allclose((points - section.origin) @ section.along, 0.0, atol=1e-9)
+            theta, _ = polar_azimuth(points / np.linalg.norm(points, axis=1)[:, None])
+            radius = np.linalg.norm(points, axis=1)
+            with self.subTest(role=role, side=side):
+                if role in ("top_land", "bottom_land"):
                     if gear.spiral:
-                        s = gear.model.section(radius)
-                        self.assertAlmostEqual(s.azimuth(getattr(s, name), gear.delta), float(azimuth), delta=1e-11)
+                        cone = gear.model.face_polar if role == "top_land" else gear.model.root_polar
+                        expect = np.array([cone(float(r)) for r in radius])
                     else:
-                        half = gear.section.half_thickness(gear.delta)
-                        self.assertAlmostEqual(abs(float(azimuth)), half, delta=1e-12)
-                tip = section.point_3d(section.tip)[0]
-                face = (gear.model.face_polar if gear.spiral else gear.blank.tip_polar)(float(np.linalg.norm(tip)))
-                self.assertAlmostEqual(float(polar_azimuth(tip / np.linalg.norm(tip))[0]), face, delta=1e-12)
-                a, b = section.chord
-                self.assertAlmostEqual(float((section.tip - section.chord_middle) @ (b - a)), 0.0, delta=1e-10)
+                        expect = (np.array([gear.blank.tip_polar(float(r)) for r in radius]) if role == "top_land"
+                                  else gear.blank.root_angle)
+                    np.testing.assert_allclose(theta, expect, atol=1e-11)
+                elif gear.spiral:
+                    for point in points[1:-1:9]:  # the ends: the joins, checked by continuity
+                        self.assertLess(_distance_to_section(gear, point, side, role), 1e-7)
+                else:
+                    # Straight: every point's direction lies on the tooth of the unit sphere.
+                    half = np.array([gear.section.half_thickness(float(t)) for t in theta])
+                    _, phi = polar_azimuth(points / radius[:, None])
+                    np.testing.assert_allclose(np.abs(phi), half, atol=1e-10)
+        self._chord_and_tip(gear, section)
+
+    def _chord_and_tip(self, gear, section):
+        ends = section.point_3d(np.array(section.chord))
+        theta, phi = polar_azimuth(ends / np.linalg.norm(ends, axis=1)[:, None])
+        np.testing.assert_allclose(theta, gear.delta, atol=1e-12)  # on the pitch cone
+        for point, name, azimuth in zip(ends, ("lower", "upper"), phi, strict=True):
+            radius = float(np.linalg.norm(point))
+            if gear.spiral:
+                s = gear.model.section(radius)
+                self.assertAlmostEqual(s.azimuth(getattr(s, name), gear.delta), float(azimuth), delta=1e-11)
+            else:
+                half = gear.section.half_thickness(gear.delta)
+                self.assertAlmostEqual(abs(float(azimuth)), half, delta=1e-12)
+        tip = section.point_3d(section.tip)[0]
+        face = (gear.model.face_polar if gear.spiral else gear.blank.tip_polar)(float(np.linalg.norm(tip)))
+        self.assertAlmostEqual(float(polar_azimuth(tip / np.linalg.norm(tip))[0]), face, delta=1e-12)
+        a, b = section.chord
+        self.assertAlmostEqual(float((section.tip - section.chord_middle) @ (b - a)), 0.0, delta=1e-10)
 
     def test_classical_chordal_values(self):
         # The usual virtual-gear (Tredgold) approximation in the normal section: a spur gear of
         # pitch diameter d_vn = d_m / (cos(delta) cos^2(beta)), s_c = d_vn sin(s / d_vn),
         # h_c = h_a + d_vn (1 - cos(s / d_vn)) / 2.  The exact section agrees within 2 um (4 um for
         # the 10-tooth straight pinion, where the approximation is coarser).
-        for pair, number in ((SPIRAL, 1), (SPIRAL, 2), (HOBBED, 1), (STRAIGHT, 1), (STRAIGHT, 2)):
-            gear, section = self.sections[(id(pair), number)]
+        for name, number in (("spiral", 1), ("spiral", 2), ("hobbed", 1), ("straight", 2), ("straight", 1)):
+            pair, (gear, section) = PAIRS[name], self.section(name, number)
             r_m, delta, beta = gear.mean, gear.delta, section.spiral_angle
             if gear.spiral:
                 s, h_a = pair.tooth_thickness(number), pair.depths(number)[0]
@@ -311,8 +314,7 @@ class NormalSectionTests(unittest.TestCase):
                 self.assertAlmostEqual(section.chordal_addendum, h_a + d_v * (1 - math.cos(s / d_v)) / 2,
                                        delta=tolerance)
         # Straight: every tooth surface is a cone through the apex, so the section scales with R
-        # (here the chord in closed form).
-        gear, section = self.sections[(id(STRAIGHT), 1)]
+        # (here the chord of the last one, gear 1, in closed form).
         half, d = gear.section.half_thickness(gear.delta), gear.delta
         chord = 2 * gear.mean * math.sin(d) * math.sin(half) / (math.sin(d) ** 2 * math.cos(half) + math.cos(d) ** 2)
         self.assertAlmostEqual(section.chordal_thickness, chord, places=11)

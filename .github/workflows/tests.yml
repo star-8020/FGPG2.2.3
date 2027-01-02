@@ -15,6 +15,9 @@ concurrency:
 
 # The solid and STEP tests (marked `step`) have jobs of their own (`-3d`), which run beside
 # the others: every test still runs on every platform, on pull requests as on main.
+# Each job is there twice, with one half of its tests (FGPG_TEST_SHARD, see tests/conftest.py;
+# tests/test_shards.py checks that the halves are the whole): how long a run takes is how long its
+# slowest job takes, and the runners' speeds differ by a factor of two.
 # --dist worksteal: a worker that is done takes tests over from the others, so that the
 # few long tests don't keep one worker busy at the end.
 jobs:
@@ -24,6 +27,9 @@ jobs:
       fail-fast: false
       matrix:
         python-version: ["3.12", "3.14", "3.15"]
+        shard: ["1/2", "2/2"]
+    env:
+      FGPG_TEST_SHARD: ${{ matrix.shard }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
@@ -34,10 +40,10 @@ jobs:
       # The package with its dev tools (pytest, pytest-xdist, ruff) and the fgpg command.
       - run: pip install -e ".[dev]"
       - run: ruff check .
-      # The tests run in parallel (pytest-xdist), except the Tkinter GUI tests,
-      # which run on their own under xvfb (a virtual display).
+      # The tests run in parallel (pytest-xdist); the Tkinter GUI tests on their own,
+      # under xvfb (a virtual display).
       - run: python -m pytest -n auto --dist worksteal -q -rs --ignore=fine_gear_profile_generator/tests/test_gui.py
-      - run: xvfb-run -a python -m pytest -q -rs fine_gear_profile_generator/tests/test_gui.py
+      - run: xvfb-run -a python -m pytest -n auto --dist worksteal -q -rs fine_gear_profile_generator/tests/test_gui.py
       - run: fgpg --headless --fillet-method shaper_trochoid --output-dir out
       - run: python -m fine_gear_profile_generator.main --headless --fillet-method mating_optimized --output-dir out
 
@@ -49,6 +55,9 @@ jobs:
       fail-fast: false
       matrix:
         python-version: ["3.12", "3.14"]
+        shard: ["1/2", "2/2"]
+    env:
+      FGPG_TEST_SHARD: ${{ matrix.shard }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
@@ -71,6 +80,9 @@ jobs:
         # 3.14 is the version install_windows.bat installs (with the optional 3D layer);
         # 3.15 is kept for 2D, without the 3D layer (OCP has no wheels for it yet).
         python-version: ["3.14", "3.15"]
+        shard: ["1/2", "2/2"]
+    env:
+      FGPG_TEST_SHARD: ${{ matrix.shard }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
@@ -105,11 +117,17 @@ jobs:
         run: .venv\Scripts\python.exe -m pytest -n auto --dist worksteal -q -rs -m "not step" --ignore=fine_gear_profile_generator/tests/test_gui.py
       - name: GUI tests in the installed environment
         shell: cmd
-        run: .venv\Scripts\python.exe -m pytest -q -rs fine_gear_profile_generator/tests/test_gui.py
+        run: .venv\Scripts\python.exe -m pytest -n auto --dist worksteal -q -rs fine_gear_profile_generator/tests/test_gui.py
 
   # The solid and STEP tests in the environment install_windows.bat makes on 3.14.
   windows-3d:
     runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ["1/2", "2/2"]
+    env:
+      FGPG_TEST_SHARD: ${{ matrix.shard }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7

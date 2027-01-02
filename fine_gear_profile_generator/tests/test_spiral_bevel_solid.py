@@ -25,6 +25,7 @@ BORE = 4.0
 @unittest.skipUnless(cad.available() or os.environ.get("FGPG_REQUIRE_CAD"), cad.INSTALL_HINT)
 class SpiralBevelSolidTests(unittest.TestCase):
     pair, number, bore = PAIR, 1, BORE
+    one_shard = True  # the solid takes long to build: all tests of it in one CI job (conftest.py)
 
     @classmethod
     def setUpClass(cls):
