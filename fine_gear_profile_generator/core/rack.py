@@ -45,7 +45,8 @@ from scipy.optimize import brentq
 
 from . import gear_math, geometry_generator, helical, inspection, model3d, segmentation, tool_curves
 from .gear_core import _describe_undercut
-from .models import (FLANK_SIDES, RATING_FIELDS, GearPairParameters, GearProfileGeometry, GearSpec, InfoNote)
+from .models import FLANK_SIDES, PAIR_OPTIONS, GearPairParameters, GearProfileGeometry, GearSpec, InfoNote
+from .options import option
 from .tool_curves import ToolCurve
 
 # Body (x m_n) between the root line and the back when no height is given (as a ring's rim).
@@ -61,18 +62,47 @@ ROLL_POINTS, ROLL_STEPS = 60, 241
 class RackParameters:
     """What is asked of the rack beyond the values it shares with gear 2."""
 
-    teeth: Optional[int] = None     # number of teeth; None: from the length, or the pinion's number
-    length: Optional[float] = None  # mm, instead of a number of teeth
-    height: Optional[float] = None  # mm, back to tip line; None: DEFAULT_BODY below the root line
-    # Profile modifications (mm): amounts as of a gear, starts as heights over the datum line
-    # (negative below it, towards the root).
-    tip_relief: float = 0.0
-    tip_relief_start: Optional[float] = None
-    root_relief: float = 0.0
-    root_relief_start: Optional[float] = None
-    profile_slope: float = 0.0      # > 0 towards the tip, < 0 towards the root, as on a gear
-    profile_crowning: float = 0.0
-    crowning_centre: Optional[float] = None  # None: the middle of the flank
+    # Its size: a number of teeth or a length; without both, as many teeth as the pinion has.
+    teeth: Optional[int] = option(
+        None, key='rack_teeth', section='rack', label="Rack Teeth", unit="[ea] (blank = z1)", flag='--rack-teeth',
+        group='rack', whole=True, name="The number of teeth of the rack",
+        help="number of teeth of the rack (default: as many as the pinion).")
+    length: Optional[float] = option(
+        None, key='rack_length', section='rack', label="Rack Length, L", unit="[mm] (instead of teeth)",
+        flag='--rack-length', group='rack', help="length of the rack [mm], instead of a number of teeth.")
+    # Back to tip line; None: DEFAULT_BODY below the root line.
+    height: Optional[float] = option(
+        None, key='rack_height', section='rack', label="Rack Height", unit="[mm] back to tip (blank = body 3 m_n)",
+        flag='--rack-height', group='rack',
+        help="height of the rack [mm], back to tip line (default: 3 m_n of body below the root line).")
+    # Profile modifications (mm): amounts as of a gear (slope > 0 towards the tip, < 0 towards the
+    # root), starts as heights over the datum line (negative below it, towards the root).
+    tip_relief: float = option(
+        0.0, key='rack_tip_relief', section='rack', label="Rack Tip Relief", unit="[mm] (blank = none)",
+        flag='--rack-tip-relief', group='rack', help="tip relief of the rack [mm] (0 = none).")
+    tip_relief_start: Optional[float] = option(
+        None, key='rack_tip_relief_start', section='rack', label="Tip Relief Start",
+        unit="[mm] height over datum line", flag='--rack-tip-relief-start', group='rack', needs='tip_relief',
+        help="where it starts: height over the datum line [mm], negative below it.")
+    root_relief: float = option(
+        0.0, key='rack_root_relief', section='rack', label="Rack Root Relief", unit="[mm] (blank = none)",
+        flag='--rack-root-relief', group='rack', help="root relief of the rack [mm] (0 = none).")
+    root_relief_start: Optional[float] = option(
+        None, key='rack_root_relief_start', section='rack', label="Root Relief Start",
+        unit="[mm] (negative = below it)", flag='--rack-root-relief-start', group='rack', needs='root_relief',
+        help="where it starts: height over the datum line [mm], negative below it.")
+    profile_slope: float = option(
+        0.0, key='rack_profile_slope', section='rack', label="Rack Profile Slope", unit="[mm] (+ = tip, blank = none)",
+        flag='--rack-profile-slope', group='rack',
+        help="profile slope of the rack [mm] (> 0 towards the tip, < 0 towards the root).")
+    profile_crowning: float = option(
+        0.0, key='rack_profile_crowning', section='rack', label="Rack Profile Crowning", unit="[mm] (blank = none)",
+        flag='--rack-profile-crowning', group='rack', help="profile crowning of the rack [mm] (0 = none).")
+    # None: the middle of the flank.
+    crowning_centre: Optional[float] = option(
+        None, key='rack_crowning_centre', section='rack', label="Crowning Centre", unit="[mm] height (blank = middle)",
+        flag='--rack-crowning-centre', group='rack', needs='profile_crowning',
+        help="its centre: height over the datum line [mm] (default: middle of the flank).")
 
     def __post_init__(self) -> None:
         if self.teeth is not None and self.length is not None:
@@ -616,25 +646,8 @@ def _half_tooth(sizes: _Sizes, asked: RackParameters, lead: Tuple[float, float] 
 
 # --- Inputs ------------------------------------------------------------------------------------
 
-# Values of a gear pair that a rack does not use: (field, its value when not given, what it is).
-UNUSED = (
-    ("center_distance", None, "centre distance a_w"),
-    ("tip_shortening", False, "tip shortening"),
-    ("driven_fillet_method", None, "fillet method of gear 2"),
-    ("driven_bore_diameter", 0.0, "bore diameter 2"),
-    ("rim_diameter", None, "ring rim diameter"),
-    ("driven_thickness_upper", None, "thickness deviations of gear 2"),
-    ("driven_thickness_lower", None, "thickness deviations of gear 2"),
-    ("driven_hob_protuberance", None, "hob protuberance of gear 2"),
-    ("driven_hob_protuberance_angle_deg", None, "hob protuberance of gear 2"),
-    ("driven_hob_allowance", None, "hob protuberance of gear 2"),
-    ("driven_tip_relief", 0.0, "profile modifications of gear 2 (the rack has its own)"),
-    ("driven_root_relief", 0.0, "profile modifications of gear 2 (the rack has its own)"),
-    ("driven_profile_slope", 0.0, "profile modifications of gear 2 (the rack has its own)"),
-    ("driven_profile_crowning", 0.0, "profile modifications of gear 2 (the rack has its own)"),
-    ("torque_t1", 0.0, "torque (contact stress and load capacity)"),
-    *((f.attr, None, "load capacity values") for f in RATING_FIELDS),
-)
+# Inputs of a gear pair that a rack does not use, with what they are in the note that names them.
+UNUSED = tuple(one for one in PAIR_OPTIONS if isinstance(one.rack, str))
 
 
 def prepare(params: GearPairParameters) -> Tuple[GearPairParameters, List[str]]:
@@ -652,11 +665,11 @@ def prepare(params: GearPairParameters) -> Tuple[GearPairParameters, List[str]]:
         raise ValueError("The mating-optimised root fillet is fitted to gear 2, not to a rack: choose "
                          "rack_trochoid or shaper_trochoid for the pinion.")
     unused, changes = [], {}
-    for name, blank, what in UNUSED:
-        if getattr(params, name) != blank:
-            changes[name] = blank
-            if what not in unused:
-                unused.append(what)
+    for one in UNUSED:
+        if one.value_in(params) != one.default:
+            changes[one.name_of_field] = one.default
+            if one.rack not in unused:
+                unused.append(one.rack)
     for side in FLANK_SIDES:
         mod = params.flank_line("driven", side)
         if mod.triangular_tip or mod.triangular_root:

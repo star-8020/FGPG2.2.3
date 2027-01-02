@@ -54,6 +54,26 @@ class TestGearAppGui(unittest.TestCase):
         self.assertEqual(sum(f.endswith('.dxf') for f in files), 2)
         self.assertIn('Saved FGPG_', self.app.status_var.get())
 
+    def test_every_input_is_in_the_window(self):
+        """Each has a field in the part that its definition names, and its value is used (core/options.py)."""
+
+        from fine_gear_profile_generator.core.models import unchecked_parameters
+        from fine_gear_profile_generator.tests.test_options import EVERY_INPUT, NO_FIELD, WANTED
+
+        for one in EVERY_INPUT:
+            if one.section:
+                self.assertIn(one.key, self.app.input_widgets)
+        self.app.flank_line_inputs = lambda: {'gear1': {'both': {'C_beta': '0.004'}}}
+        for one, value in WANTED.items():
+            if one.key in self.app.input_widgets:
+                self.app.vars[one.key].set(one.value_for_file(value) if one.is_flag else str(value))
+        with unchecked_parameters():
+            params = self.app._params_from_ui()
+        self.assertEqual(self.errors, [])
+        for one, value in WANTED.items():
+            if one.key not in NO_FIELD:
+                self.assertEqual(one.value_in(params), value, one.key)
+
     def test_shaper_frame_visibility_follows_method(self):
         self.app.vars['root_fillet_method'].set('shaper_trochoid')
         self.app._toggle_shaper_widgets()
@@ -64,18 +84,18 @@ class TestGearAppGui(unittest.TestCase):
 
     def test_mating_fillet_option(self):
         self.assertEqual(self.app.vars['mating_allowance'].get(), '0.05')
-        self.assertFalse(self.app.mating_allowance_widgets[1].grid_info())
+        self.assertFalse(self.app.input_widgets["mating_allowance"][1].grid_info())
         self.app.vars['root_fillet_method'].set('mating_optimized')
         self.app._toggle_shaper_widgets()
-        self.assertTrue(self.app.mating_allowance_widgets[1].grid_info())
+        self.assertTrue(self.app.input_widgets["mating_allowance"][1].grid_info())
         self.assertFalse(self.app.shaper_frame.grid_info())
         self.app.run_calculation()
         self.assertEqual(self.errors, [])
         self.assertTrue(self.app.status_var.get().startswith("Run: OK"))
         self.assertIn("Gear 1 fillet: rho_f", self.app.warning_var.get())
         # Ball end mill of the machining-centre mode (issue #41), shown with the method.
-        self.assertTrue(self.app.mating_tool_widgets[1].grid_info())
-        self.assertTrue(self.app.mating_machine_widgets[1].grid_info())
+        self.assertTrue(self.app.input_widgets["mating_tool_radius"][1].grid_info())
+        self.assertTrue(self.app.input_widgets["mating_tool_machine"][1].grid_info())
         self.assertEqual(self.app.vars['mating_tool_machine'].get(), '3+1')
         self.assertEqual(self.app.vars['mating_tool_entry'].get(), 'radial')
         self.assertEqual(self.app.vars['mating_tool_radius'].get(), '0.0')
@@ -95,8 +115,8 @@ class TestGearAppGui(unittest.TestCase):
         self.assertEqual(self.app._ui_values()['mating_tool_radius'], '0.7')
         self.app.vars['root_fillet_method'].set('rack_trochoid')
         self.app._toggle_shaper_widgets()
-        self.assertFalse(self.app.mating_tool_widgets[1].grid_info())
-        self.assertFalse(self.app.mating_length_widgets[1].grid_info())
+        self.assertFalse(self.app.input_widgets["mating_tool_radius"][1].grid_info())
+        self.assertFalse(self.app.input_widgets["mating_tool_length"][1].grid_info())
         self.assertEqual(self.app.vars['contact_ratio_drawn'].get(), "1.4784")
         self.app.vars['mating_allowance'].set('-1')
         self.app.run_calculation()

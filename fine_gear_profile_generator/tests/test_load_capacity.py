@@ -24,7 +24,7 @@ import numpy as np
 
 from fine_gear_profile_generator import main as fgpg_main
 from fine_gear_profile_generator.core import gear_core, load_capacity
-from fine_gear_profile_generator.core.models import RATING_FIELDS, GearPairParameters
+from fine_gear_profile_generator.core.models import RATING_OPTIONS, GearPairParameters
 from fine_gear_profile_generator.tests.test_basic_data import make_params
 from fine_gear_profile_generator.utils import config_manager, output_naming
 
@@ -64,13 +64,13 @@ class InputsTest(unittest.TestCase):
         make_params(base_pitch_deviation=0.0, mesh_misalignment=0.0)  # zero is allowed
 
     def test_parameter_file_round_trip(self):
-        values = {f.attr: 1.0 + i / 10 for i, f in enumerate(RATING_FIELDS)}
+        values = {f.name_of_field: 1.0 + i / 10 for i, f in enumerate(RATING_OPTIONS)}
         params = make_params(**values)
         back = GearPairParameters.from_dict(params.to_calculation_dict())
-        for f in RATING_FIELDS:
-            self.assertEqual(getattr(back, f.attr), values[f.attr], f.attr)
+        for f in RATING_OPTIONS:
+            self.assertEqual(getattr(back, f.name_of_field), values[f.name_of_field], f.name_of_field)
         old = {k: v for k, v in params.to_calculation_dict().items()
-               if k not in {f.params_key for f in RATING_FIELDS}}
+               if k not in {f.symbol for f in RATING_OPTIONS}}
         older = GearPairParameters.from_dict(old)  # files written before issue #44
         self.assertFalse(older.rating_requested())
 
@@ -87,9 +87,9 @@ class InputsTest(unittest.TestCase):
 
     def test_config_defaults_are_blank(self):
         defaults = config_manager.get_defaults(config_manager.load_app_config())
-        for f in RATING_FIELDS:
-            self.assertIn(f.config_key, defaults)
-            self.assertIsNone(defaults[f.config_key], f.config_key)
+        for f in RATING_OPTIONS:
+            self.assertIn(f.key, defaults)
+            self.assertIsNone(defaults[f.key], f.key)
         self.assertFalse(config_manager.get_default_gear_pair_parameters().rating_requested())
 
     def test_gear_2_values_default_to_gear_1(self):

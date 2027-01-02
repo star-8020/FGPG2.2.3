@@ -15,7 +15,7 @@ from typing import Dict, Iterable, Optional, Sequence, Union
 
 from ..core.bevel_blank import BevelGearPair, SpiralBevelPair
 from ..core.inspection import InspectionDimensions
-from ..core.models import RATING_FIELDS, GearPairParameters, GearPairResult, warning_notes
+from ..core.models import PAIR_OPTIONS, GearPairParameters, GearPairResult, warning_notes
 from ..core.rack import RackParameters
 
 # Every file a run may write is <base name> + one of these.
@@ -224,106 +224,8 @@ def write_run_record(
         json.dump(record, handle, indent=2, ensure_ascii=False)
 
 
-def _blank(value):
-    return '' if value is None else value
-
-
 def inputs_from_parameters(params: GearPairParameters) -> Dict[str, object]:
     """GUI-style input values for a parameter object (used by the headless mode)."""
 
-    values: Dict[str, object] = {
-        'module_m': params.module,
-        'teeth_number_z': params.driver.teeth,
-        'pressure_angle_alpha': params.pressure_angle_deg,
-        'offset_factor_x': params.driver.profile_shift,
-        'backlash_factor_b': params.backlash_factor,
-        'addendum_factor_a': params.addendum_factor,
-        'dedendum_factor_d': params.dedendum_factor,
-        'hob_edge_radius_c': params.hob_edge_radius,
-        'tooth_edge_radius_e': params.tooth_edge_radius,
-        'root_fillet_method': params.root_fillet_method,
-        'root_fillet_method_2': params.driven_fillet_method or 'same as gear 1',
-        'tip_shortening': 'on' if params.tip_shortening else 'off',
-        'mating_allowance': params.mating_allowance,
-        'mating_tool_radius': params.mating_tool_radius,
-        'mating_tool_neck': params.mating_tool_neck,
-        'mating_tool_scallop': params.mating_tool_scallop,
-        'mating_tool_machine': params.mating_tool_machine,
-        'mating_tool_entry': params.mating_tool_entry,
-        'mating_tool_holder': params.mating_tool_holder,
-        'mating_tool_length': params.mating_tool_length,
-        'helix_angle_beta': params.helix_angle_deg,
-        'helix_hand': params.helix_hand,
-        'face_width': params.face_width,
-        'face_width2': _blank(params.driven_face_width),
-        'axial_offset': params.axial_offset,
-        'bore_diameter': params.driver_bore_diameter,
-        'bore_diameter2': params.driven_bore_diameter,
-        'rim_diameter': _blank(params.rim_diameter),
-        'herringbone': params.herringbone,
-        'herringbone_gap': params.herringbone_gap,
-        'herringbone_round': params.herringbone_round,
-        'herringbone_groove_depth': _blank(params.herringbone_groove_depth),
-        'herringbone_relief': params.herringbone_relief,
-        'herringbone_relief_length': _blank(params.herringbone_relief_length),
-        'flank_line_modifications': params.flank_lines_dict() or None,
-        'speed_n1': params.speed_n1,
-        'torque_t1': params.torque_t1,
-        'elastic_modulus_e': params.elastic_modulus,
-        'poisson_ratio_nu': params.poisson_ratio,
-        'elastic_modulus_e2': _blank(params.driven_elastic_modulus),
-        'poisson_ratio_nu2': _blank(params.driven_poisson_ratio),
-        **{f.config_key: _blank(getattr(params, f.attr)) for f in RATING_FIELDS},
-        'center_distance_aw': '' if params.center_distance is None else params.center_distance,
-        'addendum_factor_a2': _blank(params.driven_addendum_factor),
-        'dedendum_factor_d2': _blank(params.driven_dedendum_factor),
-        'hob_edge_radius_c2': _blank(params.driven_hob_edge_radius),
-        'tooth_edge_radius_e2': _blank(params.driven_tooth_edge_radius),
-        'thickness_upper_esns': _blank(params.driver_thickness_upper),
-        'thickness_lower_esni': _blank(params.driver_thickness_lower),
-        'thickness_upper_esns2': _blank(params.driven_thickness_upper),
-        'thickness_lower_esni2': _blank(params.driven_thickness_lower),
-        'hob_protuberance_pr': params.hob_protuberance,
-        'hob_protuberance_angle': params.hob_protuberance_angle_deg,
-        'hob_allowance_q': params.hob_allowance,
-        'hob_protuberance_pr2': _blank(params.driven_hob_protuberance),
-        'hob_protuberance_angle2': _blank(params.driven_hob_protuberance_angle_deg),
-        'hob_allowance_q2': _blank(params.driven_hob_allowance),
-        'tip_chamfer_hk': params.tip_chamfer_height,
-        'tip_chamfer_angle': params.tip_chamfer_angle_deg,
-        'tip_chamfer_hk2': _blank(params.driven_tip_chamfer_height),
-        'tip_chamfer_angle2': _blank(params.driven_tip_chamfer_angle_deg),
-        'tip_relief_caa': params.tip_relief,
-        'tip_relief_dca': params.tip_relief_diameter,
-        'root_relief_caf': params.root_relief,
-        'root_relief_dcf': params.root_relief_diameter,
-        'tip_relief_caa2': params.driven_tip_relief,
-        'tip_relief_dca2': params.driven_tip_relief_diameter,
-        'root_relief_caf2': params.driven_root_relief,
-        'root_relief_dcf2': params.driven_root_relief_diameter,
-        'profile_slope_cha': params.profile_slope,
-        'profile_crowning_ca': params.profile_crowning,
-        'profile_crowning_dca': params.profile_crowning_diameter,
-        'profile_slope_cha2': params.driven_profile_slope,
-        'profile_crowning_ca2': params.driven_profile_crowning,
-        'profile_crowning_dca2': params.driven_profile_crowning_diameter,
-        'teeth_number_z2': params.driven.teeth,
-        'offset_factor_x2': params.driven.profile_shift,
-        'x_0': params.center_x,
-        'y_0': params.center_y,
-        'seg_involute': params.segmentation.involute,
-        'seg_edge_r': params.segmentation.edge,
-        'seg_root_r': params.segmentation.root_round,
-        'shape_tolerance': _blank(params.segmentation.tolerance),
-    }
-    if params.shaper_cutter is not None:
-        cutter = params.shaper_cutter
-        values.update({
-            'shaper_n0': cutter.teeth,
-            'shaper_tip_radius_factor': '' if cutter.tip_radius_factor is None else cutter.tip_radius_factor,
-            'shaper_protuberance_factor': cutter.protuberance_factor,
-            'shaper_profile_shift_x0': cutter.profile_shift,
-            'shaper_protuberance_angle': ('' if cutter.protuberance_angle_deg is None
-                                          else cutter.protuberance_angle_deg),
-        })
-    return values
+    return {one.key: one.value_for_file(one.value_in(params)) for one in PAIR_OPTIONS
+            if one.owner != 'shaper_cutter' or params.shaper_cutter is not None}

@@ -45,6 +45,8 @@ import math
 from dataclasses import dataclass, field
 from typing import Dict, Optional, Tuple, Union
 
+from .options import Option, option, options_of
+
 GEARS = (1, 2)
 # Tip cone of tapered teeth: through the apex (FGPG's default) or parallel to the mate's root cone.
 TIP_CONES = ("apex", "parallel")
@@ -76,16 +78,25 @@ class BevelGearPair:
     teeth2: int
     module: float
     face_width: float
-    shaft_angle_deg: float = 90.0
+    shaft_angle_deg: float = option(
+        90.0, key='bevel_shaft_angle', section='bevel', label="Shaft Angle, Sigma", unit="[deg] (blank = 90)",
+        flag='--shaft-angle', group='bevel', help="shaft angle Sigma [deg] (default 90).")
     pressure_angle_deg: float = 20.0
     addendum_factor: float = 1.0
     dedendum_factor: float = 1.25
-    edge_radius_factor: float = 0.2
+    edge_radius_factor: float = option(
+        0.2, key='bevel_edge_radius', section='bevel', label="Edge Radius, rho_a0*", unit="x m (blank = 0.2)")
     profile_shift1: float = 0.0
-    profile_shift2: Optional[float] = None
+    profile_shift2: Optional[float] = option(
+        None, key='bevel_x2', section='bevel', label="Offset Factor, x2 (bevel)", unit="(blank = -x1)")
     thickness_modification1: float = 0.0
     thickness_modification2: Optional[float] = None
-    tip_cone: str = "apex"
+    tip_cone: str = option(
+        'apex', key='bevel_tip_cone', flag='--bevel-tip-cone', group='bevel', section='bevel',
+        label="Tip Cone (straight, tapered)", unit="(parallel to mate's root: Gleason)", choices=TIP_CONES,
+        help="tip cone of tapered teeth, through the apex (default) or parallel to the mate's root cone "
+             "(Gleason's convention: the same clearance along the face). A spiral bevel pair needs "
+             "--bevel-depth tapered for it.")
 
     def teeth(self, gear: int) -> int:
         return self.teeth1 if gear == 1 else self.teeth2
@@ -417,9 +428,17 @@ class SpiralBevelPair:
     teeth2: int
     module: float
     face_width: float
-    spiral_angle_deg: float = 35.0
-    hand: str = "right"
-    cutter_radius: Optional[float] = None
+    spiral_angle_deg: float = option(
+        35.0, key='bevel_spiral_angle', section='bevel', label="Spiral Angle, beta_m",
+        unit="[deg] (blank = straight bevel)", flag='--spiral-angle', group='bevel',
+        help="mean spiral angle beta_m [deg]; makes a face-milled spiral bevel pair instead of a straight one.")
+    hand: str = option(
+        'right', key='bevel_spiral_hand', flag='--spiral-hand', group='spiral', section='bevel',
+        label="Spiral Hand (gear 1)", choices=HANDS, name="spiral hand",
+        help="hand of spiral of gear 1 (default right).")
+    cutter_radius: Optional[float] = option(
+        None, key='bevel_cutter_radius', section='bevel', label="Cutter Radius, r_c", unit="[mm] (blank = R_m)",
+        flag='--cutter-radius', group='spiral', help="cutter radius r_c [mm] (default R_m).")
     shaft_angle_deg: float = 90.0
     pressure_angle_deg: float = 20.0
     addendum_factor: float = 1.0
@@ -429,17 +448,66 @@ class SpiralBevelPair:
     profile_shift2: Optional[float] = None
     thickness_modification1: float = 0.0
     thickness_modification2: Optional[float] = None
-    lengthwise_crowning1: float = 0.0
-    lengthwise_crowning2: float = 0.0
-    profile_crowning1: float = 0.0
-    profile_crowning2: float = 0.0
-    bias1: float = 0.0
-    bias2: float = 0.0
-    depth: str = "uniform"
-    blade_angle_relief1: float = 0.0
-    blade_angle_relief2: float = 0.0
-    cutting: str = "face_milling"
-    blade_groups: int = 5
+    lengthwise_crowning1: float = option(
+        0.0, key='bevel_lengthwise_crowning1', section='bevel_localisation', label="Lengthwise Crowning, gear 1",
+        unit="[mm] at toe and heel (0 = none)", flag='--lengthwise-crowning', dest='lengthwise_crowning1',
+        group='spiral',
+        help="lengthwise crowning of gear 1 [mm], nominal relief at toe and heel by a cutter radius mismatch "
+             "(default 0: exact conjugate teeth).")
+    lengthwise_crowning2: float = option(
+        0.0, key='bevel_lengthwise_crowning2', section='bevel_localisation', label="Lengthwise Crowning, gear 2",
+        unit="[mm] at toe and heel (0 = none)", flag='--lengthwise-crowning-2', dest='lengthwise_crowning2',
+        group='spiral',
+        help="lengthwise crowning of gear 2 [mm], nominal relief at toe and heel by a cutter radius mismatch "
+             "(default 0: exact conjugate teeth).")
+    profile_crowning1: float = option(
+        0.0, key='bevel_profile_crowning1', section='bevel_localisation', label="Profile Crowning, gear 1",
+        unit="[mm] at the tip (0 = none)", flag='--bevel-profile-crowning', dest='bevel_profile_crowning1',
+        group='spiral',
+        help="profile crowning of gear 1 [mm], relief at its tip on the mean sphere by circular-arc blades "
+             "(default 0).")
+    profile_crowning2: float = option(
+        0.0, key='bevel_profile_crowning2', section='bevel_localisation', label="Profile Crowning, gear 2",
+        unit="[mm] at the tip (0 = none)", flag='--bevel-profile-crowning-2', dest='bevel_profile_crowning2',
+        group='spiral',
+        help="profile crowning of gear 2 [mm], relief at its tip on the mean sphere by circular-arc blades "
+             "(default 0).")
+    bias1: float = option(
+        0.0, key='bevel_bias1', section='bevel_localisation', label="Bias (flank twist), gear 1",
+        unit="[mm] (0 = none)", flag='--bevel-bias', dest='bevel_bias1', group='spiral',
+        help="bias (flank twist) of gear 1 [mm], relief at heel tip and toe root, added at heel root and toe "
+             "tip (default 0).")
+    bias2: float = option(
+        0.0, key='bevel_bias2', section='bevel_localisation', label="Bias (flank twist), gear 2",
+        unit="[mm] (0 = none)", flag='--bevel-bias-2', dest='bevel_bias2', group='spiral',
+        help="bias (flank twist) of gear 2 [mm], relief at heel tip and toe root, added at heel root and toe "
+             "tip (default 0).")
+    depth: str = option(
+        'uniform', key='bevel_depth', flag='--bevel-depth', group='spiral', section='bevel',
+        label="Tooth Depth (spiral)", unit="(tapered: cones through the apex)", choices=DEPTHS, name="tooth depth",
+        help="tooth depth of the spiral bevel pair, uniform (default: face and root cones parallel to the "
+             "pitch cone) or tapered (through the apex; the same flanks).")
+    blade_angle_relief1: float = option(
+        0.0, key='bevel_blade_angle_relief1', section='bevel_localisation', label="Blade Angle Change, gear 1",
+        unit="[mm] at the tip (- root; 0 = none)", flag='--blade-angle-relief', dest='blade_angle_relief1',
+        group='spiral',
+        help="blade angle change of gear 1 [mm], relief at its tip on the mean sphere (negative: at its "
+             "root), about as much added on the other side of the pitch cone (default 0).")
+    blade_angle_relief2: float = option(
+        0.0, key='bevel_blade_angle_relief2', section='bevel_localisation', label="Blade Angle Change, gear 2",
+        unit="[mm] at the tip (- root; 0 = none)", flag='--blade-angle-relief-2', dest='blade_angle_relief2',
+        group='spiral',
+        help="blade angle change of gear 2 [mm], relief at its tip on the mean sphere (negative: at its "
+             "root), about as much added on the other side of the pitch cone (default 0).")
+    cutting: str = option(
+        'face_milling', key='bevel_cutting', flag='--bevel-cutting', group='spiral', section='bevel',
+        label="Cutting (spiral)", unit="(hobbing: continuous indexing)", choices=CUTTINGS, dashed=True, name="cutting",
+        help="face milling (default: single indexing, circular tooth line) or face hobbing (continuous "
+             "indexing, extended-epicycloid tooth line).")
+    blade_groups: int = option(
+        5, key='bevel_blade_groups', section='bevel', label="Blade Groups, z0", unit="(face hobbing; blank = 5)",
+        flag='--blade-groups', group='spiral', whole=True,
+        help="with --bevel-cutting face-hobbing: number of blade groups z_0 of the cutter (default 5).")
     tip_cone: str = "apex"
 
     def as_straight(self) -> BevelGearPair:
@@ -658,6 +726,13 @@ class SpiralBevelPair:
             lines.append("  Bias (relief at heel tip and toe root, nominal): " + ", ".join(
                 f"gear {g} {self.bias(g) * 1000:.1f} um" for g in twisted))
         return "\n".join(lines)
+
+
+# The backlash factor is no field of a pair: backlash_thickness makes thickness modifications of it.
+BACKLASH = Option('', 0.0, key='bevel_backlash', section='bevel', label="Backlash Factor, b (bevel)",
+                  unit="x m (blank or 0 = none)")
+# The inputs that only a bevel gear pair has; the others are those of a cylindrical pair with ``bevel=True``.
+BEVEL_OPTIONS = (*options_of(BevelGearPair), *options_of(SpiralBevelPair))
 
 
 def tip_clearances(pair: Union[BevelGearPair, SpiralBevelPair]) -> Tuple[float, float]:

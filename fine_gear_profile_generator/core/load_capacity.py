@@ -1,6 +1,6 @@
 """ISO 6336 load capacity of the pair: load factors, stresses and safety factors (issue #44).
 
-Report only, and only when one of the ISO 6336 inputs (``RATING_FIELDS`` in
+Report only, and only when one of the ISO 6336 inputs (``RATING_OPTIONS`` in
 :mod:`.models`) is given.  It builds on the contact stress report of
 :mod:`.contact_stress` (torque T1 and face width, ``F_t``, ``sigma_H0``, ``Z_B``,
 ``Z_D``, the stiffness ``c'`` and ``c_gamma_alpha``) and on the root form

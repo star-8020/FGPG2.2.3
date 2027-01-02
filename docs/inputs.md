@@ -257,3 +257,30 @@ diameter `m·(n0 + 2·x0 + 2·d)`. To draw the root that your cutter cuts, chang
 factor `d` until `d_a0` is your cutter's outside diameter. Example: m = 4 mm, α = 25°, ring
 z = −51, x = 0.2, b = 0.022658 and a 20-tooth cutter with `d` = 1.25 give `d_a0` = 90.0388 mm;
 `d` = 1.2451543 gives 90.0000 mm.
+
+## For developers: adding an input
+
+An input is defined once, as a field of the dataclass that holds its value: `GearPairParameters` in
+`core/models.py` for a gear pair, `RackParameters` in `core/rack.py`, `SkivingCutterParameters` in `core/models.py`
+and `BevelGearPair` or `SpiralBevelPair` in `core/bevel_blank.py`.
+
+```python
+tip_relief: float = option(
+    0.0, key='tip_relief_caa', section='gear1_more', label="Tip Relief, C_alpha_a", unit="[mm] (0 = none)",
+    flag='--tip-relief', group='profile', limit='>= 0', name="Tip relief C_alpha_a of gear 1",
+    help="tip relief C_alpha_a [mm] of gear 1. ISO 21771-1, 8.3.2.")
+```
+
+All of this comes from the definition, whose attributes are described in `core/options.py`:
+
+- the default, where `config.json` says nothing;
+- the reading and writing of settings files and run records;
+- the command-line option and its text in `--help`;
+- the limit and its error message, and the refusal of an option that would have no effect (`needs`);
+- what a rack leaves out (`rack`) and what a bevel pair uses too (`bevel`);
+- the field in the window.
+
+What is left to write is the calculation that uses the value, a check that takes several inputs together (in
+`__post_init__`) and a line in these documents. `tests/test_options.py` takes every input through a settings file and
+the command line, `tests/test_gui.py` through the window; they fail for one that is not defined this way or not
+documented.

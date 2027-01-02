@@ -13,35 +13,28 @@ from __future__ import annotations
 
 import argparse
 import difflib
-from typing import Dict, Iterable, List, NoReturn, Optional
+from typing import Dict, Iterable, List, NoReturn, Optional, Tuple
 
-from ..core.models import RATING_FIELDS, GearPairParameters
+from ..core.bevel_blank import BEVEL_OPTIONS
+from ..core.models import PAIR_OPTIONS, GearPairParameters
+from ..core.options import options_of
+from ..core.rack import RackParameters
 
 # argparse destinations that a headless bevel run reads.
 BEVEL_COMMON = frozenset((
-    'headless', 'bevel', 'output_dir', 'name', 'module', 'z1', 'z2', 'x1', 'x2', 'face_width',
-    'pressure_angle', 'backlash', 'a', 'd', 'c', 'bore', 'bore2', 'step', 'step_tolerance', 'dxf_reference',
-    'shaft_angle', 'spiral_angle', 'bevel_tip_cone'))
+    'headless', 'bevel', 'output_dir', 'name', 'step', 'step_tolerance', 'dxf_reference',
+    *(one.dest for one in PAIR_OPTIONS if one.bevel),
+    *(one.dest for one in BEVEL_OPTIONS if one.group == 'bevel')))
 # Those that only a spiral bevel pair (``--spiral-angle``) reads.
-SPIRAL_ONLY = (
-    'spiral_hand', 'cutter_radius', 'bevel_depth', 'bevel_cutting', 'blade_groups',
-    'lengthwise_crowning1', 'lengthwise_crowning2', 'bevel_profile_crowning1', 'bevel_profile_crowning2',
-    'bevel_bias1', 'bevel_bias2', 'blade_angle_relief1', 'blade_angle_relief2')
+SPIRAL_ONLY = tuple(one.dest for one in BEVEL_OPTIONS if one.group == 'spiral')
 # Those that only a bevel pair (``--bevel``) reads.
-BEVEL_ONLY = ('shaft_angle', 'spiral_angle', 'bevel_tip_cone') + SPIRAL_ONLY
+BEVEL_ONLY = tuple(one.dest for one in BEVEL_OPTIONS if one.flag)
 
 # Those that only a rack (``--rack``) reads, and the options of a gear pair that it does not read.
-RACK_ONLY = ('rack_teeth', 'rack_length', 'rack_height', 'rack_tip_relief', 'rack_tip_relief_start',
-             'rack_root_relief', 'rack_root_relief_start', 'rack_profile_slope', 'rack_profile_crowning',
-             'rack_crowning_centre')
-NOT_FOR_RACK = (
-    'z2', 'x2', 'center_distance', 'tip_shortening', 'bore2', 'rim_diameter', 'fillet_method_2', 'esns2', 'esni2',
-    'protuberance2', 'protuberance_angle2', 'allowance2', 'tip_relief2', 'tip_relief_d2', 'root_relief2',
-    'root_relief_d2', 'profile_slope2', 'profile_crowning2', 'profile_crowning_d2', 'pin_diameter_2', 'torque_t1',
-    'elastic_modulus', 'elastic_modulus2', 'poisson_ratio', 'poisson_ratio2', 'dxf_sections', 'tool_shapes',
-    'herringbone', 'herringbone_gap', 'herringbone_round', 'herringbone_groove_depth', 'herringbone_relief',
-    'herringbone_relief_length', 'mating_allowance', 'tool_radius', 'tool_neck', 'tool_scallop', 'tool_machine',
-    'tool_entry', 'tool_holder', 'tool_length', *(f.attr for f in RATING_FIELDS))
+RACK_OPTIONS = options_of(RackParameters)
+RACK_ONLY = tuple(one.dest for one in RACK_OPTIONS)
+NOT_FOR_RACK = (*(one.dest for one in PAIR_OPTIONS if one.rack is not True),
+                'pin_diameter_2', 'dxf_sections', 'tool_shapes')
 
 
 class HelpFormatter(argparse.HelpFormatter):
@@ -116,11 +109,35 @@ def check_rack(given: Dict[str, str]) -> None:
 def check_rack_modifications(asked: Dict[str, object], rack) -> None:
     """Raise ``ValueError`` for a start or centre given without the modification of the ``rack``."""
 
-    for start, amount in (("tip_relief_start", "tip_relief"), ("root_relief_start", "root_relief"),
-                          ("crowning_centre", "profile_crowning")):
-        if f"rack_{start}" in asked and not getattr(rack, amount):
-            raise ValueError(f"--rack-{start.replace('_', '-')} has no effect without "
-                             f"--rack-{amount.replace('_', '-')}.")
+    flag_of = {one.name_of_field: one.flag for one in RACK_OPTIONS}
+    for one in RACK_OPTIONS:
+        if one.needs and one.key in asked and not getattr(rack, one.needs):
+            raise ValueError(f"{one.flag} has no effect without {flag_of[one.needs]}.")
+
+
+def conditions(params: GearPairParameters, rack: bool = False) -> Dict[str, Tuple[object, str]]:
+    """What :attr:`.options.Option.needs` can name: ``{name: (whether it is so, the options for it)}``.
+
+    Every input is there by its field (met when its value is not 0 or off), and the
+    conditions that take more than one input.
+    """
+
+    methods = (params.fillet_method_for('driver'), params.fillet_method_for('driven'))
+    mating = 'mating_optimized' in methods
+    chamfers = [params.tip_chamfer(gear, rack=rack)[0] > 0 for gear in ('driver', 'driven')]
+    hobs = [params.protuberance(gear)[0] > 0 for gear in ('driver', 'driven')]
+    ring = params.driven.teeth < 0
+    return {
+        **{one.name_of_field: (one.value_in(params), one.flag) for one in PAIR_OPTIONS if not one.owner},
+        'shaper_trochoid': ('shaper_trochoid' in methods, "--fillet-method shaper_trochoid"),
+        'mating_optimized': (mating, "--fillet-method mating_optimized"),
+        'end_mill': (mating and params.mating_tool_radius > 0, "--fillet-method mating_optimized and --tool-radius"),
+        'chamfer': (any(chamfers), "--tip-chamfer"),
+        'chamfer2': (chamfers[1], "--tip-chamfer-2" if ring and not rack else "--tip-chamfer or --tip-chamfer-2"),
+        'hob': (any(hobs), "--protuberance"),
+        'hob2': (hobs[1], "--protuberance or --protuberance-2"),
+        'internal': (ring, "an internal gear 2 (--z2 below 0)"),
+    }
 
 
 def check_cylindrical(params: GearPairParameters, overrides: Dict[str, object],
@@ -133,43 +150,12 @@ def check_cylindrical(params: GearPairParameters, overrides: Dict[str, object],
     parameter file.  A value of 0 means "none" and is always accepted.
     """
 
-    methods = (params.fillet_method_for('driver'), params.fillet_method_for('driven'))
-    mating = 'mating_optimized' in methods
-    chamfers = [params.tip_chamfer(gear, rack=rack)[0] > 0 for gear in ('driver', 'driven')]
-    hobs = [params.protuberance(gear)[0] > 0 for gear in ('driver', 'driven')]
-    rules = [
-        ({'helix_hand': '--helix-hand'}, params.helix_angle_deg, "--helix-angle"),
-        ({'herringbone_gap': '--herringbone-gap', 'herringbone_round': '--herringbone-round',
-          'herringbone_groove_depth': '--herringbone-groove-depth', 'herringbone_relief': '--herringbone-relief',
-          'herringbone_relief_length': '--herringbone-relief-length'}, params.herringbone, "--herringbone"),
-        ({'cutter_teeth': '--cutter-teeth', 'cutter_tip_radius': '--cutter-tip-radius',
-          'cutter_protuberance': '--cutter-protuberance', 'cutter_shift': '--cutter-shift',
-          'cutter_protuberance_angle': '--cutter-protuberance-angle'},
-         'shaper_trochoid' in methods, "--fillet-method shaper_trochoid"),
-        ({'mating_allowance': '--mating-allowance', 'tool_radius': '--tool-radius'}, mating,
-         "--fillet-method mating_optimized"),
-        ({'tool_neck': '--tool-neck', 'tool_scallop': '--tool-scallop', 'tool_machine': '--tool-machine',
-          'tool_entry': '--tool-entry', 'tool_holder': '--tool-holder', 'tool_length': '--tool-length'},
-         mating and params.mating_tool_radius > 0, "--fillet-method mating_optimized and --tool-radius"),
-        ({'chamfer_angle': '--tip-chamfer-angle'}, any(chamfers), "--tip-chamfer"),
-        ({'chamfer_angle2': '--tip-chamfer-angle-2'}, chamfers[1],
-         "--tip-chamfer-2" if params.driven.teeth < 0 and not rack else "--tip-chamfer or --tip-chamfer-2"),
-        ({'protuberance_angle': '--protuberance-angle'}, any(hobs), "--protuberance"),
-        ({'protuberance_angle2': '--protuberance-angle-2'}, hobs[1], "--protuberance or --protuberance-2"),
-        ({'tip_relief_d': '--tip-relief-diameter'}, params.tip_relief, "--tip-relief"),
-        ({'root_relief_d': '--root-relief-diameter'}, params.root_relief, "--root-relief"),
-        ({'tip_relief_d2': '--tip-relief-diameter-2'}, params.driven_tip_relief, "--tip-relief-2"),
-        ({'root_relief_d2': '--root-relief-diameter-2'}, params.driven_root_relief, "--root-relief-2"),
-        ({'profile_crowning_d': '--profile-crowning-diameter'}, params.profile_crowning, "--profile-crowning"),
-        ({'profile_crowning_d2': '--profile-crowning-diameter-2'}, params.driven_profile_crowning,
-         "--profile-crowning-2"),
-        ({'rim_diameter': '--rim-diameter'}, params.driven.teeth < 0, "an internal gear 2 (--z2 below 0)"),
-    ]
     values = {**overrides, 'cutter_teeth': cutter_teeth}
-    problems: List[str] = []
-    for options, used, needs in rules:
-        unused = flags({name: flag for name, flag in options.items() if values.get(name)}, options)
-        if unused and not used:
-            problems.append(f"{unused} (needs {needs})")
-    if problems:
+    unused: Dict[str, List[str]] = {}
+    known = conditions(params, rack)
+    for one in PAIR_OPTIONS:
+        if one.needs and values.get(one.dest) and not known[one.needs][0]:
+            unused.setdefault(one.needs, []).append(one.flag)
+    if unused:
+        problems = [f"{', '.join(options)} (needs {known[needs][1]})" for needs, options in unused.items()]
         raise ValueError(f"these options would have no effect: {'; '.join(problems)}.")

@@ -15,134 +15,34 @@ import argparse
 import os
 import sys
 from dataclasses import replace
-from typing import Optional
+from typing import Dict, Iterable, Optional
 
 from . import cad
 from .core import gear_core, inspection, model3d, segmentation
-from .core.models import (FILLET_METHODS, HELIX_HANDS, RATING_FIELDS, TOOL_ENTRIES, TOOL_MACHINES,
-                          ShaperCutterParameters, labelled_notes, unchecked_parameters)
+from .core.bevel_blank import BEVEL_OPTIONS, BevelGearPair, SpiralBevelPair, backlash_thickness
+from .core.models import (PAIR_OPTIONS, PARTS, SkivingCutterParameters, labelled_notes, unchecked_parameters)
+from .core.options import Option, options_of
 from .io import dxf_exporter, image_exporter, step_exporter, tool_exporter, toolpath_exporter
 from .utils import config_manager, option_checks, output_naming
 
 
-def _apply_overrides(params, overrides: dict):
-    """Apply direct command-line values to ``params``.
+def _apply_overrides(params, overrides: Dict[str, object], options: Iterable[Option] = PAIR_OPTIONS):
+    """Put direct values (:attr:`.core.options.Option.dest`: value) over those of ``params``.
 
-    Gear values (``module``, ``z1``, ``z2``, ``x1``, ``x2``), the names in
-    :data:`FIELD_OVERRIDES` and the shaper cutter values in
-    :data:`CUTTER_OVERRIDES`; ``None`` entries are ignored.
+    ``None`` and missing entries are ignored.
     """
 
-    driver = params.driver
-    driven = params.driven
-    # dataclasses.replace re-runs __post_init__, so every value is validated.
-    if overrides.get('z1') is not None or overrides.get('x1') is not None:
-        driver = replace(driver,
-                         teeth=driver.teeth if overrides.get('z1') is None else overrides['z1'],
-                         profile_shift=driver.profile_shift if overrides.get('x1') is None
-                         else overrides['x1'])
-    if overrides.get('z2') is not None or overrides.get('x2') is not None:
-        driven = replace(driven,
-                         teeth=driven.teeth if overrides.get('z2') is None else overrides['z2'],
-                         profile_shift=driven.profile_shift if overrides.get('x2') is None
-                         else overrides['x2'])
-    module = params.module if overrides.get('module') is None else overrides['module']
-    values = {key: overrides[name] for key, name in FIELD_OVERRIDES
-              if overrides.get(name) is not None}
-    if (driver is not params.driver or driven is not params.driven or module != params.module
-            or values):
-        params = replace(params, module=module, driver=driver, driven=driven, **values)
-    if overrides.get('shape_tolerance') is not None:
-        params = replace(params, segmentation=replace(
-            params.segmentation, tolerance=config_manager.shape_tolerance(overrides['shape_tolerance'])))
-    cutter = {key: overrides[name] for key, name in CUTTER_OVERRIDES
-              if overrides.get(name) is not None}
-    if cutter:
-        base = params.shaper_cutter or ShaperCutterParameters()
-        params = replace(params, shaper_cutter=replace(base, **cutter))
-    return params
-
-
-# (GearPairParameters field, override name) for the direct command-line values.
-FIELD_OVERRIDES = (
-    ('pressure_angle_deg', 'pressure_angle'),
-    ('backlash_factor', 'backlash'),
-    ('addendum_factor', 'a'),
-    ('dedendum_factor', 'd'),
-    ('hob_edge_radius', 'c'),
-    ('tooth_edge_radius', 'e'),
-    ('helix_angle_deg', 'helix_angle'),
-    ('helix_hand', 'helix_hand'),
-    ('face_width', 'face_width'),
-    ('driven_face_width', 'face_width2'),
-    ('axial_offset', 'axial_offset'),
-    ('driver_bore_diameter', 'bore'),
-    ('driven_bore_diameter', 'bore2'),
-    ('rim_diameter', 'rim_diameter'),
-    ('herringbone', 'herringbone'),
-    ('herringbone_gap', 'herringbone_gap'),
-    ('herringbone_round', 'herringbone_round'),
-    ('herringbone_groove_depth', 'herringbone_groove_depth'),
-    ('herringbone_relief', 'herringbone_relief'),
-    ('herringbone_relief_length', 'herringbone_relief_length'),
-    ('speed_n1', 'speed_n1'),
-    ('torque_t1', 'torque_t1'),
-    ('elastic_modulus', 'elastic_modulus'),
-    ('poisson_ratio', 'poisson_ratio'),
-    ('driven_elastic_modulus', 'elastic_modulus2'),
-    ('driven_poisson_ratio', 'poisson_ratio2'),
-    # ISO 6336 load capacity inputs (issue #44): override name = the field name.
-    *((f.attr, f.attr) for f in RATING_FIELDS),
-    ('center_distance', 'center_distance'),
-    ('driven_addendum_factor', 'a2'),
-    ('driven_dedendum_factor', 'd2'),
-    ('driven_hob_edge_radius', 'c2'),
-    ('driven_tooth_edge_radius', 'e2'),
-    ('driver_thickness_upper', 'esns'),
-    ('driver_thickness_lower', 'esni'),
-    ('driven_thickness_upper', 'esns2'),
-    ('driven_thickness_lower', 'esni2'),
-    ('hob_protuberance', 'protuberance'),
-    ('hob_protuberance_angle_deg', 'protuberance_angle'),
-    ('hob_allowance', 'allowance'),
-    ('driven_hob_protuberance', 'protuberance2'),
-    ('driven_hob_protuberance_angle_deg', 'protuberance_angle2'),
-    ('driven_hob_allowance', 'allowance2'),
-    ('tip_chamfer_height', 'chamfer'),
-    ('tip_chamfer_angle_deg', 'chamfer_angle'),
-    ('driven_tip_chamfer_height', 'chamfer2'),
-    ('driven_tip_chamfer_angle_deg', 'chamfer_angle2'),
-    ('tip_relief', 'tip_relief'),
-    ('tip_relief_diameter', 'tip_relief_d'),
-    ('root_relief', 'root_relief'),
-    ('root_relief_diameter', 'root_relief_d'),
-    ('driven_tip_relief', 'tip_relief2'),
-    ('driven_tip_relief_diameter', 'tip_relief_d2'),
-    ('driven_root_relief', 'root_relief2'),
-    ('driven_root_relief_diameter', 'root_relief_d2'),
-    ('profile_slope', 'profile_slope'),
-    ('profile_crowning', 'profile_crowning'),
-    ('profile_crowning_diameter', 'profile_crowning_d'),
-    ('driven_profile_slope', 'profile_slope2'),
-    ('driven_profile_crowning', 'profile_crowning2'),
-    ('driven_profile_crowning_diameter', 'profile_crowning_d2'),
-    ('driven_fillet_method', 'fillet_method_2'),
-    ('mating_allowance', 'mating_allowance'),
-    ('mating_tool_radius', 'tool_radius'),
-    ('mating_tool_neck', 'tool_neck'),
-    ('mating_tool_scallop', 'tool_scallop'),
-    ('mating_tool_machine', 'tool_machine'),
-    ('mating_tool_entry', 'tool_entry'),
-    ('mating_tool_holder', 'tool_holder'),
-    ('mating_tool_length', 'tool_length'),
-)
-# (ShaperCutterParameters field, override name).
-CUTTER_OVERRIDES = (
-    ('tip_radius_factor', 'cutter_tip_radius'),
-    ('protuberance_factor', 'cutter_protuberance'),
-    ('profile_shift', 'cutter_shift'),
-    ('protuberance_angle_deg', 'cutter_protuberance_angle'),
-)
+    values: Dict[str, object] = {}
+    parts: Dict[str, Dict[str, object]] = {}
+    for one in options:
+        value = overrides.get(one.dest)
+        if value is not None:
+            into = parts.setdefault(one.owner, {}) if one.owner else values
+            into[one.name_of_field] = one.read(value) if one.read else value
+    for name, own in parts.items():
+        # dataclasses.replace re-runs __post_init__, so every value is validated.
+        values[name] = replace(getattr(params, name) or PARTS[name](), **own)
+    return replace(params, **values) if values else params
 
 
 def _with_params_file(config_data: dict, params_file: Optional[str]) -> tuple:
@@ -156,27 +56,20 @@ def _with_params_file(config_data: dict, params_file: Optional[str]) -> tuple:
     return config_manager.config_with_inputs(config_data, loaded), loaded
 
 
-def _given_parameters(config_data: dict, fillet_method: Optional[str], cutter_teeth: Optional[int],
-                      overrides: dict):
+def _given_parameters(config_data: dict, overrides: Dict[str, object]):
     """The inputs of a cylindrical run: the configuration with the direct values over it.
 
     Call it inside ``unchecked_parameters()`` and check the result with ``replace(params)``.
     """
 
     params = config_manager.get_default_gear_pair_parameters(config_data)
-    if fillet_method is not None:
-        params = replace(params, root_fillet_method=fillet_method)
-    if overrides.get('fillet_method_2') is not None:
-        params = replace(params, driven_fillet_method=overrides['fillet_method_2'])
+    methods = ('fillet_method', 'fillet_method_2')
+    params = _apply_overrides(params, overrides, [one for one in PAIR_OPTIONS if one.dest in methods])
     if params.shaper_cutter is None and 'shaper_trochoid' in (
             params.fillet_method_for('driver'), params.fillet_method_for('driven')):
         params = replace(params, shaper_cutter=config_manager.build_shaper_cutter_parameters(
             config_manager.get_shaper_defaults(config_data)))
-    params = _apply_overrides(params, overrides)
-    if cutter_teeth is not None:
-        base = params.shaper_cutter or ShaperCutterParameters()
-        params = replace(params, shaper_cutter=replace(base, teeth=cutter_teeth))
-    return params
+    return _apply_overrides(params, overrides)
 
 
 def run_headless_mode(
@@ -211,8 +104,8 @@ def run_headless_mode(
             ``.json`` record (the files the GUI's *Load* accepts).  Its values
             replace the ``config.json`` defaults; values it does not hold keep
             the defaults.  The other arguments still override it.
-        overrides: Direct values: ``module``, ``z1``, ``z2``, ``x1``, ``x2``
-            and the names in :data:`FIELD_OVERRIDES` and :data:`CUTTER_OVERRIDES`
+        overrides: Direct values by :attr:`.core.options.Option.dest`: ``module``, ``z1``, ``z2``,
+            ``x1``, ``x2`` and the others of :data:`.core.models.PAIR_OPTIONS`
             (for example ``a2``, ``d2``, ``c2``, ``e2`` for the basic rack of
             gear 2, ``esns``/``esni`` for the thickness limits); ``None``
             entries are ignored.  A centre distance sets ``x2`` (the given
@@ -229,7 +122,7 @@ def run_headless_mode(
             surfaces stay within this distance (mm) of it.
         tool_shapes: Also write the cutting tools of both gears (``io.tool_exporter``) as DXF
             files, with ``step`` as STEP files too, and their dimensions as ``<name>_tools.txt``.
-        skiving: Values of the skiving cutter (keys of ``config_manager.SKIVING_KEYS``) for
+        skiving: Values of the skiving cutter (the keys of its inputs, ``skiving_teeth`` ...) for
             ``tool_shapes``; ``None`` entries keep those of the parameter file or the defaults.
 
     Returns:
@@ -254,16 +147,14 @@ def run_headless_mode(
             )
         # The values of the file and of the command line are checked together (issue #128).
         with unchecked_parameters():
-            params = _given_parameters(config_data, fillet_method, cutter_teeth, overrides or {})
-            if tip_shortening is not None:
-                params = replace(params, tip_shortening=tip_shortening)
+            params = _given_parameters(config_data, {**(overrides or {}), 'fillet_method': fillet_method,
+                                                     'cutter_teeth': cutter_teeth, 'tip_shortening': tip_shortening})
         params = replace(params)
         option_checks.check_cylindrical(params, overrides or {}, cutter_teeth)
         step_exporter.check_tolerance(step_tolerance)
-        skiving_inputs = {key: value for source in (config_data.get('defaults') or {},
-                                                    loaded, skiving or {})
-                          for key, value in source.items()
-                          if key in dict(config_manager.SKIVING_KEYS) and value is not None}
+        skiving_inputs = {one.key: source[one.key] for source in (config_data.get('defaults') or {},
+                                                                  loaded, skiving or {})
+                          for one in options_of(SkivingCutterParameters) if source.get(one.key) is not None}
         cutter_wanted = config_manager.skiving_parameters(skiving_inputs) if tool_shapes else None
 
         working_dir = config_manager.resolve_working_directory(
@@ -332,7 +223,8 @@ def run_headless_mode(
             record_inputs[key] = '' if value is None else value
         if tool_files is not None:
             record_inputs['tool_shapes'] = 'on'
-            record_inputs.update({key: getattr(cutter_wanted, name) for key, name in config_manager.SKIVING_KEYS})
+            record_inputs.update({one.key: one.value_in(cutter_wanted)
+                                  for one in options_of(SkivingCutterParameters)})
         output_naming.write_run_record(
             record_path,
             record_inputs,
@@ -460,7 +352,8 @@ def run_rack_headless(
         if params_file is not None and pin_diameter is None:
             pin_diameter = config_manager.pin_diameters_from_inputs(loaded)[0]
         with unchecked_parameters():
-            params = _given_parameters(config_data, fillet_method, cutter_teeth, overrides or {})
+            params = _given_parameters(config_data, {**(overrides or {}), 'fillet_method': fillet_method,
+                                                     'cutter_teeth': cutter_teeth})
         params = replace(params)
         option_checks.check_cylindrical(params, overrides or {}, cutter_teeth, rack=True)
         asked = {key: value for key, value in (rack or {}).items() if value is not None}
@@ -514,7 +407,6 @@ def run_bevel_headless(args, given: dict) -> int:
     (:func:`.utils.option_checks.given_options`): one that this pair would not use is an error.
     """
 
-    from .core.bevel_blank import BevelGearPair, SpiralBevelPair, backlash_thickness
     from .io import bevel_exporter
 
     spiral = args.spiral_angle is not None
@@ -529,29 +421,18 @@ def run_bevel_headless(args, given: dict) -> int:
                                             ('--face-width', args.face_width)) if value is None]
         if missing:
             raise ValueError(f"a bevel gear pair needs {', '.join(missing)}.")
-        values = {'shaft_angle_deg': args.shaft_angle, 'pressure_angle_deg': args.pressure_angle,
+        values = {'pressure_angle_deg': args.pressure_angle,
                   'addendum_factor': args.a, 'dedendum_factor': args.d, 'edge_radius_factor': args.c,
-                  'profile_shift1': args.x1, 'profile_shift2': args.x2, 'tip_cone': args.bevel_tip_cone}
+                  'profile_shift1': args.x1, 'profile_shift2': args.x2}
+        for one in options_of(BevelGearPair) + (options_of(SpiralBevelPair) if spiral else ()):
+            if one.flag:
+                value = getattr(args, one.dest)
+                values[one.name_of_field] = value.replace('-', '_') if value and one.dashed else value
         values = {k: v for k, v in values.items() if v is not None}
         if args.backlash is not None:
             values.update(backlash_thickness(args.backlash, values.get('pressure_angle_deg')))
-        if spiral:
-            extra = {'hand': args.spiral_hand, 'cutter_radius': args.cutter_radius,
-                     'lengthwise_crowning1': args.lengthwise_crowning1,
-                     'lengthwise_crowning2': args.lengthwise_crowning2,
-                     'profile_crowning1': args.bevel_profile_crowning1,
-                     'profile_crowning2': args.bevel_profile_crowning2,
-                     'bias1': args.bevel_bias1, 'bias2': args.bevel_bias2, 'depth': args.bevel_depth,
-                     'blade_angle_relief1': args.blade_angle_relief1,
-                     'blade_angle_relief2': args.blade_angle_relief2,
-                     'cutting': args.bevel_cutting and args.bevel_cutting.replace('-', '_'),
-                     'blade_groups': args.blade_groups}
-            pair = SpiralBevelPair(teeth1=args.z1, teeth2=args.z2, module=args.module,
-                                   face_width=args.face_width, spiral_angle_deg=args.spiral_angle, **values,
-                                   **{k: v for k, v in extra.items() if v is not None})
-        else:
-            pair = BevelGearPair(teeth1=args.z1, teeth2=args.z2, module=args.module,
-                                 face_width=args.face_width, **values)
+        pair = (SpiralBevelPair if spiral else BevelGearPair)(
+            teeth1=args.z1, teeth2=args.z2, module=args.module, face_width=args.face_width, **values)
         config_data = config_manager.load_app_config()
         working_dir = config_manager.resolve_working_directory(
             args.output_dir or config_manager.get_default_working_directory(config_data))
@@ -588,285 +469,93 @@ HELP_EXAMPLES = """examples:
 More of them, with parameter files for typical gears, are in examples/README.md."""
 
 
+# The groups of options in ``--help``: (key, title, description).  A group lists its inputs in the
+# order of their definition (``Option.group``), after the switches that build_parser adds itself.
+OPTION_GROUPS = (
+    ('run', 'run and files', None),
+    ('pair', 'gear pair', 'Of a helical pair these are values of the normal section.'),
+    ('tooth', 'tooth proportions', 'Factors of the basic rack tooth profile (x m).'),
+    ('root', 'root fillet', 'How the root is made: by a rack or hob, by a shaper cutter, or fitted to the mate.'),
+    ('hob', 'protuberance hob and tip chamfer', None),
+    ('profile', 'profile modifications', 'ISO 21771-1, 8.3; each gear has its own. Flank line modifications '
+     '(8.4, 8.5) are given in a parameter file or the window.'),
+    ('body', 'face width and body', None),
+    ('herringbone', 'herringbone gears', None),
+    ('rack', 'rack in place of gear 2', 'With --rack; see docs/rack.md.'),
+    ('bevel', 'bevel gears', 'With --bevel; see docs/bevel.md.'),
+    ('spiral', 'spiral bevel gears', 'With --bevel --spiral-angle; see docs/bevel.md.'),
+    ('output', 'output files', 'Every run writes a DXF and a PNG file and a record or report.'),
+    ('tools', 'cutting tool shapes', 'The skiving options need --tool-shapes; see docs/tools.md.'),
+    ('measure', 'measurement', None),
+    ('load', 'load and speed', None),
+    ('rating', 'load capacity, ISO 6336', 'Reference values, not yet checked against the standard; they need '
+     '--torque and --face-width.'),
+    ('end_mill', 'ball end mill', 'For a root with --fillet-method mating_optimized; see docs/fillets.md.'),
+)
+
+
+def _add_option(group, one: Option) -> None:
+    """Add the command-line option of an input to its group."""
+
+    kind: Dict[str, object] = {'type': int if one.whole else float}
+    if one.is_flag:
+        kind = {'action': argparse.BooleanOptionalAction if one.negatable else 'store_true', 'default': None}
+    elif one.choices:
+        kind = {'choices': [word.replace('_', '-') if one.dashed else word for word in one.choices]}
+    group.add_argument(one.flag, dest=one.dest, help=one.help.replace('%', '%%'), **kind)
+
+
 def build_parser() -> option_checks.OptionParser:
-    """The command line: its options in groups by subject, which ``--help`` lists in this order."""
+    """The command line: its options in groups by subject, which ``--help`` lists in this order.
+
+    The inputs come from their definitions (:mod:`.core.options`); only the switches and the
+    options about files are added here.
+    """
 
     parser = option_checks.OptionParser(
         usage="%(prog)s [--headless] [options]",
         description="A fine gear profile generator for spur, helical and internal gears, racks and bevel gears. "
                     "Without options it opens the window; the others need --headless.",
         epilog=HELP_EXAMPLES, formatter_class=option_checks.HelpFormatter)
-    group = parser.add_argument_group
-    run = group('run and files')
-    pair = group('gear pair', 'Of a helical pair these are values of the normal section.')
-    tooth = group('tooth proportions', 'Factors of the basic rack tooth profile (x m).')
-    root = group('root fillet', 'How the root is made: by a rack or hob, by a shaper cutter, or fitted to the mate.')
-    hob = group('protuberance hob and tip chamfer')
-    profile = group('profile modifications', 'ISO 21771-1, 8.3; each gear has its own. Flank line modifications '
-                    '(8.4, 8.5) are given in a parameter file or the window.')
-    body = group('face width and body')
-    herringbone = group('herringbone gears')
-    rack = group('rack in place of gear 2', 'With --rack; see docs/rack.md.')
-    bevel = group('bevel gears', 'With --bevel; see docs/bevel.md.')
-    spiral = group('spiral bevel gears', 'With --bevel --spiral-angle; see docs/bevel.md.')
-    output = group('output files', 'Every run writes a DXF and a PNG file and a record or report.')
-    tools = group('cutting tool shapes', 'The skiving options need --tool-shapes; see docs/tools.md.')
-    measure = group('measurement')
-    load = group('load and speed')
-    rating = group('load capacity, ISO 6336', 'Reference values, not yet checked against the standard; they need '
-                   '--torque and --face-width.')
-    end_mill = group('ball end mill', 'For a root with --fillet-method mating_optimized; see docs/fillets.md.')
+    groups = {key: parser.add_argument_group(title, text) for key, title, text in OPTION_GROUPS}
+    run, rack, bevel, output, tools, measure = (
+        groups[key] for key in ('run', 'rack', 'bevel', 'output', 'tools', 'measure'))
 
     run.add_argument('--headless', action='store_true',
-                        help='Run without a GUI using the defaults from config.json (or --params FILE).')
+                     help='Run without a GUI using the defaults from config.json (or --params FILE).')
     run.add_argument('--output-dir', help='folder of the output files (default: working_directory of config.json).')
     run.add_argument('--params', metavar='FILE',
-                        help='read the gear inputs from a parameter file, an old '
-                             'Inputs.dat or a result .json (the files the GUI can Load). '
-                             'Values it does not hold come from config.json; the other options '
-                             'override it. Ready-made files are in examples/.')
-    pair.add_argument('--module', type=float, help='module m [mm].')
-    pair.add_argument('--z1', type=int, help='teeth of gear 1.')
-    pair.add_argument('--z2', type=int,
-                        help='teeth of gear 2 (negative for an internal gear).')
-    pair.add_argument('--x1', type=float, help='profile shift factor of gear 1.')
-    pair.add_argument('--x2', type=float, help='profile shift factor of gear 2.')
-    pair.add_argument('--helix-angle', type=float,
-                        help='helix angle beta [deg] (0 = spur). With a helix angle the '
-                             'module, pressure angle and profile shifts are normal-plane values.')
-    pair.add_argument('--helix-hand', choices=HELIX_HANDS,
-                        help='helix hand of gear 1 (an external mate has the other hand).')
-    body.add_argument('--face-width', type=float,
-                        help='face width [mm], for the overlap ratio, the contact stress and the solids.')
-    load.add_argument('--speed', dest='speed_n1', type=float,
-                        help='rotational speed n1 of gear 1 [rpm], for the mesh '
-                             'velocities (ISO 21771-1, 5.7).')
-    load.add_argument('--torque', dest='torque_t1', type=float,
-                        help='torque T1 on gear 1 [N m], for the Hertz contact stress '
-                             'along the path of contact (needs --face-width).')
-    load.add_argument('--elastic-modulus', type=float,
-                        help='modulus of elasticity of gear 1 [MPa] (default 206000, steel).')
-    load.add_argument('--elastic-modulus-2', dest='elastic_modulus2', type=float,
-                        help='modulus of elasticity of gear 2 [MPa] (default: gear 1).')
-    load.add_argument('--poisson', dest='poisson_ratio', type=float,
-                        help="Poisson's ratio of gear 1 (default 0.3, steel).")
-    load.add_argument('--poisson-2', dest='poisson_ratio2', type=float,
-                        help="Poisson's ratio of gear 2 (default: gear 1).")
-    for field in RATING_FIELDS:  # ISO 6336 load capacity (issue #44), reference values
-        rating.add_argument(f'--{field.option}', dest=field.attr, type=float,
-                            help=f'{field.label} {field.unit}.'.replace('%', '%%'))
-    pair.add_argument('--center-distance', type=float,
-                        help='given centre distance a_w [mm]; sets the profile shift of '
-                             'gear 2 (x2 is then not used). ISO 21771-1, 5.4.')
-    for flag, key, what in (('--addendum', 'a', 'addendum factor a'),
-                            ('--dedendum', 'd', 'dedendum factor d'),
-                            ('--hob-edge', 'c', 'hob edge radius factor c'),
-                            ('--tooth-edge', 'e', 'tooth edge radius factor e')):
-        tooth.add_argument(flag, dest=key, type=float,
-                            help=f'{what} (gear 1, and gear 2 unless given for it).')
-    for flag, key, what in (('--addendum-2', 'a2', 'addendum factor a'),
-                            ('--dedendum-2', 'd2', 'dedendum factor d'),
-                            ('--hob-edge-2', 'c2', 'hob edge radius factor c'),
-                            ('--tooth-edge-2', 'e2', 'tooth edge radius factor e')):
-        tooth.add_argument(flag, dest=key, type=float,
-                            help=f'{what} of the basic rack of gear 2 (default: the '
-                                 f'gear 1 value). ISO 21771-1, 9.2.')
-    for flag, key, what in (('--thickness-upper', 'esns', 'upper limit deviation E_sns'),
-                            ('--thickness-lower', 'esni', 'lower limit deviation E_sni'),
-                            ('--thickness-upper-2', 'esns2', 'upper limit deviation E_sns'),
-                            ('--thickness-lower-2', 'esni2', 'lower limit deviation E_sni')):
-        gear = 'gear 2' if key.endswith('2') else 'gear 1'
-        measure.add_argument(flag, dest=key, type=float,
-                            help=f'{what} of the normal tooth thickness of {gear} [mm]; '
-                                 f'gives the W and M ranges (give both limits). ISO 21771-1, 9.4.')
-    for flag, key, what in (('--protuberance', 'protuberance', 'protuberance pr [mm]'),
-                            ('--protuberance-angle', 'protuberance_angle',
-                             'protuberance angle alpha_pr [deg]'),
-                            ('--allowance', 'allowance', 'grinding allowance q [mm]'),
-                            ('--protuberance-2', 'protuberance2', 'protuberance pr [mm]'),
-                            ('--protuberance-angle-2', 'protuberance_angle2',
-                             'protuberance angle alpha_pr [deg]'),
-                            ('--allowance-2', 'allowance2', 'grinding allowance q [mm]')):
-        gear = 'gear 2 (default: the gear 1 value)' if key.endswith('2') else 'gear 1'
-        hob.add_argument(flag, dest=key, type=float,
-                            help=f'{what} of {gear}. '
-                                 f'ISO 21771-1, 8.2.1 and 9.2.1.')
-    for flag, key, what in (('--tip-chamfer', 'chamfer', 'tip chamfer height h_K [mm]'),
-                            ('--tip-chamfer-angle', 'chamfer_angle',
-                             'chamfering pressure angle alpha_KP0 [deg]'),
-                            ('--tip-chamfer-2', 'chamfer2', 'tip chamfer height h_K [mm]'),
-                            ('--tip-chamfer-angle-2', 'chamfer_angle2',
-                             'chamfering pressure angle alpha_KP0 [deg]')):
-        gear = 'gear 2 (default: the gear 1 value)' if key.endswith('2') else 'gear 1'
-        hob.add_argument(flag, dest=key, type=float,
-                            help=f'{what} of {gear}. ISO 21771-1, 8.2.2.')
-    for flag, key, what in (('--tip-relief', 'tip_relief', 'tip relief C_alpha_a [mm]'),
-                            ('--tip-relief-diameter', 'tip_relief_d',
-                             'tip relief start diameter d_C_alpha_a [mm]'),
-                            ('--root-relief', 'root_relief', 'root relief C_alpha_f [mm]'),
-                            ('--root-relief-diameter', 'root_relief_d',
-                             'root relief start diameter d_C_alpha_f [mm]')):
-        for suffix, gear in (('', 'gear 1'), ('-2', 'gear 2')):
-            profile.add_argument(flag + suffix, dest=key + suffix[1:], type=float,
-                                help=f'{what} of {gear}. ISO 21771-1, 8.3.2.')
-    for flag, key, what in (('--profile-slope', 'profile_slope',
-                             'profile slope modification C_H_alpha [mm] (+ = less material '
-                             'towards the tip, 8.3.3)'),
-                            ('--profile-crowning', 'profile_crowning',
-                             'profile crowning C_alpha [mm] (8.3.4)'),
-                            ('--profile-crowning-diameter', 'profile_crowning_d',
-                             'diameter of the crowning centre [mm] (0 = middle of the flank)')):
-        for suffix, gear in (('', 'gear 1'), ('-2', 'gear 2')):
-            profile.add_argument(flag + suffix, dest=key + suffix[1:], type=float,
-                                help=f'{what} of {gear}. ISO 21771-1.')
-    body.add_argument('--face-width-2', dest='face_width2', type=float,
-                        help='face width of gear 2 [mm] (default: that of gear 1).')
-    body.add_argument('--axial-offset', type=float,
-                        help='axial offset [mm] of the datum face of gear 2 from that of '
-                             'gear 1, towards face II (3D model).')
-    body.add_argument('--bore', type=float, help='bore diameter of gear 1 [mm] (0 = none).')
-    body.add_argument('--bore-2', dest='bore2', type=float,
-                        help='bore diameter of gear 2 [mm] (0 = none).')
-    body.add_argument('--rim-diameter', type=float,
-                        help='outer (rim) diameter of an internal gear [mm] '
-                             '(default: root diameter + 6 m).')
-    herringbone.add_argument('--herringbone', action='store_true', default=None,
-                        help='herringbone (double helical) gears: two helices of opposite hand, '
-                             'symmetric about the middle plane; --face-width is the total width B.')
-    herringbone.add_argument('--herringbone-gap', type=float,
-                        help='width of the gap between the two helices [mm] (0 = they meet).')
-    herringbone.add_argument('--herringbone-round', type=float,
-                        help='rounding of the middle zone [mm] either side of the middle plane, '
-                             'for halves that meet (0 = sharp apex).')
-    herringbone.add_argument('--herringbone-groove-depth', type=float,
-                        help='depth of the gap below the root circle [mm] (default 0.25 m).')
-    herringbone.add_argument('--herringbone-relief', type=float,
-                        help='backlash at the middle of halves that meet: relief [mm] of both '
-                             'flanks of both gears at the middle plane (0 = exact shape).')
-    herringbone.add_argument('--herringbone-relief-length', type=float,
-                        help='length [mm] of the middle relief either side of the middle plane '
-                             '(default: the rounding).')
+                     help='read the gear inputs from a parameter file, an old '
+                          'Inputs.dat or a result .json (the files the GUI can Load). '
+                          'Values it does not hold come from config.json; the other options '
+                          'override it. Ready-made files are in examples/.')
+    run.add_argument('--name',
+                     help='base name of the output files '
+                          '(default: gear data + time stamp, which never '
+                          'overwrites earlier files; files of a given name are replaced).')
     rack.add_argument('--rack', action='store_true',
-                        help='a rack in place of gear 2, spur or helical, in mesh with gear 1. Its tooth '
-                             'takes the gear 2 options --addendum-2, --dedendum-2, --hob-edge-2 (root radius), '
-                             '--tooth-edge-2 (tip round), --tip-chamfer-2 and --face-width-2 (default: as gear 1); '
-                             'see docs/rack.md.')
-    rack.add_argument('--rack-teeth', type=int,
-                        help='number of teeth of the rack (default: as many as the pinion).')
-    rack.add_argument('--rack-length', type=float,
-                        help='length of the rack [mm], instead of a number of teeth.')
-    rack.add_argument('--rack-height', type=float,
-                        help='height of the rack [mm], back to tip line (default: 3 m_n of '
-                             'body below the root line).')
-    for flag, what in (
-            ('--rack-tip-relief', 'tip relief of the rack [mm] (0 = none)'),
-            ('--rack-tip-relief-start', 'where it starts: height over the datum line [mm], negative below it'),
-            ('--rack-root-relief', 'root relief of the rack [mm] (0 = none)'),
-            ('--rack-root-relief-start', 'where it starts: height over the datum line [mm], negative below it'),
-            ('--rack-profile-slope', 'profile slope of the rack [mm] (> 0 towards the tip, < 0 towards the root)'),
-            ('--rack-profile-crowning', 'profile crowning of the rack [mm] (0 = none)'),
-            ('--rack-crowning-centre', 'its centre: height over the datum line [mm] (default: middle of the flank)')):
-        rack.add_argument(flag, type=float, help=f'{what}.')
+                      help='a rack in place of gear 2, spur or helical, in mesh with gear 1. Its tooth '
+                           'takes the gear 2 options --addendum-2, --dedendum-2, --hob-edge-2 (root radius), '
+                           '--tooth-edge-2 (tip round), --tip-chamfer-2 and --face-width-2 (default: as gear 1); '
+                           'see docs/rack.md.')
     bevel.add_argument('--bevel', action='store_true',
-                        help='a straight bevel gear pair instead of a cylindrical one (issue #45): '
-                             '--z1, --z2, --module (outer transverse module), --face-width are needed; '
-                             'see docs/bevel.md.')
-    bevel.add_argument('--shaft-angle', type=float,
-                        help='shaft angle Sigma [deg] (default 90).')
-    bevel.add_argument('--spiral-angle', type=float,
-                        help='mean spiral angle beta_m [deg]; makes a face-milled '
-                             'spiral bevel pair instead of a straight one.')
-    spiral.add_argument('--bevel-depth', choices=('uniform', 'tapered'),
-                        help='tooth depth of the spiral bevel pair, uniform '
-                             '(default: face and root cones parallel to the pitch cone) or tapered (through the '
-                             'apex; the same flanks).')
-    bevel.add_argument('--bevel-tip-cone', choices=('apex', 'parallel'),
-                        help="tip cone of tapered teeth, through the apex (default) or "
-                             "parallel to the mate's root cone (Gleason's convention: the same clearance along "
-                             "the face). A spiral bevel pair needs --bevel-depth tapered for it.")
-    spiral.add_argument('--bevel-cutting', choices=('face-milling', 'face-hobbing'),
-                        help='face milling (default: single indexing, '
-                             'circular tooth line) or face hobbing (continuous indexing, extended-epicycloid '
-                             'tooth line).')
-    spiral.add_argument('--blade-groups', type=int,
-                        help='with --bevel-cutting face-hobbing: number of blade '
-                             'groups z_0 of the cutter (default 5).')
-    spiral.add_argument('--spiral-hand', choices=('right', 'left'),
-                        help='hand of spiral of gear 1 (default right).')
-    spiral.add_argument('--cutter-radius', type=float,
-                        help='cutter radius r_c [mm] (default R_m).')
-    for flag, dest, gear in (('--lengthwise-crowning', 'lengthwise_crowning1', 1),
-                             ('--lengthwise-crowning-2', 'lengthwise_crowning2', 2)):
-        spiral.add_argument(flag, dest=dest, type=float,
-                            help=f'lengthwise crowning of gear {gear} [mm], '
-                                 'nominal relief at toe and heel by a cutter radius mismatch (default 0: '
-                                 'exact conjugate teeth).')
-    for flag, dest, gear in (('--bevel-profile-crowning', 'bevel_profile_crowning1', 1),
-                             ('--bevel-profile-crowning-2', 'bevel_profile_crowning2', 2)):
-        spiral.add_argument(flag, dest=dest, type=float,
-                            help=f'profile crowning of gear {gear} [mm], '
-                                 'relief at its tip on the mean sphere by circular-arc blades (default 0).')
-    for flag, dest, gear in (('--bevel-bias', 'bevel_bias1', 1), ('--bevel-bias-2', 'bevel_bias2', 2)):
-        spiral.add_argument(flag, dest=dest, type=float,
-                            help=f'bias (flank twist) of gear {gear} [mm], '
-                                 'relief at heel tip and toe root, added at heel root and toe tip (default 0).')
-    for flag, dest, gear in (('--blade-angle-relief', 'blade_angle_relief1', 1),
-                             ('--blade-angle-relief-2', 'blade_angle_relief2', 2)):
-        spiral.add_argument(flag, dest=dest, type=float,
-                            help=f'blade angle change of gear {gear} [mm], '
-                                 'relief at its tip on the mean sphere (negative: at its root), about as much '
-                                 'added on the other side of the pitch cone (default 0).')
-    pair.add_argument('--pressure-angle', type=float,
-                        help='pressure angle alpha [deg] (normal for helical gears).')
-    pair.add_argument('--backlash', type=float,
-                        help='backlash factor b: each flank of both gears moves in by b m / 2 '
-                             'normal to itself (bevel gears: default 0; with the module at the heel, for '
-                             'spiral teeth the mean normal module).')
-    end_mill.add_argument('--tool-radius', type=float,
-                        help='radius (mm) of the ball end mill the mating-optimised '
-                             'fillet has to fit (issue #41, external spur pairs; 0 = no limit).')
-    end_mill.add_argument('--tool-neck', type=float,
-                        help='neck diameter (mm) of that end mill, checked for access '
-                             'to the tooth space (default: twice the tool radius).')
-    end_mill.add_argument('--tool-scallop', type=float,
-                        help='largest scallop height (mm) between the end mill passes; '
-                             'writes the tool path as <name>_gear1_toolpath.csv and '
-                             '<name>_gear2_toolpath.csv (issue #41).')
-    end_mill.add_argument('--tool-machine', choices=TOOL_MACHINES,
-                        help='machine set-up of the end mill (issue #41): 3+1 (default), '
-                             '3+2, 4axis or 5axis.')
-    end_mill.add_argument('--tool-entry', choices=TOOL_ENTRIES,
-                        help='direction of entry of the end mill: radial (default; a ring '
-                             'gear from the bore with an angle head) or axial (from the face).')
-    end_mill.add_argument('--tool-holder', type=float,
-                        help='tool holder diameter (mm) checked against the teeth '
-                             '(0 = not checked).')
-    end_mill.add_argument('--tool-length', type=float,
-                        help='neck length (mm) from the ball centre to the holder '
-                             '(0 = not checked).')
-    root.add_argument('--fillet-method', choices=FILLET_METHODS,
-                        help='root fillet method (overrides config.json).')
-    root.add_argument('--fillet-method-2', choices=FILLET_METHODS,
-                        help='root fillet method of gear 2 (default: as gear 1).')
-    root.add_argument('--cutter-teeth', type=int,
-                        help='shaper cutter tooth count (overrides config.json).')
-    root.add_argument('--cutter-tip-radius', type=float,
-                        help='shaper cutter tip radius rho0/m (default: c).')
-    root.add_argument('--cutter-protuberance', type=float,
-                        help='shaper cutter protuberance delta0/m.')
-    root.add_argument('--cutter-shift', type=float,
-                        help='shaper cutter profile shift x0.')
-    root.add_argument('--cutter-protuberance-angle', type=float,
-                        help='normal pressure angle alpha_pr0 (deg) of the shaper '
-                             "cutter's protuberance flank, a secondary involute (ISO 21771-1, "
-                             '11.1.3); default: the tip round runs into the offset main flank.')
-    root.add_argument('--mating-allowance', type=float,
-                        help='centre distance allowance of the mating-optimised fillet '
-                             '(x m).')
-    output.add_argument('--shape-tolerance', type=float,
-                        help='largest shape error allowed [mm] (config.json: 0.0001); the points of '
-                             'every flank, root fillet and tip chamfer are then chosen for each gear '
-                             'so that its spline stays within it (0 = use the segment counts).')
+                       help='a straight bevel gear pair instead of a cylindrical one (issue #45): '
+                            '--z1, --z2, --module (outer transverse module), --face-width are needed; '
+                            'see docs/bevel.md.')
+    tools.add_argument('--tool-shapes', action='store_true',
+                       help='also write the cutting tools that make the two gears as drawn: the rack '
+                            'or hob, the shaper cutter or the largest ball end mill (by the root fillet '
+                            'method) and a power skiving cutter, as DXF files (with --step also as STEP '
+                            'files), and their dimensions as <name>_tools.txt. See docs/tools.md.')
+
+    for one in (*PAIR_OPTIONS, *option_checks.RACK_OPTIONS, *BEVEL_OPTIONS, *options_of(SkivingCutterParameters)):
+        if one.flag:
+            _add_option(groups[one.group], one)
+
+    output.add_argument('--dxf-reference', action='store_true',
+                        help='add a REFERENCE layer to the DXF with the operating pitch '
+                             'circles, the gear centres and the line of centres (bevel gears: the '
+                             'axes, pitch cones and the pitch circles of the developments).')
     output.add_argument('--dxf-sections', action='store_true',
                         help='helical gears: also write <name>_sections.dxf with the '
                              'transverse, normal and axial sections of one tooth space of each '
@@ -880,34 +569,10 @@ def build_parser() -> option_checks.OptionParser:
                              'tooth surfaces stay within this distance [mm] of the full model, for '
                              'example 0.001 (default 0: the full model). The distance reached is '
                              'measured and reported.')
-    tools.add_argument('--tool-shapes', action='store_true',
-                        help='also write the cutting tools that make the two gears as drawn: the rack '
-                             'or hob, the shaper cutter or the largest ball end mill (by the root fillet '
-                             'method) and a power skiving cutter, as DXF files (with --step also as STEP '
-                             'files), and their dimensions as <name>_tools.txt. See docs/tools.md.')
-    for flag, kind, what in (('--skiving-teeth', int, 'number of teeth z_0 (default 20)'),
-                             ('--skiving-shaft-angle', float, 'shaft angle Sigma [deg] (default 20)'),
-                             ('--skiving-rake-angle', float, 'top rake angle [deg] (default 0)'),
-                             ('--skiving-relief-angle', float,
-                              'top relief angle, tip cone to axis [deg] (default 5)'),
-                             ('--skiving-profile-shift', float, 'profile shift coefficient x_0 (default 0)'),
-                             ('--skiving-width', float, 'length of the teeth along the axis [mm] (default 3 m_n)')):
-        tools.add_argument(flag, type=kind, help=f'{what} of the skiving cutter.')
-    output.add_argument('--dxf-reference', action='store_true',
-                        help='add a REFERENCE layer to the DXF with the operating pitch '
-                             'circles, the gear centres and the line of centres (bevel gears: the '
-                             'axes, pitch cones and the pitch circles of the developments).')
-    pair.add_argument('--tip-shortening', action=argparse.BooleanOptionalAction, default=None,
-                        help='shorten the tips of a profile-shifted external pair so the '
-                             'clearance stays (d - a)*m (overrides config.json).')
-    run.add_argument('--name',
-                        help='base name of the output files '
-                             '(default: gear data + time stamp, which never '
-                             'overwrites earlier files; files of a given name are replaced).')
     measure.add_argument('--pin-diameter', type=float,
-                        help='pin/ball diameter [mm] for gear 1 (default: ideal pin).')
+                         help='pin/ball diameter [mm] for gear 1 (default: ideal pin).')
     measure.add_argument('--pin-diameter-2', type=float,
-                        help='pin/ball diameter [mm] for gear 2 (default: ideal pin).')
+                         help='pin/ball diameter [mm] for gear 2 (default: ideal pin).')
     return parser
 
 
@@ -920,7 +585,7 @@ def main(argv: Optional[list[str]] = None) -> None:
     given = option_checks.given_options(parser, args)
     if 'step_tolerance' in given and not args.step:
         parser.error("--step-tolerance is for STEP files: give --step too.")
-    skiving = {key: getattr(args, key) for key, _ in config_manager.SKIVING_KEYS}
+    skiving = {one.key: getattr(args, one.dest) for one in options_of(SkivingCutterParameters)}
     unused = option_checks.flags(given, skiving)
     if unused and not args.tool_shapes:
         parser.error(f"only for the cutting tools: {unused} (give --tool-shapes too).")
@@ -940,60 +605,7 @@ def main(argv: Optional[list[str]] = None) -> None:
     if bevel_flags:
         parser.error(f"only for bevel gears: {bevel_flags} (give --headless --bevel).")
     if args.headless:
-        overrides = {'module': args.module, 'z1': args.z1, 'z2': args.z2,
-                     'x1': args.x1, 'x2': args.x2, 'helix_angle': args.helix_angle,
-                     'helix_hand': args.helix_hand, 'face_width': args.face_width,
-                     'face_width2': args.face_width2, 'axial_offset': args.axial_offset,
-                     'bore': args.bore, 'bore2': args.bore2, 'rim_diameter': args.rim_diameter,
-                     'herringbone': args.herringbone, 'herringbone_gap': args.herringbone_gap,
-                     'herringbone_round': args.herringbone_round,
-                     'herringbone_groove_depth': args.herringbone_groove_depth,
-                     'herringbone_relief': args.herringbone_relief,
-                     'herringbone_relief_length': args.herringbone_relief_length,
-                     'speed_n1': args.speed_n1,
-                     'torque_t1': args.torque_t1,
-                     'elastic_modulus': args.elastic_modulus,
-                     'poisson_ratio': args.poisson_ratio,
-                     'elastic_modulus2': args.elastic_modulus2,
-                     'poisson_ratio2': args.poisson_ratio2,
-                     **{f.attr: getattr(args, f.attr) for f in RATING_FIELDS},
-                     'center_distance': args.center_distance,
-                     'a2': args.a2, 'd2': args.d2, 'c2': args.c2, 'e2': args.e2,
-                     'esns': args.esns, 'esni': args.esni, 'esns2': args.esns2,
-                     'esni2': args.esni2, 'protuberance': args.protuberance,
-                     'protuberance_angle': args.protuberance_angle, 'allowance': args.allowance,
-                     'protuberance2': args.protuberance2,
-                     'protuberance_angle2': args.protuberance_angle2,
-                     'allowance2': args.allowance2, 'chamfer': args.chamfer,
-                     'chamfer_angle': args.chamfer_angle, 'chamfer2': args.chamfer2,
-                     'chamfer_angle2': args.chamfer_angle2,
-                     'tip_relief': args.tip_relief,
-                     'tip_relief_d': args.tip_relief_d,
-                     'root_relief': args.root_relief,
-                     'root_relief_d': args.root_relief_d,
-                     'tip_relief2': args.tip_relief2,
-                     'tip_relief_d2': args.tip_relief_d2,
-                     'root_relief2': args.root_relief2,
-                     'root_relief_d2': args.root_relief_d2,
-                     'profile_slope': args.profile_slope,
-                     'profile_crowning': args.profile_crowning,
-                     'profile_crowning_d': args.profile_crowning_d,
-                     'profile_slope2': args.profile_slope2,
-                     'profile_crowning2': args.profile_crowning2,
-                     'profile_crowning_d2': args.profile_crowning_d2,
-                     'pressure_angle': args.pressure_angle,
-                     'backlash': args.backlash, 'a': args.a, 'd': args.d, 'c': args.c,
-                     'e': args.e, 'mating_allowance': args.mating_allowance,
-                     'tool_radius': args.tool_radius, 'tool_neck': args.tool_neck,
-                     'tool_scallop': args.tool_scallop,
-                     'tool_machine': args.tool_machine, 'tool_entry': args.tool_entry,
-                     'tool_holder': args.tool_holder, 'tool_length': args.tool_length,
-                     'fillet_method_2': args.fillet_method_2,
-                     'cutter_tip_radius': args.cutter_tip_radius,
-                     'cutter_protuberance': args.cutter_protuberance,
-                     'cutter_shift': args.cutter_shift,
-                     'cutter_protuberance_angle': args.cutter_protuberance_angle,
-                     'shape_tolerance': args.shape_tolerance}
+        overrides = {one.dest: getattr(args, one.dest) for one in PAIR_OPTIONS if one.flag}
         rack = {key: getattr(args, key) for key in option_checks.RACK_ONLY}
         if rack_wanted:
             sys.exit(run_rack_headless(args.output_dir, args.fillet_method, args.cutter_teeth, args.name,
