@@ -108,7 +108,9 @@ circular arc that clears the mate at `a_w − Δa` (internal pair: `a_w + Δa`),
 Close to the base circle no arc may be tangent to the modified flank (a slope or crowning turns the
 flank faster there than an arc can follow). The arc is then tangent to the involute turned with the amount at
 `d_Ff`, and a note gives the angle at the joint: 1.7° for z = 26/−60, m = 2 and `C_Hα` = 0.02 mm. Where no
-such arc clears the mate either, the gear keeps the rack fillet with a note, as without modifications.
+such arc clears the mate either, the gear keeps the rack fillet with a note, as without modifications. That can
+happen to a pair that has the mating-optimised fillet when it is not modified: z = 24/−60 with the same slope
+(x = 0, b = 0.05, tip round 0.05·m).
 
 The fillet is made for the transverse section without flank line modifications; those turn the fillet with the
 flank in each section of the 3D model and only take material off.
