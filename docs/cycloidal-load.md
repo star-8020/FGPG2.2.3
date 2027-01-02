@@ -21,7 +21,7 @@ Without these options nothing changes.
 | `--cycloid-pin-stiffness` | stiffness of a ring pin in the housing (N/µm; blank: rigid) |
 | `--cycloid-pin-error` | each pin stands up to this much (mm) nearer or farther, at random (blank: 0) |
 | `--cycloid-pin-give` | `given`, or `searched`: how much the ring pins should give for their errors, see [Ring pins that give](#ring-pins-that-give) |
-| `--cycloid-pressure-limit` | with `searched`: the stiffest pins that keep the largest pressure below this (N/mm²) |
+| `--cycloid-pressure-limit` | with `searched`: the stiffest pins that keep the largest pressure below this (N/mm²); also the limit for [tolerances](cycloidal-tolerance.md) |
 | `--cycloid-pin-bore` | bore (mm) of hollow ring pins, 0.3 to 0.9 of their diameter; `--cycloid-pin-stiffness` is then that of the seats |
 | `--cycloid-seat-clearance` | the seats are larger than the pins by this radius (mm); blank: 0, or what hollow pins need |
 | `--cycloid-modulus` | elastic modulus of disc and pins (GPa; blank: 206) |
@@ -226,7 +226,8 @@ They are listed as what was there before; FGPG says nothing about rights. Look i
 - **The output holes.** A clearance `c` of their diameter on the circle `D` lets the disc turn by about `2 c / D`: 0.05 mm on 52 mm are 6.8 arc minutes. Without play in the
   lobes, the output pins and the eccentric's bearing decide the play of the drive.
 
-Left out: errors of the disc, tilting, the give of the output pins and of the housing, clearance of bearings, the oil film, and that a contact
+Errors of the disc, and the give of the discs' bodies, the housing and the output pins, are on request: see
+[Cycloidal reducers that stand machining tolerances](cycloidal-tolerance.md). Left out: tilting, clearance of bearings, the oil film, and that a contact
 creeps before it slides (the hysteresis is that of full sliding, so at small movements it is too large). Friction in the
 bearings, the output holes and the seals adds to the hysteresis of the drive.
 

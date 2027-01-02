@@ -491,11 +491,12 @@ class TestGearAppGui(unittest.TestCase):
         # gear 1, gear 2, ISO 6336 load capacity (the flank line, herringbone and bevel
         # contact localisation sections: their own tests; the skiving cutter: test_tool_shapes;
         # the ring of a planetary set: test_planetary_set; the load of a cycloidal reducer:
-        # test_cycloidal_reducer_without_play)
+        # test_cycloidal_reducer_without_play, its tolerances: test_cycloidal_reducer_with_tolerances)
         sections = [s for s in self.app.advanced_sections
                     if 'Flank line' not in s['title'] and 'Herringbone' not in s['title']
                     and 'Contact localisation' not in s['title'] and 'Skiving' not in s['title']
-                    and s['title'] != 'Ring' and 'without play' not in s['title']]
+                    and s['title'] != 'Ring' and 'without play' not in s['title']
+                    and 'elasticity' not in s['title']]
         self.assertEqual(len(sections), 3)
         for section in sections:
             self.assertFalse(section['open'])
@@ -841,6 +842,30 @@ class TestGearAppGui(unittest.TestCase):
         self.app.vars['cycloid_profile'].set('given')
         self.app.load_params_from_file(base + '.json')
         self.assertEqual(self.app.vars['cycloid_profile'].get(), 'low_pressure')
+        self.assertTrue(section['open'])
+
+    def test_cycloidal_reducer_with_tolerances(self):
+        import json
+        section = next(s for s in self.app.advanced_sections
+                       if s['title'] == 'Tolerances, and the elasticity of the whole reducer')
+        self.assertFalse(section['open'])
+        for key, value in {'cycloid': 'on', 'cycloid_pins': '12', 'cycloid_pin_circle': '90', 'cycloid_pin_diameter': '10',
+                           'cycloid_eccentricity': '2', 'cycloid_torque': '60', 'cycloid_disc_width': '10', 'cycloid_bore': '25',
+                           'cycloid_profile': 'balanced', 'cycloid_preload': '0.003', 'cycloid_elasticity': 'whole',
+                           'cycloid_tolerance_band': 'on'}.items():
+            self.app.vars[key].set(value)
+        self.app.run_calculation()
+        self.assertEqual(self.errors, [])
+        base = os.path.join(self._tmp.name, self.app.last_output_base)
+        for ext in ('_tolerance.png', '_tolerance.csv', '_disc1_limits.dxf'):
+            self.assertTrue(os.path.exists(base + ext), ext)
+        with open(base + '.json', encoding='utf-8') as handle:
+            self.assertGreater(json.load(handle)['cycloidal']['tolerance']['disc_edge_plus_minus_um'], 1)
+        for key, value in (('cycloid_elasticity', 'contact'), ('cycloid_tolerance_band', 'off')):
+            self.app.vars[key].set(value)
+        self.app.load_params_from_file(base + '.json')
+        self.assertEqual(self.app.vars['cycloid_elasticity'].get(), 'whole')
+        self.assertEqual(self.app.vars['cycloid_tolerance_band'].get(), 'on')
         self.assertTrue(section['open'])
 
     def test_set_and_reducer_input_errors(self):

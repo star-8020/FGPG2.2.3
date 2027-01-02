@@ -16,6 +16,7 @@ parameter files.
 | [`cycloidal_reducer.json`](cycloidal_reducer.json) | Cycloidal reducer 11 to 1: 12 ring pins, two discs, 8 output pins |
 | [`cycloidal_without_play.json`](cycloidal_without_play.json) | The same without play: lobes searched for a torque of 120 N m, with their load |
 | [`cycloidal_hollow_pins.json`](cycloidal_hollow_pins.json) | Cycloidal reducer 39 to 1 with 40 hollow ring pins, whose bore is searched for errors of ±2 µm |
+| [`cycloidal_tolerances.json`](cycloidal_tolerances.json) | Cycloidal reducer 11 to 1 whose housing, disc and output pins give too: how far the disc's edge may be off, with limit curves |
 
 Drawing and measurement data:
 
@@ -34,6 +35,7 @@ python -m fine_gear_profile_generator.main --headless --params examples/planetar
 python -m fine_gear_profile_generator.main --headless --params examples/cycloidal_reducer.json --step
 python -m fine_gear_profile_generator.main --headless --params examples/cycloidal_without_play.json
 python -m fine_gear_profile_generator.main --headless --params examples/cycloidal_hollow_pins.json
+python -m fine_gear_profile_generator.main --headless --params examples/cycloidal_tolerances.json
 ```
 
 With the cutting tools of both gears, here the shaper cutter and a skiving cutter with 25 teeth:
