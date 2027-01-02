@@ -3,6 +3,7 @@
 * ``<base>.dxf``: the reducer with the first eccentric towards +x: layers ``DISC_1`` (``DISC_2``, ``DISC_3``),
   ``RING_PINS``, ``HOUSING`` and ``OUTPUT_PINS``;
 * ``<base>_disc1.dxf`` (and the other discs that are parts of their own) and ``<base>_housing.dxf``: the parts;
+* with a torque ``<base>_load.png`` and ``<base>_load.csv``: clearance, force and pressure along a lobe;
 * ``<base>.png``: preview; ``<base>.txt``: the report; ``<base>.json``: inputs, files and values;
 * with the optional CAD layer STEP files of the reducer and of the same parts.
 
@@ -30,6 +31,7 @@ from .dxf_exporter import REFERENCE_LAYER
 DISC_LAYERS = (("DISC_1", 5), ("DISC_2", 3), ("DISC_3", 6))
 PIN_LAYER, HOUSING_LAYER, OUTPUT_LAYER = ("RING_PINS", 1), ("HOUSING", 7), ("OUTPUT_PINS", 30)
 COLOURS = ("blue", "green", "magenta")
+LOAD_COLOURS = ("#257de0", "#f47230")
 
 
 def _document(layers: Sequence[Tuple[str, int]]):
@@ -123,6 +125,53 @@ def export_image(drive: CycloidalDrive, path: str) -> str:
     return path
 
 
+def _by_place(load, values: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
+    """Values of all positions along a lobe: degrees of psi, rising, and the values."""
+
+    order = np.argsort(load.psi, axis=None, kind="stable")
+    return np.rad2deg(load.psi.ravel()[order]), values.ravel()[order]
+
+
+def export_load_csv(drive: CycloidalDrive, path: str) -> str:
+    """Every pin in every position calculated, by its place on a lobe (0: valley, +/-180: tip)."""
+
+    load, plain = drive.load, drive.load_theoretical
+    psi = load.psi
+    columns = [_by_place(load, v)[1] for v in (psi * 180 / np.pi, load.gap * 1000, load.force, load.pressure, plain.force,
+                                               plain.pressure)]
+    with open(path, "w", encoding="utf-8", newline="") as handle:
+        handle.write("psi_deg,clearance_um,force_N,pressure_MPa,theoretical_force_N,theoretical_pressure_MPa\n")
+        handle.writelines(",".join(f"{v:.4f}" for v in row) + "\n" for row in zip(*columns, strict=True))
+    return path
+
+
+def export_load_image(drive: CycloidalDrive, path: str) -> str:
+    """Clearance, force and pressure along a lobe, beside the theoretical profile without clearance."""
+
+    fig = Figure(figsize=(8, 8.5))
+    axes = fig.subplots(3, 1, sharex=True)
+    shown = ((drive.load, LOAD_COLOURS[0], "this disc"), (drive.load_theoretical, LOAD_COLOURS[1],
+                                                         "theoretical profile, no clearance"))
+    for ax, name, unit in zip(axes, ("gap", "force", "pressure"), (1000.0, 1.0, 1.0), strict=True):
+        for load, colour, label in shown:
+            psi, value = _by_place(load, getattr(load, name))
+            if drive.asked.pin_error:
+                ax.plot(psi, unit * value, ".", markersize=2, color=colour, label=label)
+            else:
+                ax.plot(psi, unit * value, "-", linewidth=2, color=colour, label=label)
+        ax.grid(True, color="#e4e4e4", linewidth=0.8)
+        ax.spines[["top", "right"]].set_visible(False)
+    for ax, text in zip(axes, ("Clearance (um)", "Force on a pin (N)", "Contact pressure (MPa)"), strict=True):
+        ax.set_title(text, loc="left", fontsize=10)
+    axes[0].legend(loc="upper right", fontsize=9, frameon=False, markerscale=4)
+    axes[2].set_xlabel("Place on the lobe, psi (deg): 0 valley, 180 tip")
+    axes[2].set_xticks(range(-180, 181, 45))
+    fig.suptitle(f"Loaded contact at {drive.asked.torque:g} N m", x=0.02, ha="left")
+    fig.tight_layout()
+    fig.savefig(path, dpi=100)
+    return path
+
+
 def write_drive(drive: CycloidalDrive, working_dir: str, base: str, inputs: Dict[str, object], step: bool = False,
                 dxf_reference: bool = False) -> Tuple[str, Dict[str, object]]:
     """Write every file of a run; returns the report and the paths by kind.
@@ -148,6 +197,9 @@ def write_drive(drive: CycloidalDrive, working_dir: str, base: str, inputs: Dict
     if housing:
         paths["housing_dxf"] = export_part_dxf(housing.loops, HOUSING_LAYER, path("_housing.dxf"))
     paths["png"] = export_image(drive, path(".png"))
+    if drive.load is not None:
+        paths["load_png"] = export_load_image(drive, path("_load.png"))
+        paths["load_csv"] = export_load_csv(drive, path("_load.csv"))
     if step:
         from .. import cad
 

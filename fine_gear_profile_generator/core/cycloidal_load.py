@@ -47,14 +47,15 @@ LOST_MOTION_AT = 0.03
 # The search: number of cosine terms, and the power of the mean that stands for the largest force and pressure.
 TERMS, POWER = 7, 8
 # Where the lobe must touch to have no play, as shares of the angle psi with the greatest lever; the best one is taken.
-TOUCHING = (0.55, 0.75, 1.0)
+TOUCHING = (0.5, 0.65, 0.8, 1.0)
 # A relief may take at most this share of the relative curvature away (the contact would become a wide fit).
 LEAST_CURVATURE = 0.5
 # What is made small, by aim: the largest pressure, the largest force, the lost motion at LOST_MOTION_AT of the
-# torque and the friction at rest without torque, each as a share of what the theoretical profile without clearance has
-# (the lost motion of its turn, the friction at rest of its friction, both at the full torque).
-AIMS: Dict[str, Tuple[float, float, float, float]] = {
-    "balanced": (1.0, 1.0, 1.0, 1.0), "even_force": (0.0, 1.0, 1.0, 1.0), "low_pressure": (1.0, 0.3, 1.0, 1.0)}
+# torque, and the friction without torque and at the torque; each as a share of what the theoretical profile without
+# clearance has (the lost motion of its turn, both frictions of its friction, all at the full torque).
+AIMS: Dict[str, Tuple[float, float, float, float, float]] = {
+    "balanced": (1.0, 2.0, 1.0, 1.0, 0.0), "even_force": (0.0, 1.0, 1.0, 1.0, 0.0),
+    "low_pressure": (1.0, 0.3, 1.0, 1.0, 0.0), "low_friction": (0.5, 0.5, 1.0, 1.0, 1.0)}
 
 
 @dataclass(frozen=True)
@@ -313,7 +314,7 @@ class _Search:
                                for j in order], axis=-1)
         self.states: List[Optional[State]] = [None, None, None]
         values, _, turn = self.measure(np.zeros(TERMS))
-        self.unit = np.array([values[0], values[1], turn, self.rubbing])
+        self.unit = np.array([values[0], values[1], turn, values[4], values[4]])
 
     def measure(self, terms: np.ndarray) -> Tuple[np.ndarray, np.ndarray, float]:
         """What the aims weigh, its derivatives by the terms, and the turn at the full torque."""
@@ -339,13 +340,15 @@ class _Search:
             mean = ((value / top) ** POWER).sum(1).mean()
             out.append(top * mean ** (1 / POWER))
             slopes.append(mean ** (1 / POWER - 1) * np.einsum('ik,ikc->c', (value / top) ** (POWER - 1), slope) / count)
-        self.rubbing = float((force * arm).sum(1).mean())
+        rubbing = (force * arm).sum(1).mean(), np.einsum('ik,ikc->c', arm, df) / count
         little, _, turned = at(1, LOST_MOTION_AT * self.torque)
         out.append(little.turn.mean())
         slopes.append(turned.mean(0))
         rest, df, _ = at(2, 0.0)
         out.append((rest.force * arm).sum(1).mean())
         slopes.append(np.einsum('ik,ikc->c', arm, df) / count)
+        out.append(rubbing[0])
+        slopes.append(rubbing[1])
         return np.array(out), np.array(slopes), float(full.turn.mean())
 
 
@@ -407,6 +410,7 @@ class LoadResult:
 
     setup: Setup
     psi: np.ndarray                 # (position, pin)
+    gap: np.ndarray                 # mm, without load, the disc in the middle of its play
     force: np.ndarray               # N
     pressure: np.ndarray            # N/mm^2
     peak_force: float
@@ -462,7 +466,7 @@ def examine(setup: Setup, mesh_at: Callable[[Places, np.ndarray], Mesh]) -> Load
         turns = np.mean([np.roll(turns, -k) for k in step], axis=0)
     pull = np.stack([(force * places.nx).sum(1), (force * places.ny).sum(1)], axis=-1) - torque * mesh.side
     return LoadResult(
-        setup=setup, psi=places.psi, force=force, pressure=pressure,
+        setup=setup, psi=places.psi, gap=mesh.gap, force=force, pressure=pressure,
         peak_force=peak(force.max(1)), peak_pressure=peak(pressure.max(1)), loaded=float(count.mean()),
         fewest=int(count.min()), equal=float((force.sum(1) ** 2 / (force ** 2).sum(1)).mean()),
         force_over_mean=over[0], pressure_over_mean=over[1], bearing_force=float(np.hypot(*pull.T).mean()),

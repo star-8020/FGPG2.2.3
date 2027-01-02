@@ -34,7 +34,7 @@ from ..utils import config_manager, output_naming
 #   gear1, gear2                 the frames "1. Gear Spec" and "1.5. Mating Gear Spec"
 #   gear1_more, gear2_more       their folded part "Tolerances, hob and profile modifications"
 #   mating                       shown in frame 1.5 with the fillet method mating_optimized only
-#   herringbone, rating, skiving, bevel_localisation    folded parts
+#   herringbone, rating, skiving, bevel_localisation, cycloid_load    folded parts
 #   shaper, bevel, rack, planetary, cycloid, graphics   frames of their own; ring: folded in that of the set
 INPUTS = (*PAIR_OPTIONS, *BEVEL_OPTIONS, BACKLASH, *options_of(RackParameters), *options_of(PlanetaryParameters),
           *options_of(CycloidalParameters), *options_of(SkivingCutterParameters))
@@ -670,10 +670,11 @@ class GearApp(tk.Tk):
     def create_cycloid_widgets(self, parent: ttk.Frame) -> None:
         """Cycloidal reducer (core.cycloidal): on/off and its inputs."""
 
-        self._create_mode_frame(
+        frame, row = self._create_mode_frame(
             parent, 6, 'cycloid', "1.9. Cycloidal Reducer", "Cycloidal reducer (Run makes it instead of the gears)",
             "Uses only the values of this frame and the shape tolerance of frame 2. The ratio is the number of ring pins "
             "less one.", 'cycloid')
+        self._add_input_section(frame, row, 'cycloid_load', "Load: contact pressure, sharing, profile without play")
 
     def _step_wanted(self, width: bool, notes: List[str]) -> bool:
         """Whether STEP files are asked for and can be made; adds the reason to ``notes`` when they cannot."""
