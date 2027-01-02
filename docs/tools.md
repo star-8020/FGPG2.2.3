@@ -87,8 +87,8 @@ Definitions. Several are in use in the literature; these are FGPG's choices:
 The DXF holds the edge of the new cutter in its rake face, true size (`u` across, `v` outwards from the
 reference cylinder, seen on the rake face), and to the right all edges seen along the cutter's axis. The STEP file
 is the cutter with its step-ground rake faces and relief surfaces on a plain body (axis z, rake faces towards
-+z). The relief surfaces run exactly through the edges of five stages of regrinding; between them they stay within about
-0.3 µm, and within 4 µm where the corner at the tip of the edge disappears on the way.
++z). The relief surfaces run through the edges of five stages of regrinding, and of nine or seventeen where the corner at the
+tip of the edge disappears on the way; between them they stay within about 0.3 µm.
 
 What the report checks:
 

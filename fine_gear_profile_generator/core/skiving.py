@@ -71,6 +71,10 @@ LEAST_CORNER = 1e-7
 LEAST_LEFT = 1e-4
 # Sections of the cutter's teeth from the new to the fully reground cutter.
 SECTIONS = 5
+# The solid's relief surfaces get more sections where they would leave the edge of a reground cutter by more
+# than this (mm), up to this many.
+RELIEF_TOLERANCE = 3e-4
+MOST_SECTIONS = 17
 # Width of the cutter's teeth (x m_n) when none is given.
 DEFAULT_WIDTH = 3.0
 # Turns (rad) of the edge where two stretches cross below this are smooth joins.
@@ -123,6 +127,7 @@ class SkivingCutter:
     left_in_root: float = 0.0       # material (mm) left in the drawn root
     left_at_tip: float = 0.0        # the same at the gear's tip, past the end of the edge
     flank_radius: float = 0.0       # where the flank that is cut ends at the root
+    merged: int = 0                 # how the edges are divided into parts (see _half_edge)
 
     # -- geometry of the cutter's frame ------------------------------------------
 
@@ -400,11 +405,35 @@ def _forward(table, flat, label, roles, face) -> np.ndarray:
     return forward
 
 
-def _small_folds(flat: np.ndarray, forward: np.ndarray) -> np.ndarray:
+def _row_abreast(table, flat, label, row: int, at: np.ndarray, ahead: np.ndarray) -> Optional[np.ndarray]:
+    """The row abreast of the point ``at`` of an edge that goes the way ``ahead``, where ``row`` is the first one past it.
+
+    Between ``row`` and the one before it, if both are of one piece of the outline (else ``None``:
+    the piece starts at ``row``).  Without it a part that ends at ``at`` would be drawn on to ``row``,
+    which can be far off where the rows of a flank lie wide apart."""
+
+    if row == 0 or label[row - 1] != label[row]:
+        return None
+    before, past = (flat[row - 1] - at) @ ahead, (flat[row] - at) @ ahead
+    if before > 0 or not past > before:
+        return None
+    lo = row - 1
+    while lo > 0 and label[lo - 1] == label[row] and row - lo < 8:
+        lo -= 1
+    hi = row + 1
+    while hi < len(flat) and label[hi] == label[row] and hi - row < 8:
+        hi += 1
+    point = flat[row - 1] + before / (before - past) * (flat[row] - flat[row - 1])
+    return _row_at(table[lo:hi], flat[lo:hi], row - 1 - lo, point)
+
+
+def _small_folds(table: np.ndarray, flat: np.ndarray, label: np.ndarray, forward: np.ndarray) -> np.ndarray:
     """Rows to leave out where the edge goes back by less than :data:`LEAST_FOLD` and then on again.
 
-    Two parts of the gear's outline that do not quite meet on the same tangent make such folds.  The
-    steps that reach into one are made forward in ``forward``.
+    Two parts of the gear's outline that do not quite meet on the same tangent make such folds, and so
+    does the corner of a cutter that is ground back to where the corner disappears.  The steps that
+    reach into one are made forward in ``forward``; the last row before the edge goes on is moved on
+    its piece to where the fold began (in ``table`` and ``flat``), so that no gap is left there.
     """
 
     out = np.zeros(len(flat), dtype=bool)
@@ -425,6 +454,11 @@ def _small_folds(flat: np.ndarray, forward: np.ndarray) -> np.ndarray:
                 on += 1
             out[k + 1:on] = True
             forward[k:on] = True
+            abreast = _row_abreast(table, flat, label, on, flat[k], ahead) if k + 1 < on < len(flat) else None
+            if abreast is not None:
+                point = flat[on - 1] + ((flat[k] - flat[on - 1]) @ ahead) / (
+                    (flat[on] - flat[on - 1]) @ ahead) * (flat[on] - flat[on - 1])
+                table[on - 1], flat[on - 1], out[on - 1] = abreast, point, False
             end = max(end, on)
         k = end
     return out
@@ -485,7 +519,7 @@ def _half_edge(cutter: SkivingCutter, pieces: Sequence[_Piece], centre: float, m
     roles = [piece.role for piece in pieces]
     flat = np.column_stack([(table[:, _POINT] - origin) @ u, (table[:, _POINT] - origin) @ v])
     forward = _forward(table, flat, label, roles, face) & ~broken
-    sound = ~_small_folds(flat, forward)
+    sound = ~_small_folds(table, flat, label, forward)
     table, label, flat, forward = table[sound], label[sound], flat[sound], forward[sound[1:]]
 
     # Sound stretches: runs of points joined by steps that go forward.
@@ -801,7 +835,7 @@ def skiving_cutter(space: GearSpace, given: SkivingCutterParameters) -> SkivingC
             break
     else:
         raise ValueError("the parts of its edge change as the cutter is reground: use a shorter width.")
-    cutter.edges = [edge for edge, _, _ in found]
+    cutter.edges, cutter.merged = [edge for edge, _, _ in found], merged
     sides = [side for _, *both in found for side in both]
     cutter.left_in_root = max(side.left for side in sides)
     cutter.left_at_tip = max(side.left_at_tip for side in sides)
@@ -815,6 +849,52 @@ def skiving_cutter(space: GearSpace, given: SkivingCutterParameters) -> SkivingC
     cutter.clearance, cutter.rake = _working_angles(cutter, fresh, ground, small)
     cutter.interference = cut_into_gear(cutter)
     return cutter
+
+
+def relief_sections(cutter: SkivingCutter) -> Tuple[np.ndarray, List[List[EdgePart]]]:
+    """Depths of regrinding and the edges there, close enough together for smooth surfaces through them.
+
+    Half way between two sections the surface is compared with the edge solved there; while it is off by
+    more than :data:`RELIEF_TOLERANCE` the sections are doubled.  That happens where the corner at
+    the tip of the edge disappears: the edge moves smoothly with the depth before and after that,
+    but not across it.  The sections stay evenly spaced, which the CAD kernel needs for a good surface.
+    """
+
+    pieces = _with_corners(_space_pieces(cutter.space), cutter.space.internal)
+    depths, edges = np.asarray(cutter.depths, dtype=float), list(cutter.edges)
+    names = [part.role for part in edges[0]]
+    while 2 * len(depths) - 1 <= MOST_SECTIONS:
+        middles = 0.5 * (depths[1:] + depths[:-1])
+        try:
+            between = [_edge(cutter, pieces, float(d), cutter.merged)[0] for d in middles]
+        except ValueError:
+            break
+        if any([part.role for part in edge] != names for edge in between):
+            break       # the parts cannot be matched there: the sections that can be stay
+        off = 0.0
+        for k in range(len(names)):
+            rows = np.array([cutter.in_body(edge[k].points, float(d)) for d, edge in zip(depths, edges, strict=True)])
+            off = max(off, *(_off_surface(depths, rows, float(d), cutter.in_body(edge[k].points, float(d)))
+                             for d, edge in zip(middles, between, strict=True)))
+        if off <= RELIEF_TOLERANCE:
+            break
+        depths = np.linspace(depths[0], depths[-1], 2 * len(depths) - 1)
+        edges = [edge for pair in zip(edges, [*between, None], strict=True) for edge in pair][:-1]
+    return depths, edges
+
+
+def _off_surface(depths: Sequence[float], rows: np.ndarray, at: float, points: np.ndarray) -> float:
+    """Largest distance (mm) of ``points`` from the smooth surface through ``rows`` (at ``depths``) near the depth ``at``."""
+
+    smooth = tool_curves.CubicSpline(depths, rows)
+    there, down = smooth(at), smooth(at, 1)
+    near = cKDTree(there).query(points)[1]
+    along = np.gradient(there, axis=0)
+    normal = np.cross(along, down)
+    size = np.linalg.norm(normal, axis=1)
+    sound = size[near] > 1e-12
+    gap = np.abs(np.einsum("ij,ij->i", points - there[near], normal[near]))[sound] / size[near][sound]
+    return float(gap.max()) if len(gap) else 0.0
 
 
 def flat_edge(cutter: SkivingCutter, index: int = 0) -> List[Tuple[str, np.ndarray]]:

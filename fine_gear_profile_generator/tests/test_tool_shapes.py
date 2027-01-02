@@ -508,6 +508,34 @@ class ToolSolids(unittest.TestCase):
                 points = np.column_stack([half, np.zeros(len(half))])
             self.assertLess(self.gap(shape, points), 1e-4, tool.kind)
 
+    RELIEFS = {
+        # Rake angle and helical cutter: the STEP file once held the body without its teeth.
+        "rake": (1, {"root_fillet_method": "shaper_trochoid", "shaper_cutter": ShaperCutterParameters(25),
+                     "driven": GearSpec(-60, 0.0), **HELICAL}, SkivingCutterParameters(25, 25.0, 8.0, 6.0, 0.1)),
+        # The corner at the tip of the edge disappears while the cutter is ground back (issue #140).
+        "corner_goes": (2, {"root_fillet_method": "shaper_trochoid", "shaper_cutter": ShaperCutterParameters(20),
+                            **HELICAL}, SkivingCutterParameters(20)),
+    }
+
+    @for_cases(*RELIEFS)
+    def test_relief_surfaces_follow_the_edge_of_the_reground_cutter(self, case):
+        """Also between the sections the solid is made of."""
+
+        number, values, given = self.RELIEFS[case]
+        params, result = pair(**values)
+        tool = [t for t in skiving.pair_cutters(params, result, given)[0] if t.gear.label == f"Gear {number}"][0]
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        from fine_gear_profile_generator.cad import tool_solid
+        shape = self.solid(tool_solid.write_step(tool, os.path.join(folder.name, "s.step")))
+        cutter = tool.cutter
+        pieces = skiving._with_corners(skiving._space_pieces(cutter.space), cutter.space.internal)
+        sections = skiving.relief_sections(cutter)[0]
+        for depth in 0.5 * (sections[:2] + sections[1:3]):
+            edge = skiving._edge(cutter, pieces, float(depth), cutter.merged)[0]
+            points = np.vstack([part.points[::40] for part in edge])
+            self.assertLess(self.gap(shape, cutter.in_body(points, float(depth))), 3e-4, depth)
+
 
 if __name__ == "__main__":
     unittest.main()
