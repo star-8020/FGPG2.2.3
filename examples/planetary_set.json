@@ -1,0 +1,22 @@
+{
+  "module_m": 2.0,
+  "teeth_number_z": 24,
+  "offset_factor_x": 0.0,
+  "teeth_number_z2": 18,
+  "offset_factor_x2": 0.0,
+  "pressure_angle_alpha": 20.0,
+  "addendum_factor_a": 1.0,
+  "dedendum_factor_d": 1.25,
+  "hob_edge_radius_c": 0.25,
+  "tooth_edge_radius_e": 0.1,
+  "helix_angle_beta": 15.0,
+  "helix_hand": "right",
+  "backlash_factor_b": 0.04,
+  "face_width": 20.0,
+  "bore_diameter": 16.0,
+  "bore_diameter2": 12.0,
+  "planetary": "on",
+  "planets": 3,
+  "ring_teeth": 60,
+  "ring_addendum": 0.8
+}

@@ -12,7 +12,9 @@ from ..core.models import (
     ShaperCutterParameters,
     SkivingCutterParameters,
 )
+from ..core.cycloidal import CycloidalParameters
 from ..core.options import Option, options_of, parse_flag
+from ..core.planetary import PlanetaryParameters
 from ..core.rack import RackParameters
 
 DEFAULT_CONFIG_FILENAME = 'config.json'
@@ -195,14 +197,30 @@ def rack_parameters(inputs: Dict[str, object]) -> RackParameters:
     return _from_inputs(RackParameters, inputs)
 
 
-def file_asks_for_rack(path: str | None) -> bool:
-    """Whether a parameter file was saved with the rack switched on (False for an unreadable one)."""
+def planetary_parameters(inputs: Dict[str, object]) -> PlanetaryParameters:
+    """The planetary set asked for in GUI-style ``inputs`` (blank or missing = its default)."""
+
+    return _from_inputs(PlanetaryParameters, inputs)
+
+
+def cycloidal_parameters(inputs: Dict[str, object]) -> CycloidalParameters:
+    """The cycloidal reducer asked for in GUI-style ``inputs`` (blank or missing = its default)."""
+
+    return _from_inputs(CycloidalParameters, inputs)
+
+
+# What a run makes instead of a gear pair when a parameter file has one of these switched on.
+FILE_MODES = ('rack', 'planetary', 'cycloid')
+
+
+def file_asks_for(path: str | None, mode: str) -> bool:
+    """Whether a parameter file was saved with a mode of :data:`FILE_MODES` on (False for an unreadable one)."""
 
     if path is None:
         return False
     ok, values = load_params(path)
     try:
-        return ok and parse_flag(values.get('rack'))
+        return ok and parse_flag(values.get(mode))
     except ValueError:
         return False
 
@@ -210,8 +228,24 @@ def file_asks_for_rack(path: str | None) -> bool:
 def rack_inputs(rack: RackParameters) -> Dict[str, object]:
     """The inverse of :func:`rack_parameters`, with the rack switched on."""
 
-    return {'rack': 'on', **{one.key: '' if one.value_in(rack) == one.default else one.value_in(rack)
-                             for one in options_of(RackParameters)}}
+    return _mode_inputs('rack', rack)
+
+
+def planetary_inputs(asked: PlanetaryParameters) -> Dict[str, object]:
+    """The inverse of :func:`planetary_parameters`, with the planetary set switched on."""
+
+    return _mode_inputs('planetary', asked)
+
+
+def cycloidal_inputs(asked: CycloidalParameters) -> Dict[str, object]:
+    """The inverse of :func:`cycloidal_parameters`, with the cycloidal reducer switched on."""
+
+    return _mode_inputs('cycloid', asked)
+
+
+def _mode_inputs(mode: str, asked) -> Dict[str, object]:
+    return {mode: 'on', **{one.key: '' if one.value_in(asked) == one.default else one.value_in(asked)
+                           for one in options_of(type(asked))}}
 
 
 def save_params(path: str, params_dict: Dict[str, object]) -> Tuple[bool, str]:

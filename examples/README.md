@@ -12,6 +12,8 @@ parameter files.
 | [`strong_root_pair.json`](strong_root_pair.json) | Spur pair 15/40, module 3, with the root fillet fitted to the mate for the highest root strength |
 | [`herringbone_pair.json`](herringbone_pair.json) | Herringbone pair 18/42, 25°, with a gap of 6 mm in the middle |
 | [`rack_and_pinion.json`](rack_and_pinion.json) | Helical pinion 20, 15°, with a rack of 30 teeth |
+| [`planetary_set.json`](planetary_set.json) | Helical planetary set, 15°: sun 24, three planets 18, ring 60; ratio 3.5 |
+| [`cycloidal_reducer.json`](cycloidal_reducer.json) | Cycloidal reducer 11 to 1: 12 ring pins, two discs, 8 output pins |
 
 Drawing and measurement data:
 
@@ -26,6 +28,8 @@ With solids as STEP files (needs the [optional CAD layer](../README.md#optional-
 python -m fine_gear_profile_generator.main --headless --params examples/helical_pair.json --step
 python -m fine_gear_profile_generator.main --headless --params examples/herringbone_pair.json --step --step-tolerance 0.001
 python -m fine_gear_profile_generator.main --headless --params examples/rack_and_pinion.json --step
+python -m fine_gear_profile_generator.main --headless --params examples/planetary_set.json --step
+python -m fine_gear_profile_generator.main --headless --params examples/cycloidal_reducer.json --step
 ```
 
 With the cutting tools of both gears, here the shaper cutter and a skiving cutter with 25 teeth:
@@ -51,5 +55,6 @@ python -m fine_gear_profile_generator.main --headless --bevel --z1 12 --z2 20 --
 ## Your own file
 
 A parameter file needs only the values that differ from `config.json`; the names are those of its `defaults`, those of a
-shaper cutter begin with `shaper_` and those of a rack with `rack_`. **Save** in the window writes a complete one, and the
+shaper cutter begin with `shaper_`, those of a rack with `rack_`, of a planetary set's ring with `ring_` and of a
+cycloidal reducer with `cycloid_`. **Save** in the window writes a complete one, and the
 `.json` file beside every result can be used as one too. `--help` lists all options by subject.

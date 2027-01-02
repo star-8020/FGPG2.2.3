@@ -7,8 +7,9 @@ import os
 import subprocess
 import sys
 import tkinter as tk
+from dataclasses import replace
 from tkinter import filedialog, messagebox, ttk
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Tuple
 
 try:
     from PIL import Image, ImageTk
@@ -19,21 +20,24 @@ except ImportError:
 from .. import cad
 from ..core import gear_core, inspection, model3d, segmentation
 from ..core.bevel_blank import BACKLASH, BEVEL_OPTIONS, BevelGearPair, SpiralBevelPair, backlash_thickness
+from ..core.cycloidal import CycloidalParameters
 from ..core.models import (PAIR_OPTIONS, FlankLineModification, GearPairParameters, SkivingCutterParameters,
-                           labelled_notes, parse_flank_lines)
+                           labelled_notes, parse_flank_lines, shape_tolerance)
 from ..core.options import Option, is_blank, optional_float, options_of, parse_flag
+from ..core.planetary import PlanetaryParameters
 from ..core.rack import RackParameters
 from ..io import dxf_exporter, image_exporter, step_exporter, tool_exporter, toolpath_exporter
 from ..utils import config_manager, output_naming
 
-# Every input of a gear, rack, bevel pair or skiving cutter that the window shows, from its
+# Every input of a gear, rack, set of gears, reducer or skiving cutter that the window shows, from its
 # definition.  ``Option.section`` names the part of the window:
 #   gear1, gear2                 the frames "1. Gear Spec" and "1.5. Mating Gear Spec"
 #   gear1_more, gear2_more       their folded part "Tolerances, hob and profile modifications"
 #   mating                       shown in frame 1.5 with the fillet method mating_optimized only
 #   herringbone, rating, skiving, bevel_localisation    folded parts
-#   shaper, bevel, rack, graphics                       frames of their own
-INPUTS = (*PAIR_OPTIONS, *BEVEL_OPTIONS, BACKLASH, *options_of(RackParameters), *options_of(SkivingCutterParameters))
+#   shaper, bevel, rack, planetary, cycloid, graphics   frames of their own; ring: folded in that of the set
+INPUTS = (*PAIR_OPTIONS, *BEVEL_OPTIONS, BACKLASH, *options_of(RackParameters), *options_of(PlanetaryParameters),
+          *options_of(CycloidalParameters), *options_of(SkivingCutterParameters))
 # These rows come first in their part, in this order; the others follow in the order of their definition.
 FIRST_ROWS = ("module_m", "teeth_number_z", "pressure_angle_alpha", "offset_factor_x",
               "bevel_shaft_angle", "bevel_x2", "bevel_backlash", "bevel_edge_radius",
@@ -51,7 +55,9 @@ def section_inputs(section: str) -> List[Option]:
 
 
 # On/off settings shown as check boxes ('on' / 'off' in the variables).
-CHECKBOX_KEYS = ("dxf_reference", "dxf_sections", "step_output", "tool_shapes", "bevel", "rack",
+MODES = {"bevel": "the bevel gear pair (frame 1.6)", "rack": "the rack (frame 1.7)",
+         "planetary": "the planetary set (frame 1.8)", "cycloid": "the cycloidal reducer (frame 1.9)"}
+CHECKBOX_KEYS = ("dxf_reference", "dxf_sections", "step_output", "tool_shapes", *MODES,
                  *(one.key for one in INPUTS if one.is_flag))
 
 # Flank line modifications of the 3D model (ISO 21771-1, 8.4, 8.5.2, 8.5.3;
@@ -59,11 +65,11 @@ CHECKBOX_KEYS = ("dxf_reference", "dxf_sections", "step_output", "tool_shapes", 
 # ("both" in the parameter file, as ISO keys); per-flank values and a
 # topographical modification (8.5.1) stay in the parameter file.
 FLANK_LINE_OPTIONS = options_of(FlankLineModification)
-FLANK_LINE_GEARS = ("gear1", "gear2")
+FLANK_LINE_GEARS = ("gear1", "gear2", "ring")
 
 
 def flank_line_key(gear: str, iso_key: str) -> str:
-    """Input variable of one flank line field of ``gear`` (``'gear1'``/``'gear2'``)."""
+    """Input variable of one flank line field of ``gear`` (one of :data:`FLANK_LINE_GEARS`)."""
     return f"flank_line_{gear}_{iso_key}"
 
 
@@ -188,6 +194,8 @@ class GearApp(tk.Tk):
         self.create_mating_gear_widgets(left_frame)
         self.create_bevel_widgets(left_frame)
         self.create_rack_widgets(left_frame)
+        self.create_planetary_widgets(left_frame)
+        self.create_cycloid_widgets(left_frame)
         self.create_analysis_widgets(left_frame)
         self.create_graphics_widgets(left_frame)
         self.create_inspection_widgets(left_frame)
@@ -331,7 +339,7 @@ class GearApp(tk.Tk):
         note = self.flank_line_notes[gear] = tk.StringVar(value="")
         label = ttk.Label(frame, textvariable=note, wraplength=320, foreground="gray25")
         label.grid(row=end, column=0, columnspan=3, sticky="w", pady=2)
-        suffix = "" if gear == "gear1" else " (gear 2)"
+        suffix = {"gear1": "", "gear2": " (gear 2)", "ring": " (ring)"}[gear]
         self._add_folded_section(frame, row, f"Flank line modifications, 3D{suffix}", keys, widgets + [label])
         return end + 1
 
@@ -636,11 +644,153 @@ class GearApp(tk.Tk):
         self.warning_var.set("\n".join(lines + [f"\u2139 {n}" for n in notes]))
         self.display_result_image(paths['png'])
 
+    def _create_mode_frame(self, parent: ttk.Frame, row: int, mode: str, title: str, text: str, note: str,
+                           section: str) -> Tuple[ttk.Frame, int]:
+        """A frame that switches a kind of gearing on, with a note and its inputs; returns it and its next free row."""
+
+        frame = ttk.LabelFrame(parent, text=title, padding="10")
+        frame.grid(row=row, column=0, sticky="ew", pady=5)
+        var = self.vars[mode] = tk.StringVar(value='on' if parse_flag(self.defaults.get(mode)) else 'off')
+        ttk.Checkbutton(frame, text=text, variable=var, onvalue='on', offvalue='off').grid(
+            row=0, column=0, columnspan=3, sticky="w", pady=2)
+        ttk.Label(frame, text=note, wraplength=320, foreground="gray25").grid(row=1, column=0, columnspan=3, sticky="w")
+        return frame, self.create_inputs(frame, 2, section)
+
+    def create_planetary_widgets(self, parent: ttk.Frame) -> None:
+        """Planetary set (core.planetary): on/off, planets, and the ring, folded."""
+
+        frame, row = self._create_mode_frame(
+            parent, 5, 'planetary', "1.8. Planetary Set", "Planetary set (Run makes it instead of the pair)",
+            "Gear 1 is the sun and gear 2 the planet, with the inputs of frames 1 and 1.5; the ring's profile shift "
+            "follows from their centre distance. Blank values of the ring are those of the sun; its root is cut by a "
+            "shaper cutter unless given.", 'planetary')
+        row = self._add_input_section(frame, row, 'ring', "Ring")
+        self._add_flank_line_section(frame, row, "ring")
+
+    def create_cycloid_widgets(self, parent: ttk.Frame) -> None:
+        """Cycloidal reducer (core.cycloidal): on/off and its inputs."""
+
+        self._create_mode_frame(
+            parent, 6, 'cycloid', "1.9. Cycloidal Reducer", "Cycloidal reducer (Run makes it instead of the gears)",
+            "Uses only the values of this frame and the shape tolerance of frame 2. The ratio is the number of ring pins "
+            "less one.", 'cycloid')
+
+    def _step_wanted(self, width: bool, notes: List[str]) -> bool:
+        """Whether STEP files are asked for and can be made; adds the reason to ``notes`` when they cannot."""
+
+        if not parse_flag(self.vars['step_output'].get()):
+            return False
+        reason = ("" if width else "The solids need the face width.") if step_exporter.available() else cad.INSTALL_HINT
+        if reason:
+            notes.append(f"STEP: no STEP file was written. {reason}")
+        return not reason
+
+    def _left_out(self, what: str) -> List[str]:
+        """Notes for the outputs that are ticked but not made for ``what``."""
+
+        return [f"Not made for {what}: {name}." for key, name in (('dxf_sections', "helical sections"),
+                                                                  ('tool_shapes', "tool shapes"))
+                if parse_flag(self.vars[key].get())]
+
+    def _show_run(self, base: str, what: str, report: str, paths: Dict[str, object], warnings: List[str],
+                  notes: List[str]) -> None:
+        """Status, report and preview of a finished planetary set or cycloidal reducer."""
+
+        self.last_output_base = base
+        run_state = "Interference, see the warnings" if any("nterference" in w for w in warnings) else "OK"
+        dxfs = [os.path.basename(path)[len(base):] for path in paths.values()
+                if isinstance(path, str) and path.endswith('.dxf')]
+        saved = " ".join([".png", *dxfs, ".txt"] + ([".step"] if 'step' in paths else []))
+        self.status_var.set(f"Run: {run_state} ({what}). Saved {base} ({saved} .json)")
+        lines = [f"\u26a0 {line}" if line.startswith("Warning") else f"\u2139 {line}" for line in report.splitlines()]
+        lines.sort(key=lambda line: not line.startswith("\u26a0"))  # the warnings first, the rest in its order
+        self.warning_var.set("\n".join(lines + [f"\u2139 {n}" for n in notes]))
+        self.display_result_image(paths['png'])
+
+    def _clear_results(self) -> None:
+        for key in ('contact_ratio', 'contact_ratio_drawn', 'center_distance', 'tip_shortening_k', 'overlap_ratio',
+                    *INSPECTION_RESULTS):
+            self.vars[key].set("--")
+
+    def _run_planetary(self, params: GearPairParameters, step_tolerance: float = 0.0) -> None:
+        """Run with the planetary set on."""
+
+        from ..core import planetary
+        from ..io import planetary_exporter
+
+        try:
+            asked = config_manager.planetary_parameters(self._texts(options_of(PlanetaryParameters)))
+            pins = self._pin_diameters_from_ui()
+            params = replace(params, shaper_cutter=config_manager.build_shaper_cutter_parameters(
+                {one.key.removeprefix(config_manager.SHAPER_PREFIX): self._given(one)
+                 for one in config_manager.CUTTER_OPTIONS}))  # the ring can be cut by one
+        except ValueError as error:
+            messagebox.showerror("Input Error", f"Invalid or missing input value: {error}")
+            return
+        working_dir, notes = self._working_dir(), self._left_out("a planetary set")
+        try:
+            made = planetary.make_set(params, asked)
+            step = self._step_wanted(all(made.side(part)[0].gear_face_width(made.side(part)[1]) > 0
+                                         for part in planetary.PARTS), notes)
+            base = output_naming.free_basename(working_dir, output_naming.timed_stem(
+                output_naming.describe_planetary(params, made.teeth[2], asked.planets)))
+            report, paths = planetary_exporter.write_set(
+                made, working_dir, base, self._ui_values(), step=step,
+                dxf_reference=parse_flag(self.vars['dxf_reference'].get()), step_tolerance=step_tolerance,
+                pin_diameters=pins)
+        except Exception as exc:  # pragma: no cover - UI feedback
+            self._failed(exc)
+            return
+        meshes = (made.sun_mesh.analysis, made.ring_mesh.analysis)
+        self._clear_results()
+        for key, attr in (('contact_ratio', 'contact_ratio'), ('contact_ratio_drawn', 'contact_ratio_drawn'),
+                          ('overlap_ratio', 'overlap_ratio')):
+            values = [getattr(mesh, attr) for mesh in meshes]
+            if None not in values:
+                self.vars[key].set(" / ".join(f"{value:.4f}" for value in values) + " (sun / ring)")
+        self.vars['center_distance'].set(f"{made.centre_distance:.4f} mm")
+        for key, part in zip(INSPECTION_RESULTS, ("sun", "planet"), strict=True):
+            self.vars[key].set("\n".join(planetary.set_inspection(made, pins)[part].summary_lines(part.capitalize())))
+        warnings = made.warnings + [text for kind, text in planetary.notes_of(made) if kind == "Warning"]
+        self._show_run(base, "planetary set", report, paths, warnings, notes)
+
+    def _run_cycloid(self) -> None:
+        """Run with the cycloidal reducer on."""
+
+        from ..core import cycloidal
+        from ..io import cycloidal_exporter
+
+        try:
+            asked = config_manager.cycloidal_parameters(self._texts(options_of(CycloidalParameters)))
+            tolerance = shape_tolerance(self.vars['shape_tolerance'].get())
+        except ValueError as error:
+            messagebox.showerror("Input Error", f"Invalid or missing input value: {error}")
+            return
+        working_dir, notes = self._working_dir(), self._left_out("a cycloidal reducer")
+        step = self._step_wanted(asked.disc_width > 0, notes)
+        try:
+            drive = cycloidal.make_drive(asked, tolerance)
+            base = output_naming.free_basename(working_dir, output_naming.timed_stem(
+                output_naming.describe_cycloidal(asked)))
+            report, paths = cycloidal_exporter.write_drive(
+                drive, working_dir, base, self._ui_values(), step=step,
+                dxf_reference=parse_flag(self.vars['dxf_reference'].get()))
+        except Exception as exc:  # pragma: no cover - UI feedback
+            self._failed(exc)
+            return
+        self._clear_results()
+        self._show_run(base, "cycloidal reducer", report, paths, drive.warnings, notes)
+
+    def _failed(self, exc: Exception) -> None:
+        messagebox.showerror("Calculation Error", f"An error occurred: {exc}")
+        self.status_var.set(f"Run: Failed. {exc}")
+        self.warning_var.set("")
+
     def create_analysis_widgets(self, parent: ttk.Frame) -> None:
         """Create static fields for presenting calculation results."""
 
         frame = ttk.LabelFrame(parent, text="Analysis", padding="10")
-        frame.grid(row=5, column=0, sticky="ew", pady=5)
+        frame.grid(row=7, column=0, sticky="ew", pady=5)
         ttk.Label(frame, text="Contact Ratio:").grid(row=0, column=0, sticky="w")
         self.vars['contact_ratio'] = tk.StringVar(value="--")
         ttk.Label(
@@ -665,7 +815,7 @@ class GearApp(tk.Tk):
         """Create widgets for graphics and miscellaneous settings."""
 
         frame = ttk.LabelFrame(parent, text="2. Graphics & Misc.", padding="10")
-        frame.grid(row=6, column=0, sticky="ew", pady=5)
+        frame.grid(row=8, column=0, sticky="ew", pady=5)
         row = self.create_inputs(frame, 0, 'graphics')
 
         # Output options (the CLI's --dxf-reference, --dxf-sections, --step and --tool-shapes).
@@ -699,7 +849,7 @@ class GearApp(tk.Tk):
         """Pin diameters and the inspection dimensions (span W, over/between pins M)."""
 
         frame = ttk.LabelFrame(parent, text="3. Inspection Dimensions", padding="10")
-        frame.grid(row=7, column=0, sticky="ew", pady=5)
+        frame.grid(row=9, column=0, sticky="ew", pady=5)
         for i, (key, label, unit) in enumerate(INSPECTION_FIELDS):
             default_val = self.defaults.get(key)
             self.create_entry(frame, i, key, label, "" if default_val is None else default_val, unit)
@@ -840,14 +990,14 @@ class GearApp(tk.Tk):
         seconds), so a second click is not queued.
         """
 
-        bevel = parse_flag(self.vars['bevel'].get())
-        rack = parse_flag(self.vars['rack'].get())
-        if bevel and rack:
-            messagebox.showerror("Input Error", "Both the bevel gear pair (frame 1.6) and the rack (frame 1.7) are "
-                                                "ticked: choose one of them.")
+        modes = [mode for mode in MODES if parse_flag(self.vars[mode].get())]
+        if len(modes) > 1:
+            messagebox.showerror("Input Error", f"Both {' and '.join(MODES[mode] for mode in modes)} are ticked: choose "
+                                                "one of them.")
             return
-        params = None if bevel else self._params_from_ui()
-        if not bevel and not params:
+        mode = modes[0] if modes else ''
+        params = None if mode in ('bevel', 'cycloid') else self._params_from_ui()
+        if mode not in ('bevel', 'cycloid') and not params:
             return
         try:
             step_tolerance = self._step_tolerance_from_ui()
@@ -860,10 +1010,14 @@ class GearApp(tk.Tk):
         self.configure(cursor="watch")
         self.update_idletasks()
         try:
-            if bevel:
+            if mode == 'bevel':
                 self._run_bevel(step_tolerance)
-            elif rack:
+            elif mode == 'rack':
                 self._run_rack(params, step_tolerance)
+            elif mode == 'planetary':
+                self._run_planetary(params, step_tolerance)
+            elif mode == 'cycloid':
+                self._run_cycloid()
             else:
                 self._run(params, step_tolerance)
         finally:

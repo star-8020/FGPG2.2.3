@@ -20,7 +20,8 @@ from typing import Dict, Iterable, Optional
 from . import cad
 from .core import gear_core, inspection, model3d, segmentation
 from .core.bevel_blank import BEVEL_OPTIONS, BevelGearPair, SpiralBevelPair, backlash_thickness
-from .core.models import (PAIR_OPTIONS, PARTS, SkivingCutterParameters, labelled_notes, unchecked_parameters)
+from .core.models import (PAIR_OPTIONS, PARTS, SkivingCutterParameters, labelled_notes, shape_tolerance,
+                          unchecked_parameters)
 from .core.options import Option, options_of
 from .io import dxf_exporter, image_exporter, step_exporter, tool_exporter, toolpath_exporter
 from .utils import config_manager, option_checks, output_naming
@@ -56,8 +57,9 @@ def _with_params_file(config_data: dict, params_file: Optional[str]) -> tuple:
     return config_manager.config_with_inputs(config_data, loaded), loaded
 
 
-def _given_parameters(config_data: dict, overrides: Dict[str, object]):
-    """The inputs of a cylindrical run: the configuration with the direct values over it.
+def _given_parameters(config_data: dict, overrides: Dict[str, object], cutter: bool = False):
+    """The inputs of a cylindrical run: the configuration with the direct values over it, with the shaper
+    cutter where a gear is cut by one or ``cutter`` is set.
 
     Call it inside ``unchecked_parameters()`` and check the result with ``replace(params)``.
     """
@@ -65,8 +67,8 @@ def _given_parameters(config_data: dict, overrides: Dict[str, object]):
     params = config_manager.get_default_gear_pair_parameters(config_data)
     methods = ('fillet_method', 'fillet_method_2')
     params = _apply_overrides(params, overrides, [one for one in PAIR_OPTIONS if one.dest in methods])
-    if params.shaper_cutter is None and 'shaper_trochoid' in (
-            params.fillet_method_for('driver'), params.fillet_method_for('driven')):
+    if params.shaper_cutter is None and (cutter or 'shaper_trochoid' in (
+            params.fillet_method_for('driver'), params.fillet_method_for('driven'))):
         params = replace(params, shaper_cutter=config_manager.build_shaper_cutter_parameters(
             config_manager.get_shaper_defaults(config_data)))
     return _apply_overrides(params, overrides)
@@ -362,7 +364,7 @@ def run_rack_headless(
         elif 'rack_length' in asked and 'rack_teeth' not in asked:
             loaded = {**loaded, 'rack_teeth': None}
         wanted = config_manager.rack_parameters({**loaded, **asked})
-        option_checks.check_rack_modifications(asked, wanted)
+        option_checks.check_needs(asked, wanted)
         pair = racks.make_rack_pair(params, wanted)
         working_dir = config_manager.resolve_working_directory(
             output_dir or config_manager.get_default_working_directory(config_data))
@@ -382,11 +384,116 @@ def run_rack_headless(
             output_naming.release_basename(*reserved)
         print(f"An error occurred during the headless run: {exc}", file=sys.stderr)
         return 1
+    _print_report(report, paths)
+    return 0
+
+
+def run_planetary_headless(args, given: dict) -> int:
+    """A planetary set without a GUI (core/planetary.py, docs/planetary.md): gear 1 is the sun, gear 2 the
+    planet, and the ring and the set have the options of their own.
+
+    ``given`` holds the options given on the command line (:func:`.utils.option_checks.given_options`): one
+    that the set would not use is an error.  Returns the process exit code (0 on success).
+    """
+
+    from .core import planetary
+    from .io import planetary_exporter
+
+    print("Running in headless mode (planetary set)...")
+    if args.step and not step_exporter.available():
+        print(f"An error occurred during the headless run: {cad.INSTALL_HINT}", file=sys.stderr)
+        return 1
+    reserved = None  # (folder, base name) held by output_naming.reserve_basename
+    try:
+        option_checks.check_planetary(given)
+        config_data, loaded = _with_params_file(config_manager.load_app_config(), args.params)
+        pins = tuple(mine if mine is not None else of_file for mine, of_file in zip(
+            (args.pin_diameter, args.pin_diameter_2), config_manager.pin_diameters_from_inputs(loaded), strict=True))
+        overrides = {one.dest: getattr(args, one.dest) for one in PAIR_OPTIONS if one.flag}
+        with unchecked_parameters():
+            params = _given_parameters(config_data, overrides, cutter=True)  # the ring can be cut by one
+        params = replace(params)
+        asked = {one.key: getattr(args, one.dest) for one in option_checks.PLANETARY_OPTIONS
+                 if getattr(args, one.dest) is not None}
+        wanted = config_manager.planetary_parameters({**loaded, **asked})
+        ring_method = planetary.ring_method(params, wanted)
+        option_checks.check_cylindrical(params, overrides, args.cutter_teeth, ring_method=ring_method)
+        option_checks.check_needs(asked, wanted)
+        if 'ring_cutter_teeth' in asked and ring_method != 'shaper_trochoid':
+            raise ValueError("--ring-cutter-teeth has no effect without --ring-fillet-method shaper_trochoid.")
+        made = planetary.make_set(params, wanted)
+        working_dir = config_manager.resolve_working_directory(
+            args.output_dir or config_manager.get_default_working_directory(config_data))
+        base = args.name
+        if not base:
+            base = output_naming.reserve_basename(working_dir, output_naming.timed_stem(
+                output_naming.describe_planetary(params, made.teeth[2], wanted.planets)))
+            reserved = (working_dir, base)
+        inputs = {**output_naming.inputs_from_parameters(params), **config_manager.planetary_inputs(wanted)}
+        inputs.update({key: '' if value is None else value
+                       for key, value in zip(('pin_diameter_1', 'pin_diameter_2'), pins, strict=True)})
+        report, paths = planetary_exporter.write_set(made, working_dir, base, inputs, step=args.step,
+                                                     dxf_reference=args.dxf_reference,
+                                                     step_tolerance=args.step_tolerance, pin_diameters=pins)
+    except Exception as exc:  # report any failure as a non-zero exit code
+        if reserved is not None:
+            output_naming.release_basename(*reserved)
+        print(f"An error occurred during the headless run: {exc}", file=sys.stderr)
+        return 1
+    _print_report(report, paths)
+    return 0
+
+
+def run_cycloid_headless(args, given: dict) -> int:
+    """A cycloidal reducer without a GUI (core/cycloidal.py, docs/cycloidal.md).
+
+    ``given``: as for :func:`run_planetary_headless`.  Returns the process exit code (0 on success).
+    """
+
+    from .core import cycloidal
+    from .io import cycloidal_exporter
+
+    print("Running in headless mode (cycloidal reducer)...")
+    if args.step and not step_exporter.available():
+        print(f"An error occurred during the headless run: {cad.INSTALL_HINT}", file=sys.stderr)
+        return 1
+    reserved = None  # (folder, base name) held by output_naming.reserve_basename
+    try:
+        option_checks.check_cycloid(given)
+        config_data, loaded = _with_params_file(config_manager.load_app_config(), args.params)
+        asked = {one.key: getattr(args, one.dest) for one in option_checks.CYCLOID_OPTIONS
+                 if getattr(args, one.dest) is not None}
+        wanted = config_manager.cycloidal_parameters({**loaded, **asked})
+        option_checks.check_needs(asked, wanted)
+        tolerance = shape_tolerance(config_manager.get_defaults(config_data)['shape_tolerance']
+                                    if args.shape_tolerance is None else args.shape_tolerance)
+        if args.step and not wanted.disc_width > 0:
+            raise ValueError("The solids need the width of a disc (--cycloid-disc-width).")
+        drive = cycloidal.make_drive(wanted, tolerance)
+        working_dir = config_manager.resolve_working_directory(
+            args.output_dir or config_manager.get_default_working_directory(config_data))
+        base = args.name
+        if not base:
+            base = output_naming.reserve_basename(working_dir, output_naming.timed_stem(
+                output_naming.describe_cycloidal(wanted)))
+            reserved = (working_dir, base)
+        inputs = {**config_manager.cycloidal_inputs(wanted), 'shape_tolerance': tolerance}
+        report, paths = cycloidal_exporter.write_drive(drive, working_dir, base, inputs, step=args.step,
+                                                       dxf_reference=args.dxf_reference)
+    except Exception as exc:  # report any failure as a non-zero exit code
+        if reserved is not None:
+            output_naming.release_basename(*reserved)
+        print(f"An error occurred during the headless run: {exc}", file=sys.stderr)
+        return 1
+    _print_report(report, paths)
+    return 0
+
+
+def _print_report(report: str, paths: Dict[str, object]) -> None:
     print(report)
     for found in paths.values():
         for path in [found] if isinstance(found, str) else found:
             print(f"Wrote {path}")
-    return 0
 
 
 def run_bevel_headless(args, given: dict) -> int:
@@ -482,6 +589,10 @@ OPTION_GROUPS = (
     ('body', 'face width and body', None),
     ('herringbone', 'herringbone gears', None),
     ('rack', 'rack in place of gear 2', 'With --rack; see docs/rack.md.'),
+    ('planetary', 'planetary gear set', 'With --planetary: gear 1 is the sun, gear 2 the planet; see '
+     'docs/planetary.md.'),
+    ('cycloid', 'cycloidal reducer', 'With --cycloid, which needs the number and diameter of the ring pins, the '
+     'pin circle and the eccentricity; see docs/cycloidal.md.'),
     ('bevel', 'bevel gears', 'With --bevel; see docs/bevel.md.'),
     ('spiral', 'spiral bevel gears', 'With --bevel --spiral-angle; see docs/bevel.md.'),
     ('output', 'output files', 'Every run writes a DXF and a PNG file and a record or report.'),
@@ -518,8 +629,8 @@ def build_parser() -> option_checks.OptionParser:
                     "Without options it opens the window; the others need --headless.",
         epilog=HELP_EXAMPLES, formatter_class=option_checks.HelpFormatter)
     groups = {key: parser.add_argument_group(title, text) for key, title, text in OPTION_GROUPS}
-    run, rack, bevel, output, tools, measure = (
-        groups[key] for key in ('run', 'rack', 'bevel', 'output', 'tools', 'measure'))
+    run, rack, bevel, planetary, cycloid, output, tools, measure = (
+        groups[key] for key in ('run', 'rack', 'bevel', 'planetary', 'cycloid', 'output', 'tools', 'measure'))
 
     run.add_argument('--headless', action='store_true',
                      help='Run without a GUI using the defaults from config.json (or --params FILE).')
@@ -538,6 +649,13 @@ def build_parser() -> option_checks.OptionParser:
                            'takes the gear 2 options --addendum-2, --dedendum-2, --hob-edge-2 (root radius), '
                            '--tooth-edge-2 (tip round), --tip-chamfer-2 and --face-width-2 (default: as gear 1); '
                            'see docs/rack.md.')
+    planetary.add_argument('--planetary', action='store_true',
+                           help='a planetary set: sun (gear 1), planets (gear 2) and a ring that fits their '
+                                'centre distance, with the assembly condition and the room between the planets '
+                                'checked; see docs/planetary.md.')
+    cycloid.add_argument('--cycloid', action='store_true',
+                         help='a cycloidal reducer: disc, ring pins, output holes and housing; see '
+                              'docs/cycloidal.md.')
     bevel.add_argument('--bevel', action='store_true',
                        help='a straight bevel gear pair instead of a cylindrical one (issue #45): '
                             '--z1, --z2, --module (outer transverse module), --face-width are needed; '
@@ -548,7 +666,8 @@ def build_parser() -> option_checks.OptionParser:
                             'method) and a power skiving cutter, as DXF files (with --step also as STEP '
                             'files), and their dimensions as <name>_tools.txt. See docs/tools.md.')
 
-    for one in (*PAIR_OPTIONS, *option_checks.RACK_OPTIONS, *BEVEL_OPTIONS, *options_of(SkivingCutterParameters)):
+    for one in (*PAIR_OPTIONS, *option_checks.RACK_OPTIONS, *option_checks.PLANETARY_OPTIONS,
+                *option_checks.CYCLOID_OPTIONS, *BEVEL_OPTIONS, *options_of(SkivingCutterParameters)):
         if one.flag:
             _add_option(groups[one.group], one)
 
@@ -589,14 +708,25 @@ def main(argv: Optional[list[str]] = None) -> None:
     unused = option_checks.flags(given, skiving)
     if unused and not args.tool_shapes:
         parser.error(f"only for the cutting tools: {unused} (give --tool-shapes too).")
-    unused = option_checks.flags(given, option_checks.RACK_ONLY)
-    rack_wanted = args.rack or (args.headless and not args.bevel and config_manager.file_asks_for_rack(args.params))
-    if unused and not rack_wanted:
-        parser.error(f"only for a rack: {unused} (give --headless --rack).")
-    if args.rack and args.bevel:
-        parser.error("--rack and --bevel are two kinds of gearing: give one of them.")
-    if args.rack and not args.headless:
-        parser.error("--rack needs --headless (in the GUI, tick the rack in frame 1.7).")
+    asked_for = [mode for mode in ('rack', 'planetary', 'cycloid', 'bevel') if getattr(args, mode)]
+    if len(asked_for) > 1:
+        parser.error(f"{' and '.join('--' + mode for mode in asked_for)} are different kinds of gearing: give one "
+                     "of them.")
+    if args.headless and not asked_for:  # the kind that the parameter file was saved with
+        asked_for = [mode for mode in config_manager.FILE_MODES if config_manager.file_asks_for(args.params, mode)]
+    for mode, what, names, frame in (('rack', 'a rack', option_checks.RACK_ONLY, 'the rack in frame 1.7'),
+                                     ('planetary', 'a planetary set', option_checks.PLANETARY_ONLY,
+                                      'the planetary set in frame 1.8'),
+                                     ('cycloid', 'a cycloidal reducer', option_checks.CYCLOID_ONLY,
+                                      'the cycloidal reducer in frame 1.9')):
+        unused = option_checks.flags(given, names)
+        if unused and mode not in asked_for:
+            parser.error(f"only for {what}: {unused} (give --headless --{mode}).")
+        if getattr(args, mode) and not args.headless:
+            parser.error(f"--{mode} needs --headless (in the GUI, tick {frame}).")
+    if len(asked_for) > 1:
+        parser.error(f"{args.params} has more than one of these switched on: {', '.join(asked_for)}. Choose one with "
+                     + " or ".join('--' + mode for mode in asked_for) + ".")
     if args.headless and args.bevel:
         sys.exit(run_bevel_headless(args, given))
     bevel_flags = option_checks.flags(given, option_checks.BEVEL_ONLY)
@@ -607,7 +737,11 @@ def main(argv: Optional[list[str]] = None) -> None:
     if args.headless:
         overrides = {one.dest: getattr(args, one.dest) for one in PAIR_OPTIONS if one.flag}
         rack = {key: getattr(args, key) for key in option_checks.RACK_ONLY}
-        if rack_wanted:
+        if 'planetary' in asked_for:
+            sys.exit(run_planetary_headless(args, given))
+        if 'cycloid' in asked_for:
+            sys.exit(run_cycloid_headless(args, given))
+        if 'rack' in asked_for:
             sys.exit(run_rack_headless(args.output_dir, args.fillet_method, args.cutter_teeth, args.name,
                                        args.pin_diameter, args.params, overrides, args.dxf_reference, args.step,
                                        args.step_tolerance, rack, given))

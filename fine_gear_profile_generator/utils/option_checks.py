@@ -16,8 +16,10 @@ import difflib
 from typing import Dict, Iterable, List, NoReturn, Optional, Tuple
 
 from ..core.bevel_blank import BEVEL_OPTIONS
+from ..core.cycloidal import CycloidalParameters
 from ..core.models import PAIR_OPTIONS, GearPairParameters
 from ..core.options import options_of
+from ..core.planetary import NOT_USED, PlanetaryParameters
 from ..core.rack import RackParameters
 
 # argparse destinations that a headless bevel run reads.
@@ -35,6 +37,15 @@ RACK_OPTIONS = options_of(RackParameters)
 RACK_ONLY = tuple(one.dest for one in RACK_OPTIONS)
 NOT_FOR_RACK = (*(one.dest for one in PAIR_OPTIONS if one.rack is not True),
                 'pin_diameter_2', 'dxf_sections', 'tool_shapes')
+
+# The same of a planetary set (``--planetary``) and of a cycloidal reducer (``--cycloid``).
+PLANETARY_OPTIONS = options_of(PlanetaryParameters)
+PLANETARY_ONLY = tuple(one.dest for one in PLANETARY_OPTIONS)
+NOT_FOR_PLANETARY = (*(one.dest for one in PAIR_OPTIONS if one.key in NOT_USED), 'dxf_sections', 'tool_shapes')
+CYCLOID_OPTIONS = options_of(CycloidalParameters)
+CYCLOID_ONLY = tuple(one.dest for one in CYCLOID_OPTIONS)
+FOR_CYCLOID = frozenset(('headless', 'cycloid', 'output_dir', 'name', 'params', 'step', 'dxf_reference',
+                         'shape_tolerance', *CYCLOID_ONLY))
 
 
 class HelpFormatter(argparse.HelpFormatter):
@@ -106,23 +117,44 @@ def check_rack(given: Dict[str, str]) -> None:
                                                             'profile_crowning2')) else ""))
 
 
-def check_rack_modifications(asked: Dict[str, object], rack) -> None:
-    """Raise ``ValueError`` for a start or centre given without the modification of the ``rack``."""
+def check_planetary(given: Dict[str, str]) -> None:
+    """Raise ``ValueError`` for options that a planetary set would ignore."""
 
-    flag_of = {one.name_of_field: one.flag for one in RACK_OPTIONS}
-    for one in RACK_OPTIONS:
-        if one.needs and one.key in asked and not getattr(rack, one.needs):
+    unused = flags(given, NOT_FOR_PLANETARY)
+    if unused:
+        raise ValueError(f"not used by a planetary set: {unused}. Leave out these options (or --planetary, for a gear "
+                         "pair)." + (" The ring has --ring-rim-diameter." if 'rim_diameter' in given else ""))
+
+
+def check_cycloid(given: Dict[str, str]) -> None:
+    """Raise ``ValueError`` for options that a cycloidal reducer would ignore."""
+
+    unused = flags(given, [name for name in given if name not in FOR_CYCLOID])
+    if unused:
+        raise ValueError(f"not used by a cycloidal reducer: {unused}. Leave out these options (or --cycloid, for a "
+                         "gear pair).")
+
+
+def check_needs(asked: Dict[str, object], holder) -> None:
+    """Raise ``ValueError`` for an option of a rack, planetary set or cycloidal reducer (the dataclass
+    ``holder``) that was given, by its key in ``asked``, without the one it depends on."""
+
+    options = options_of(type(holder))
+    flag_of = {one.name_of_field: one.flag for one in options}
+    for one in options:
+        if one.needs and one.key in asked and not getattr(holder, one.needs):
             raise ValueError(f"{one.flag} has no effect without {flag_of[one.needs]}.")
 
 
-def conditions(params: GearPairParameters, rack: bool = False) -> Dict[str, Tuple[object, str]]:
+def conditions(params: GearPairParameters, rack: bool = False, ring_method: Optional[str] = None) -> Dict[str, Tuple[object, str]]:
     """What :attr:`.options.Option.needs` can name: ``{name: (whether it is so, the options for it)}``.
 
     Every input is there by its field (met when its value is not 0 or off), and the
-    conditions that take more than one input.
+    conditions that take more than one input.  ``ring_method``: the fillet method of the ring of a
+    planetary set.
     """
 
-    methods = (params.fillet_method_for('driver'), params.fillet_method_for('driven'))
+    methods = (params.fillet_method_for('driver'), params.fillet_method_for('driven'), ring_method)
     mating = 'mating_optimized' in methods
     chamfers = [params.tip_chamfer(gear, rack=rack)[0] > 0 for gear in ('driver', 'driven')]
     hobs = [params.protuberance(gear)[0] > 0 for gear in ('driver', 'driven')]
@@ -141,9 +173,10 @@ def conditions(params: GearPairParameters, rack: bool = False) -> Dict[str, Tupl
 
 
 def check_cylindrical(params: GearPairParameters, overrides: Dict[str, object],
-                      cutter_teeth: Optional[int] = None, rack: bool = False) -> None:
+                      cutter_teeth: Optional[int] = None, rack: bool = False,
+                      ring_method: Optional[str] = None) -> None:
     """Raise ``ValueError`` for direct values that this cylindrical pair (``rack``: gear 1
-    and a rack) does not use.
+    and a rack; ``ring_method``: see :func:`conditions`) does not use.
 
     ``overrides`` are the values given directly (see ``main.run_headless_mode``), ``params``
     the complete inputs, so that an option may depend on a value from the configuration or a
@@ -152,7 +185,7 @@ def check_cylindrical(params: GearPairParameters, overrides: Dict[str, object],
 
     values = {**overrides, 'cutter_teeth': cutter_teeth}
     unused: Dict[str, List[str]] = {}
-    known = conditions(params, rack)
+    known = conditions(params, rack, ring_method)
     for one in PAIR_OPTIONS:
         if one.needs and values.get(one.dest) and not known[one.needs][0]:
             unused.setdefault(one.needs, []).append(one.flag)

@@ -11,7 +11,10 @@ from io import StringIO
 import pytest
 
 from fine_gear_profile_generator import cad, main
+from fine_gear_profile_generator.core.cycloidal import CycloidalParameters
 from fine_gear_profile_generator.core.models import FILLET_METHODS
+from fine_gear_profile_generator.core.options import options_of
+from fine_gear_profile_generator.core.planetary import PlanetaryParameters
 from fine_gear_profile_generator.tests.helpers import for_cases, split_cases
 from fine_gear_profile_generator.utils import config_manager
 
@@ -100,6 +103,8 @@ class ExampleTests(unittest.TestCase):
         known = {key for key in config_manager.FALLBACK_DEFAULTS if key != "working_directory"}
         known |= {"shaper_" + key for key in config_manager.SHAPER_FALLBACK_DEFAULTS}
         known |= set(config_manager.rack_inputs(config_manager.rack_parameters({})))
+        known |= {"planetary", "cycloid"} | {one.key for cls in (PlanetaryParameters, CycloidalParameters)
+                                             for one in options_of(cls)}
         for name in NAMES:
             with self.subTest(file=name):
                 values = json.loads(read(name))
@@ -117,7 +122,8 @@ class ExampleSolidTests(unittest.TestCase):
     def test_command(self, case):
         """The commands that write solids, as they are."""
 
-        check(self, COMMANDS[case], ".step", "_gear1.step")
+        part = "_sun" if "planetary" in case else "_disc1" if "cycloidal" in case else "_gear1"
+        check(self, COMMANDS[case], ".step", part + ".step")
 
 
 class HelpTests(unittest.TestCase):
