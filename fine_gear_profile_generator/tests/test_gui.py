@@ -490,12 +490,13 @@ class TestGearAppGui(unittest.TestCase):
         import json
         # gear 1, gear 2, ISO 6336 load capacity (the flank line, herringbone and bevel
         # contact localisation sections: their own tests; the skiving cutter: test_tool_shapes;
-        # the ring of a planetary set: test_planetary_set; the load of a cycloidal reducer:
+        # the ring and the load of a planetary set: test_planetary_set; the load of a cycloidal reducer:
         # test_cycloidal_reducer_without_play, its tolerances: test_cycloidal_reducer_with_tolerances)
         sections = [s for s in self.app.advanced_sections
                     if 'Flank line' not in s['title'] and 'Herringbone' not in s['title']
                     and 'Contact localisation' not in s['title'] and 'Skiving' not in s['title']
-                    and s['title'] != 'Ring' and 'without play' not in s['title']
+                    and s['title'] != 'Ring' and 'torque T1 of the sun' not in s['title']
+                    and 'without play' not in s['title']
                     and 'elasticity' not in s['title']]
         self.assertEqual(len(sections), 3)
         for section in sections:
