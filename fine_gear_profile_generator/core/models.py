@@ -6,9 +6,11 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from itertools import pairwise
-from typing import Dict, Iterator, List, Optional, Sequence, Tuple, Union
+from typing import Callable, Dict, Iterator, List, Optional, Sequence, Tuple, Union
 
 import numpy as np
+
+from .options import Option, check_limits, is_blank, item, nested, option, optional_float, options_of
 
 _unchecked: ContextVar[bool] = ContextVar("unchecked", default=False)
 
@@ -391,13 +393,6 @@ class SegmentationSettings:
 
 FILLET_METHODS = ("rack_trochoid", "shaper_trochoid", "mating_optimized")
 
-# Default centre distance allowance (x m) of the mating-optimised fillet.
-DEFAULT_MATING_ALLOWANCE = 0.05
-# Protuberance angle of the rack tool (deg) when only the protuberance is given.
-DEFAULT_PROTUBERANCE_ANGLE = 10.0
-# Chamfering pressure angle alpha_KP0 of the semi-topping tool (deg) when only the
-# chamfer height is given.
-DEFAULT_CHAMFER_ANGLE = 30.0
 HELIX_HANDS = ("right", "left")
 # Machine set-ups and directions of entry of the machining-centre mode (issue #41;
 # see core.machining3d).
@@ -405,96 +400,12 @@ TOOL_MACHINES = ("3+1", "3+2", "4axis", "5axis")
 TOOL_ENTRIES = ("radial", "axial")
 
 
-@dataclass(frozen=True)
-class RatingField:
-    """One optional input of the ISO 6336 load capacity report (issue #44).
+def shape_tolerance(value: object) -> Optional[float]:
+    """The shape tolerance (mm) from config, GUI or a parameter file; blank, None
+    and 0 give None (draw with the segment counts)."""
 
-    ``attr`` is the :class:`GearPairParameters` field, ``params_key`` its key in
-    parameter files, ``config_key`` its key in ``config.json`` and the run
-    record, ``option`` the command-line option (without ``--``).  ``kind`` is
-    ``'factor'`` (a positive factor), ``'stress'`` (a positive stress in MPa) or
-    ``'micron'`` (a deviation in um, zero or more).  For a ``driven_`` field
-    ``None`` means the gear 1 value.
-    """
-
-    attr: str
-    params_key: str
-    config_key: str
-    option: str
-    label: str
-    unit: str
-    kind: str
-
-
-# Inputs of the ISO 6336 load capacity report; all ``None`` (not given) by
-# default, and the report is made only when one of them is given.
-RATING_FIELDS = (
-    RatingField('application_factor', 'KA', 'application_factor_ka', 'ka',
-                "Application Factor, K_A", "(blank = 1)", 'factor'),
-    RatingField('dynamic_factor', 'KV', 'dynamic_factor_kv', 'kv',
-                "Dynamic Factor, K_v", "(blank = 1)", 'factor'),
-    RatingField('face_load_factor', 'KHB', 'face_load_factor_khb', 'khb',
-                "Face Load Factor, K_H_beta", "(blank = from F_beta_y, or 1)", 'factor'),
-    RatingField('mesh_misalignment', 'FBY', 'mesh_misalignment_fby', 'fby',
-                "Mesh Misalignment, F_beta_y", "[um] (blank = none)", 'micron'),
-    RatingField('transverse_load_factor', 'KHA', 'transverse_load_factor_kha', 'kha',
-                "Transverse Load Factor, K_H_alpha", "(blank = from f_pb, or 1)", 'factor'),
-    RatingField('base_pitch_deviation', 'FPB', 'base_pitch_deviation_fpb', 'fpb',
-                "Base Pitch Deviation, f_pb", "[um] (blank = none)", 'micron'),
-    RatingField('running_in_allowance', 'YA', 'running_in_allowance_ya', 'ya',
-                "Running-in Allowance, y_alpha", "[um] (blank = 0)", 'micron'),
-    RatingField('contact_limit', 'SHLIM', 'contact_limit_shlim', 'sigma-hlim',
-                "Contact Limit, sigma_Hlim1", "[MPa] (blank = none)", 'stress'),
-    RatingField('driven_contact_limit', 'SHLIM2', 'contact_limit_shlim2', 'sigma-hlim-2',
-                "Contact Limit, sigma_Hlim2", "[MPa] (blank = gear 1)", 'stress'),
-    RatingField('bending_limit', 'SFLIM', 'bending_limit_sflim', 'sigma-flim',
-                "Bending Limit, sigma_Flim1", "[MPa] (blank = none)", 'stress'),
-    RatingField('driven_bending_limit', 'SFLIM2', 'bending_limit_sflim2', 'sigma-flim-2',
-                "Bending Limit, sigma_Flim2", "[MPa] (blank = gear 1)", 'stress'),
-    RatingField('contact_life_factor', 'ZNT', 'life_factor_znt', 'znt',
-                "Life Factor, Z_NT1", "(blank = 1)", 'factor'),
-    RatingField('driven_contact_life_factor', 'ZNT2', 'life_factor_znt2', 'znt-2',
-                "Life Factor, Z_NT2", "(blank = gear 1)", 'factor'),
-    RatingField('bending_life_factor', 'YNT', 'life_factor_ynt', 'ynt',
-                "Life Factor, Y_NT1", "(blank = 1)", 'factor'),
-    RatingField('driven_bending_life_factor', 'YNT2', 'life_factor_ynt2', 'ynt-2',
-                "Life Factor, Y_NT2", "(blank = gear 1)", 'factor'),
-    RatingField('contact_other_factors', 'ZOTHER', 'other_factors_z', 'z-other',
-                "Z_L Z_v Z_R Z_W Z_X", "(product, blank = 1)", 'factor'),
-    RatingField('bending_other_factors', 'YOTHER', 'other_factors_y', 'y-other',
-                "Y_delta_relT Y_R_relT Y_X", "(product, blank = 1)", 'factor'),
-    RatingField('min_safety_contact', 'SHMIN', 'min_safety_shmin', 'sh-min',
-                "Min. Safety, S_Hmin", "(blank = not checked)", 'factor'),
-    RatingField('min_safety_bending', 'SFMIN', 'min_safety_sfmin', 'sf-min',
-                "Min. Safety, S_Fmin", "(blank = not checked)", 'factor'),
-)
-
-
-def parse_flag(value: object) -> bool:
-    """Read an on/off setting from config, GUI or parameter files.
-
-    Accepts booleans and the strings ``on``/``off``, ``true``/``false``,
-    ``yes``/``no`` and ``1``/``0`` (any case).  ``None`` and ``""`` are off.
-    """
-
-    if isinstance(value, bool):
-        return value
-    if value is None:
-        return False
-    text = str(value).strip().lower()
-    if text in ("on", "true", "yes", "1"):
-        return True
-    if text in ("off", "false", "no", "0", ""):
-        return False
-    raise ValueError(f"Expected on or off, got {value!r}.")
-
-
-def optional_float(value: object) -> Optional[float]:
-    """A number from config, GUI or parameter files; ``None`` and blank give ``None``."""
-
-    if value is None or (isinstance(value, str) and not value.strip()):
-        return None
-    return float(value)
+    tolerance = optional_float(value)
+    return tolerance if tolerance else None
 
 
 @dataclass
@@ -551,12 +462,29 @@ class SkivingCutterParameters:
         width: Length of the cutter's teeth along its axis in mm (0 = 3 m_n).
     """
 
-    teeth: int = 20
-    shaft_angle_deg: float = 20.0
-    rake_angle_deg: float = 0.0
-    relief_angle_deg: float = 5.0
-    profile_shift: float = 0.0
-    width: float = 0.0
+    teeth: int = option(
+        20, key='skiving_teeth', section='skiving', label="Skiving Cutter Teeth, z_0", unit="[ea] (blank = 20)",
+        flag='--skiving-teeth', group='tools', whole=True,
+        help="number of teeth z_0 (default 20) of the skiving cutter.")
+    shaft_angle_deg: float = option(
+        20.0, key='skiving_shaft_angle', section='skiving', label="Shaft Angle, Sigma", unit="[deg] (blank = 20)",
+        flag='--skiving-shaft-angle', group='tools',
+        help="shaft angle Sigma [deg] (default 20) of the skiving cutter.")
+    rake_angle_deg: float = option(
+        0.0, key='skiving_rake_angle', section='skiving', label="Top Rake Angle", unit="[deg] (blank = 0)",
+        flag='--skiving-rake-angle', group='tools', help="top rake angle [deg] (default 0) of the skiving cutter.")
+    relief_angle_deg: float = option(
+        5.0, key='skiving_relief_angle', section='skiving', label="Top Relief Angle", unit="[deg] (blank = 5)",
+        flag='--skiving-relief-angle', group='tools',
+        help="top relief angle, tip cone to axis [deg] (default 5) of the skiving cutter.")
+    profile_shift: float = option(
+        0.0, key='skiving_profile_shift', section='skiving', label="Cutter Shift, x_0", unit="(blank = 0)",
+        flag='--skiving-profile-shift', group='tools',
+        help="profile shift coefficient x_0 (default 0) of the skiving cutter.")
+    width: float = option(
+        0.0, key='skiving_width', section='skiving', label="Cutter Tooth Length", unit="[mm] (blank = 3 m_n)",
+        flag='--skiving-width', group='tools',
+        help="length of the teeth along the axis [mm] (default 3 m_n) of the skiving cutter.")
 
     def __post_init__(self) -> None:
         if int(self.teeth) != self.teeth or self.teeth < 5:
@@ -639,6 +567,10 @@ class TopographicModification:
                    amounts=tuple(tuple(row) for row in values["C"]))
 
 
+def _shape_word(value: object) -> str:
+    return str(value).strip().lower()
+
+
 @dataclass
 class FlankLineModification:
     """Flank line (helix) modifications and twist of one flank (ISO 21771-1, 8.4, 8.5.3).
@@ -689,36 +621,45 @@ class FlankLineModification:
     width b_B; the other helix is its mirror image.
     """
 
-    helix_slope: float = 0.0
-    crowning: float = 0.0
-    crowning_centre: Optional[float] = None
-    end_relief_I: float = 0.0
-    end_relief_length_I: float = 0.0
-    end_relief_II: float = 0.0
-    end_relief_length_II: float = 0.0
-    profile_twist: float = 0.0
-    flank_line_twist: float = 0.0
-    crowning_shape: str = "parabolic"
-    end_relief_shape: str = "linear"
+    # Keys of the parameter files: ISO symbols for the amounts, except the triangular end
+    # reliefs (C_Ta, C_Tf are C_Ea, C_Ef in ISO 21771-1; xi_Ta, xi_Tf are FGPG's own), and
+    # plain names for the shapes that ISO 21771-1 allows (8.4.3 crowning, 8.4.1 end relief).
+    helix_slope: float = option(0.0, key='C_H_beta', label="Helix Slope, C_H_beta", unit="[mm] (at face II, 0 = none)")
+    crowning: float = option(
+        0.0, key='C_beta', label="Lead Crowning, C_beta", unit="[mm] (0 = none)", limit='>= 0', name="crowning C_beta")
+    crowning_centre: Optional[float] = option(
+        None, key='b_C_beta', label="Crowning Centre, b_C_beta", unit="[mm] from face I (blank = middle)")
+    crowning_shape: str = option(
+        'parabolic', key='crowning_shape', label="Crowning Shape", unit="parabolic / arc",
+        choices=('parabolic', 'arc'), read=_shape_word)
+    end_relief_I: float = option(
+        0.0, key='C_beta_I', label="End Relief I, C_beta_I", unit="[mm] (0 = none)",
+        limit='>= 0', name="end relief C_beta_I")
+    end_relief_length_I: float = option(
+        0.0, key='L_C_beta_I', label="End Relief Length, L_I", unit="[mm] from face I",
+        limit='>= 0', name="end relief length L_C_beta_I")
+    end_relief_II: float = option(
+        0.0, key='C_beta_II', label="End Relief II, C_beta_II", unit="[mm] (0 = none)",
+        limit='>= 0', name="end relief C_beta_II")
+    end_relief_length_II: float = option(
+        0.0, key='L_C_beta_II', label="End Relief Length, L_II", unit="[mm] from face II",
+        limit='>= 0', name="end relief length L_C_beta_II")
+    end_relief_shape: str = option(
+        'linear', key='end_relief_shape', label="End Relief Shape", unit="linear / parabolic",
+        choices=('linear', 'parabolic'), read=_shape_word)
+    triangular_tip: float = option(
+        0.0, key='C_Ta', label="Triangular Relief, C_Ta", unit="[mm] towards the tip (0 = none)",
+        limit='>= 0', name="triangular end relief C_Ta")
+    triangular_tip_angle: Optional[float] = option(
+        None, key='xi_Ta', label="Triangular Start, xi_Ta", unit="[deg] roll angle at face I")
+    triangular_root: float = option(
+        0.0, key='C_Tf', label="Triangular Relief, C_Tf", unit="[mm] towards the root (0 = none)",
+        limit='>= 0', name="triangular end relief C_Tf")
+    triangular_root_angle: Optional[float] = option(
+        None, key='xi_Tf', label="Triangular Start, xi_Tf", unit="[deg] roll angle at face I")
+    profile_twist: float = option(0.0, key='S_alpha', label="Profile Twist, S_alpha", unit="[mm] (0 = none)")
+    flank_line_twist: float = option(0.0, key='S_beta', label="Flank Line Twist, S_beta", unit="[mm] (0 = none)")
     topography: Optional[TopographicModification] = None
-    triangular_tip: float = 0.0
-    triangular_tip_angle: Optional[float] = None
-    triangular_root: float = 0.0
-    triangular_root_angle: Optional[float] = None
-
-    # Shapes that ISO 21771-1 allows (8.4.3 crowning, 8.4.1 end relief); the first is the default.
-    CROWNING_SHAPES = ("parabolic", "arc")
-    END_RELIEF_SHAPES = ("linear", "parabolic")
-    # Keys of the parameter files: symbols for the amounts, plain names for the shapes.
-    SHAPE_KEYS = (("crowning_shape", "crowning_shape"), ("end_relief_shape", "end_relief_shape"))
-    # Keys of the parameter files: ISO symbols, except the triangular end reliefs
-    # (C_Ta, C_Tf are C_Ea, C_Ef in ISO 21771-1; xi_Ta, xi_Tf are FGPG's own).
-    KEYS = (("helix_slope", "C_H_beta"), ("crowning", "C_beta"),
-            ("crowning_centre", "b_C_beta"), ("end_relief_I", "C_beta_I"),
-            ("end_relief_length_I", "L_C_beta_I"), ("end_relief_II", "C_beta_II"),
-            ("end_relief_length_II", "L_C_beta_II"), ("profile_twist", "S_alpha"),
-            ("flank_line_twist", "S_beta"), ("triangular_tip", "C_Ta"), ("triangular_tip_angle", "xi_Ta"),
-            ("triangular_root", "C_Tf"), ("triangular_root_angle", "xi_Tf"))
 
     @property
     def is_zero(self) -> bool:
@@ -738,21 +679,13 @@ class FlankLineModification:
     def check(self, face_width: float, label: str) -> None:
         """Raise ``ValueError`` when the values do not fit a facewidth ``face_width`` (mm)."""
 
-        for name, allowed in (("crowning_shape", self.CROWNING_SHAPES),
-                              ("end_relief_shape", self.END_RELIEF_SHAPES)):
-            if getattr(self, name) not in allowed:
-                raise ValueError(f"{label}: flank line {name} must be one of {', '.join(allowed)} "
-                                 f"(got {getattr(self, name)!r}).")
-
-        for name, value in (("crowning C_beta", self.crowning),
-                            ("end relief C_beta_I", self.end_relief_I),
-                            ("end relief C_beta_II", self.end_relief_II),
-                            ("end relief length L_C_beta_I", self.end_relief_length_I),
-                            ("end relief length L_C_beta_II", self.end_relief_length_II),
-                            ("triangular end relief C_Ta", self.triangular_tip),
-                            ("triangular end relief C_Tf", self.triangular_root)):
-            if not value >= 0:
-                raise ValueError(f"{label}: flank line {name} must not be negative (got {value:g}).")
+        for one in options_of(type(self)):
+            value = one.value_in(self)
+            if one.choices and value not in one.choices:
+                raise ValueError(f"{label}: flank line {one.key} must be one of {', '.join(one.choices)} "
+                                 f"(got {value!r}).")
+            if one.limit and not value >= 0:
+                raise ValueError(f"{label}: flank line {one.name} must not be negative (got {value:g}).")
         for amount, angle, key in ((self.triangular_tip, self.triangular_tip_angle, "a"),
                                    (self.triangular_root, self.triangular_root_angle, "f")):
             if amount > 0 and (angle is None or not angle >= 0):
@@ -844,36 +777,27 @@ class FlankLineModification:
     def to_dict(self) -> Dict[str, object]:
         """The values that are set, under their ISO keys (shapes only when not the default)."""
 
-        out = {key: getattr(self, name) for name, key in self.KEYS
-               if getattr(self, name) not in (None, 0, 0.0)}
-        for name, key in self.SHAPE_KEYS:
-            if getattr(self, name) != getattr(type(self), name):
-                out[key] = getattr(self, name)
+        out = {one.key: one.value_in(self) for one in options_of(type(self))
+               if one.value_in(self) not in (one.default, None, 0)}
         if self.topography is not None:
             out["topography"] = self.topography.to_dict()
         return out
 
     @classmethod
     def from_dict(cls, values: Dict[str, object]) -> "FlankLineModification":
-        known = dict(cls.KEYS)
-        names = {key: name for name, key in cls.KEYS}
-        shapes = {key: name for name, key in cls.SHAPE_KEYS}
+        known = {name: one for one in options_of(cls) for name in (one.name_of_field, one.key)}
         out = {}
         for key, value in (values or {}).items():
-            if value is None or (isinstance(value, str) and not value.strip()):
-                continue
-            if key in shapes:
-                out[shapes[key]] = str(value).strip().lower()
+            if is_blank(value):
                 continue
             if key == "topography":
                 out["topography"] = (value if isinstance(value, TopographicModification)
                                      else TopographicModification.from_dict(value))
-                continue
-            name = names.get(key, key if key in known else None)
-            if name is None:
+            elif key in known:
+                out[known[key].name_of_field] = known[key].value_from(value)
+            else:
                 raise ValueError(f"Unknown flank line modification '{key}'; expected one of "
-                                 f"{', '.join([k for _, k in cls.KEYS] + [k for _, k in cls.SHAPE_KEYS] + ['topography'])}.")
-            out[name] = float(value)
+                                 f"{', '.join([one.key for one in options_of(cls)] + ['topography'])}.")
         return cls(**out)
 
 
@@ -881,8 +805,8 @@ def parse_flank_lines(values: object) -> Dict[str, Dict[str, "FlankLineModificat
     """Flank line modifications from a parameter file.
 
     ``values`` maps ``gear1`` / ``gear2`` to a mapping of ``left`` / ``right`` /
-    ``both`` to the values of one flank (ISO keys, see
-    :attr:`FlankLineModification.KEYS`); ``both`` applies to the two flanks, and a
+    ``both`` to the values of one flank, by the keys (ISO symbols) of
+    :class:`FlankLineModification`; ``both`` applies to the two flanks, and a
     side given as well replaces ``both`` for that side.
     """
 
@@ -910,66 +834,221 @@ def parse_flank_lines(values: object) -> Dict[str, Dict[str, "FlankLineModificat
     return out
 
 
-@dataclass
-class GearPairParameters:
-    """Aggregate configuration required to generate a meshing gear pair."""
+def flank_lines_as_values(
+        flank_lines: Dict[str, Dict[str, FlankLineModification]]) -> Dict[str, Dict[str, Dict[str, object]]]:
+    """The inverse of :func:`parse_flank_lines`, without the flanks that have no modification."""
 
-    module: float
-    pressure_angle_deg: float
-    backlash_factor: float
-    addendum_factor: float
-    dedendum_factor: float
-    hob_edge_radius: float
-    tooth_edge_radius: float
-    driver: GearSpec
-    driven: GearSpec
-    segmentation: SegmentationSettings
-    root_fillet_method: str = "rack_trochoid"
-    shaper_cutter: Optional[ShaperCutterParameters] = None
-    driven_fillet_method: Optional[str] = None  # None = same as root_fillet_method
-    # Shorten the tips of a profile-shifted external pair so that the clearance
-    # stays (d - a) * m (KHK / ISO 21771 "tip shortening").  Off by default, so
-    # existing results are unchanged.
-    tip_shortening: bool = False
-    center_x: float = 0.0
-    center_y: float = 0.0
-    # Centre distance allowance (x m) of the "mating_optimized" fillet: the
-    # fillet must clear the mating tooth with the pair this much closer.
-    mating_allowance: float = DEFAULT_MATING_ALLOWANCE
-    # Ball end mill radius (mm) the "mating_optimized" fillet has to fit, for hard
-    # milling on a machining centre (issue #41; external spur pairs); 0 = no limit.
-    mating_tool_radius: float = 0.0
-    # Neck (shank) diameter (mm) of that end mill, checked for access to the
-    # tooth space; 0 = twice the tool radius.
-    mating_tool_neck: float = 0.0
-    # Largest scallop height (mm) left between the end mill's passes; the tool
-    # path is laid out for it (issue #41, stage 3); 0 = no tool path.
-    mating_tool_scallop: float = 0.0
-    # Machine set-up and direction of entry of the end mill (issue #41, see
-    # core.machining3d): '3+1' (default), '3+2', '4axis' or '5axis'; 'radial'
-    # (default) or 'axial' (from the face).
-    mating_tool_machine: str = "3+1"
-    mating_tool_entry: str = "radial"
-    # Tool holder diameter (mm; 0 = not checked) and the neck length from the
-    # ball centre to the holder (mm; 0 = not checked).
-    mating_tool_holder: float = 0.0
-    mating_tool_length: float = 0.0
+    out = {}
+    for gear, sides in flank_lines.items():
+        flanks = {side: f.to_dict() for side, f in sides.items() if f.to_dict()}
+        if flanks:
+            out[gear] = flanks
+    return out
+
+
+@dataclass(kw_only=True)
+class GearPairParameters:
+    """The inputs of a meshing gear pair.
+
+    Every field but ``transverse`` is the one definition of its input (see :mod:`.options`):
+    a new input is added here, and the settings files, the command line and the window take it
+    from here.  They list the inputs of a section or group in the order of these fields.
+    """
+
+    module: float = option(
+        1.0, key='module_m', symbol='M', section='gear1', label="Module, m", unit="[mm], (>0)", flag='--module',
+        group='pair', required=True, bevel=True, limit='> 0', name="Module", help="module m [mm].")
+    # A negative number of teeth of gear 2 makes an internal gear (a ring).
+    driver: GearSpec = nested(
+        item('teeth', 18, key='teeth_number_z', symbol='Z', section='gear1', label="Teeth Number, z1",
+            unit="[ea], (+/-)", flag='--z1', group='pair', whole=True, required=True, bevel=True,
+            help="teeth of gear 1."),
+        item('profile_shift', 0.2, key='offset_factor_x', symbol='X', section='gear1', label="Offset Factor, x1",
+            unit="(-1~+1)", flag='--x1', group='pair', required=True, bevel=True,
+            help="profile shift factor of gear 1."),
+    )
+    driven: GearSpec = nested(
+        item('teeth', 36, key='teeth_number_z2', symbol='z2', section='gear2', label="Teeth Number, z2", unit="[ea]",
+            flag='--z2', group='pair', whole=True, required=True, bevel=True, rack=False,
+            help="teeth of gear 2 (negative for an internal gear)."),
+        item('profile_shift', 0.0, key='offset_factor_x2', symbol='x2', section='gear2', label="Offset Factor, x2",
+            flag='--x2', group='pair', required=True, bevel=True, rack=False, help="profile shift factor of gear 2."),
+    )
+    pressure_angle_deg: float = option(
+        20.0, key='pressure_angle_alpha', symbol='ALPHA', section='gear1', label="Pressure Angle, alpha", unit="[deg]",
+        flag='--pressure-angle', group='pair', required=True, bevel=True,
+        help="pressure angle alpha [deg] (normal for helical gears).")
+    backlash_factor: float = option(
+        0.05, key='backlash_factor_b', symbol='B', section='gear1', label="Backlash Factor, b", unit="(0~1)",
+        flag='--backlash', group='pair', required=True, bevel=True, limit='>= 0', name="Backlash factor b",
+        help="backlash factor b: each flank of both gears moves in by b m / 2 normal to itself (bevel gears: "
+             "default 0; with the module at the heel, for spiral teeth the mean normal module).")
+    addendum_factor: float = option(
+        1.0, key='addendum_factor_a', symbol='A', section='gear1', label="Addendum Factor, a", unit="(e.g. 1.0)",
+        flag='--addendum', dest='a', group='tooth', required=True, bevel=True, limit='> 0', name="Addendum factor a",
+        help="addendum factor a (gear 1, and gear 2 unless given for it).")
+    dedendum_factor: float = option(
+        1.25, key='dedendum_factor_d', symbol='D', section='gear1', label="Dedendum Factor, d", unit="(e.g. 1.25)",
+        flag='--dedendum', dest='d', group='tooth', required=True, bevel=True, limit='> 0', name="Dedendum factor d",
+        help="dedendum factor d (gear 1, and gear 2 unless given for it).")
+    hob_edge_radius: float = option(
+        0.2, key='hob_edge_radius_c', symbol='C', section='gear1', label="Hob Edge Radius, c", flag='--hob-edge',
+        dest='c', group='tooth', required=True, bevel=True, limit='>= 0', name="Hob edge radius factor c",
+        help="hob edge radius factor c (gear 1, and gear 2 unless given for it).")
+    tooth_edge_radius: float = option(
+        0.1, key='tooth_edge_radius_e', symbol='E', section='gear1', label="Tooth Edge Radius, e", flag='--tooth-edge',
+        dest='e', group='tooth', required=True, limit='>= 0', name="Tooth edge radius factor e",
+        help="tooth edge radius factor e (gear 1, and gear 2 unless given for it).")
     # Helical gears: helix angle at the reference circle (0 = spur gears) and
     # the hand of gear 1 (an external mate has the other hand).  With a helix
     # angle the module, pressure angle, profile shifts and rack factors are
     # normal-plane values, and FGPG draws the transverse section.
-    helix_angle_deg: float = 0.0
-    helix_hand: str = "right"
-    face_width: float = 0.0  # mm, of gear 1 (and the overlap ratio); 0 = not given
+    helix_angle_deg: float = option(
+        0.0, key='helix_angle_beta', symbol='HELIX_ANGLE', section='gear1', label="Helix Angle, beta",
+        unit="[deg] (0 = spur)", flag='--helix-angle', group='pair',
+        help="helix angle beta [deg] (0 = spur). With a helix angle the module, pressure angle and profile "
+             "shifts are normal-plane values.")
+    helix_hand: str = option(
+        'right', key='helix_hand', symbol='HELIX_HAND', flag='--helix-hand', group='pair', section='gear1',
+        label="Helix Hand (gear 1)", choices=HELIX_HANDS, needs='helix_angle_deg', name="Helix hand",
+        help="helix hand of gear 1 (an external mate has the other hand).")
+    # Given centre distance a_w (mm, magnitude; ISO 21771-1, 5.4).  When set,
+    # the profile shift of gear 2 is derived from it (the sum of the shifts
+    # follows from a_w), and the gear 2 shift given above is not used.  ``None``
+    # (the default) keeps both shifts as given.
+    center_distance: Optional[float] = option(
+        None, key='center_distance_aw', symbol='CENTER_DISTANCE', section='gear2', label="Centre Distance, a_w",
+        unit="[mm] (blank = from x2)", flag='--center-distance', group='pair', rack="centre distance a_w", limit='> 0',
+        name="Centre distance", hint="leave it blank to use the profile shift of gear 2",
+        help="given centre distance a_w [mm]; sets the profile shift of gear 2 (x2 is then not used). ISO "
+             "21771-1, 5.4.")
+    # Shorten the tips of a profile-shifted external pair so that the clearance
+    # stays (d - a) * m (KHK / ISO 21771 "tip shortening").  Off by default, so
+    # existing results are unchanged.
+    tip_shortening: bool = option(
+        False, key='tip_shortening', symbol='TIP_SHORTENING', flag='--tip-shortening', group='pair', section='gear2',
+        label="Tip Shortening (keep clearance (d-a)·m)", negatable=True, rack="tip shortening",
+        help="shorten the tips of a profile-shifted external pair so the clearance stays (d - a)*m (overrides"
+             " config.json).")
+    root_fillet_method: str = option(
+        'rack_trochoid', key='root_fillet_method', symbol='FILLET_METHOD', flag='--fillet-method', group='root',
+        section='gear1', label="Fillet Method", choices=FILLET_METHODS, strict=True, name="Root fillet method",
+        help="root fillet method (overrides config.json).")
+    # None = same as root_fillet_method.
+    driven_fillet_method: Optional[str] = option(
+        None, key='root_fillet_method_2', symbol='FILLET_METHOD_2', flag='--fillet-method-2', group='root',
+        section='gear2', label="Fillet Method", choices=FILLET_METHODS, blank_words=('same as gear 1', 'same'),
+        rack="fillet method of gear 2", name="Root fillet method of gear 2",
+        help="root fillet method of gear 2 (default: as gear 1).")
+    # Only for a shaper_trochoid fillet.  Its keys without ``shaper_`` are those of
+    # ``shaper_cutter_defaults`` in config.json.
+    shaper_cutter: Optional[ShaperCutterParameters] = nested(
+        item('teeth', 50, key='shaper_n0', section='shaper', label="Shaper Teeth, n0", unit="[ea], (>=5)",
+            flag='--cutter-teeth', group='root', whole=True, strict=True, needs='shaper_trochoid',
+            help="shaper cutter tooth count (overrides config.json)."),
+        item('tip_radius_factor', None, key='shaper_tip_radius_factor', section='shaper', label="Tip Radius, rho0/m",
+            unit="(blank = c)", flag='--cutter-tip-radius', group='root', needs='shaper_trochoid',
+            help="shaper cutter tip radius rho0/m (default: c)."),
+        item('protuberance_factor', 0.0, key='shaper_protuberance_factor', section='shaper',
+            label="Protuberance, delta0/m", unit="(0 = none)", flag='--cutter-protuberance', group='root',
+            needs='shaper_trochoid', help="shaper cutter protuberance delta0/m."),
+        item('profile_shift', 0.0, key='shaper_profile_shift_x0', section='shaper', label="Cutter Offset, x0",
+            flag='--cutter-shift', group='root', needs='shaper_trochoid', help="shaper cutter profile shift x0."),
+        item('protuberance_angle_deg', None, key='shaper_protuberance_angle', section='shaper',
+            label="Protuberance Angle, alpha_pr0", unit="[deg] (blank = offset flank)",
+            flag='--cutter-protuberance-angle', group='root', needs='shaper_trochoid',
+            help="normal pressure angle alpha_pr0 (deg) of the shaper cutter's protuberance flank, a "
+                 "secondary involute (ISO 21771-1, 11.1.3); default: the tip round runs into the offset main "
+                 "flank."),
+        default=None)
+    # Centre distance allowance (x m) of the "mating_optimized" fillet: the
+    # fillet must clear the mating tooth with the pair this much closer.
+    mating_allowance: float = option(
+        0.05, key='mating_allowance', symbol='MATING_ALLOWANCE', flag='--mating-allowance', group='root',
+        section='mating', label="Mating Fillet \u0394a", unit="x m", strict=True, needs='mating_optimized', rack=False,
+        limit='>= 0', name="Mating fillet allowance",
+        help="centre distance allowance of the mating-optimised fillet (x m).")
+    # Ball end mill radius (mm) the "mating_optimized" fillet has to fit, for hard
+    # milling on a machining centre (issue #41; external spur pairs); 0 = no limit.
+    mating_tool_radius: float = option(
+        0.0, key='mating_tool_radius', symbol='MATING_TOOL_RADIUS', flag='--tool-radius', group='end_mill',
+        section='mating', label="End Mill Radius, r_T", unit="[mm] (0 = no limit)", needs='mating_optimized',
+        rack=False, limit='>= 0', name="End mill radius",
+        help="radius (mm) of the ball end mill the mating-optimised fillet has to fit (issue #41, external "
+             "spur pairs; 0 = no limit).")
+    # Neck (shank) diameter (mm) of that end mill, checked for access to the
+    # tooth space; 0 = twice the tool radius.
+    mating_tool_neck: float = option(
+        0.0, key='mating_tool_neck', symbol='MATING_TOOL_NECK', flag='--tool-neck', group='end_mill', section='mating',
+        label="End Mill Neck, d_N", unit="[mm] (0 = 2 r_T)", needs='end_mill', rack=False, limit='>= 0',
+        name="End mill neck diameter",
+        help="neck diameter (mm) of that end mill, checked for access to the tooth space (default: twice the "
+             "tool radius).")
+    # Largest scallop height (mm) left between the end mill's passes; the tool
+    # path is laid out for it (issue #41, stage 3); 0 = no tool path.
+    mating_tool_scallop: float = option(
+        0.0, key='mating_tool_scallop', symbol='MATING_TOOL_SCALLOP', flag='--tool-scallop', group='end_mill',
+        section='mating', label="End Mill Scallop, h", unit="[mm] (0 = no tool path)", needs='end_mill', rack=False,
+        limit='>= 0', name="End mill scallop height",
+        help="largest scallop height (mm) between the end mill passes; writes the tool path as "
+             "<name>_gear1_toolpath.csv and <name>_gear2_toolpath.csv (issue #41).")
+    # Machine set-up and direction of entry of the end mill (issue #41, see
+    # core.machining3d): '3+1' (default), '3+2', '4axis' or '5axis'; 'radial'
+    # (default) or 'axial' (from the face).
+    mating_tool_machine: str = option(
+        '3+1', key='mating_tool_machine', symbol='MATING_TOOL_MACHINE', flag='--tool-machine', group='end_mill',
+        section='mating', label="Machine Set-up", unit="(3+1 / 3+2 / 4axis / 5axis)", choices=TOOL_MACHINES,
+        needs='end_mill', rack=False, name="Machine set-up",
+        help="machine set-up of the end mill (issue #41): 3+1 (default), 3+2, 4axis or 5axis.")
+    mating_tool_entry: str = option(
+        'radial', key='mating_tool_entry', symbol='MATING_TOOL_ENTRY', flag='--tool-entry', group='end_mill',
+        section='mating', label="End Mill Entry", unit="(radial / axial from the face)", choices=TOOL_ENTRIES,
+        needs='end_mill', rack=False, name="End mill entry",
+        help="direction of entry of the end mill: radial (default; a ring gear from the bore with an angle "
+             "head) or axial (from the face).")
+    # Tool holder diameter (mm; 0 = not checked) and the neck length from the
+    # ball centre to the holder (mm; 0 = not checked).
+    mating_tool_holder: float = option(
+        0.0, key='mating_tool_holder', symbol='MATING_TOOL_HOLDER', flag='--tool-holder', group='end_mill',
+        section='mating', label="Holder Diameter, d_H", unit="[mm] (0 = not checked)", needs='end_mill', rack=False,
+        limit='>= 0', name="Tool holder diameter",
+        help="tool holder diameter (mm) checked against the teeth (0 = not checked).")
+    mating_tool_length: float = option(
+        0.0, key='mating_tool_length', symbol='MATING_TOOL_LENGTH', flag='--tool-length', group='end_mill',
+        section='mating', label="Neck Length, l_N", unit="[mm] (0 = not checked)", needs='end_mill', rack=False,
+        limit='>= 0', name="End mill neck length",
+        help="neck length (mm) from the ball centre to the holder (0 = not checked).")
+    # Face width (mm) of gear 1, also for the overlap ratio; 0 = not given.
+    face_width: float = option(
+        0.0, key='face_width', symbol='FACE_WIDTH', section='gear1', label="Face Width", unit="[mm] (0 = not given)",
+        flag='--face-width', group='body', bevel=True, limit='>= 0', name="Face width",
+        help="face width [mm], for the overlap ratio, the contact stress and the solids.")
     # 3D model (see core.model3d).  Face width b2 of gear 2 (None = b1); the
     # axial offset (mm) of gear 2's datum face from gear 1's, towards face II
     # (ISO 21771-1, 4.3.1; both datum faces face the same way); bore diameters
     # (0 = solid); outer (rim) diameter of an internal gear (None = default).
-    driven_face_width: Optional[float] = None
-    axial_offset: float = 0.0
-    driver_bore_diameter: float = 0.0
-    driven_bore_diameter: float = 0.0
-    rim_diameter: Optional[float] = None
+    driven_face_width: Optional[float] = option(
+        None, key='face_width2', symbol='FACE_WIDTH2', section='gear2', label="Face Width 2",
+        unit="[mm] (blank = gear 1)", flag='--face-width-2', dest='face_width2', group='body', limit='>= 0',
+        name="Face width of gear 2", hint="leave it blank to use the face width of gear 1",
+        help="face width of gear 2 [mm] (default: that of gear 1).")
+    axial_offset: float = option(
+        0.0, key='axial_offset', symbol='AXIAL_OFFSET', section='gear2', label="Axial Offset, gear 2",
+        unit="[mm] face I (3D)", flag='--axial-offset', group='body',
+        help="axial offset [mm] of the datum face of gear 2 from that of gear 1, towards face II (3D model).")
+    driver_bore_diameter: float = option(
+        0.0, key='bore_diameter', symbol='BORE', section='gear1', label="Bore Diameter", unit="[mm] (0 = none, 3D)",
+        flag='--bore', group='body', bevel=True, limit='>= 0', name="Bore diameter of gear 1", hint="0 = none",
+        help="bore diameter of gear 1 [mm] (0 = none).")
+    driven_bore_diameter: float = option(
+        0.0, key='bore_diameter2', symbol='BORE2', section='gear2', label="Bore Diameter 2",
+        unit="[mm] (0 = none, 3D)", flag='--bore-2', dest='bore2', group='body', bevel=True, rack="bore diameter 2",
+        limit='>= 0', name="Bore diameter of gear 2", hint="0 = none", help="bore diameter of gear 2 [mm] (0 = none).")
+    rim_diameter: Optional[float] = option(
+        None, key='rim_diameter', symbol='RIM_DIAMETER', section='gear2', label="Ring Rim Diameter",
+        unit="[mm] (blank = default, 3D)", flag='--rim-diameter', group='body', needs='internal',
+        rack="ring rim diameter", limit='> 0', name="Rim diameter", hint="leave it blank for the default",
+        help="outer (rim) diameter of an internal gear [mm] (default: root diameter + 6 m).")
     # Herringbone (double helical) gears, for the 3D model (see core.model3d):
     # each gear is two helical halves of opposite hand, mirror images of each
     # other about the middle plane of its face width.  ``face_width`` is then the
@@ -979,108 +1058,193 @@ class GearPairParameters:
     # 0.25 m_n, FGPG's choice).  gap = 0: the halves meet in the middle; the
     # helix turns back along a smooth curve over ``herringbone_round`` mm either
     # side of the middle plane (0 = a sharp apex).  Off by default.
-    herringbone: bool = False
-    herringbone_gap: float = 0.0
-    herringbone_round: float = 0.0
-    herringbone_groove_depth: Optional[float] = None
+    herringbone: bool = option(
+        False, key='herringbone', symbol='HERRINGBONE', flag='--herringbone', group='herringbone',
+        section='herringbone', label="Herringbone (two helices of opposite hand)", write=bool, rack=False,
+        help="herringbone (double helical) gears: two helices of opposite hand, symmetric about the middle "
+             "plane; --face-width is the total width B.")
+    herringbone_gap: float = option(
+        0.0, key='herringbone_gap', symbol='HB_GAP', section='herringbone', label="Herringbone Gap",
+        unit="[mm] (0 = halves meet)", flag='--herringbone-gap', group='herringbone', needs='herringbone', rack=False,
+        limit='>= 0', name="Herringbone gap", help="width of the gap between the two helices [mm] (0 = they meet).")
+    herringbone_round: float = option(
+        0.0, key='herringbone_round', symbol='HB_ROUND', section='herringbone', label="Middle Rounding, L",
+        unit="[mm] either side (gap 0; 0 = sharp)", flag='--herringbone-round', group='herringbone',
+        needs='herringbone', rack=False, limit='>= 0', name="Herringbone rounding",
+        help="rounding of the middle zone [mm] either side of the middle plane, for halves that meet (0 = "
+             "sharp apex).")
+    herringbone_groove_depth: Optional[float] = option(
+        None, key='herringbone_groove_depth', symbol='HB_GROOVE_DEPTH', section='herringbone', label="Gap Depth",
+        unit="[mm] below root (blank = 0.25 m)", flag='--herringbone-groove-depth', group='herringbone',
+        needs='herringbone', rack=False, limit='>= 0', name="Herringbone groove depth",
+        hint="leave it blank for the default", help="depth of the gap below the root circle [mm] (default 0.25 m).")
     # Backlash at the middle of a herringbone pair without a gap: both flanks of both
     # gears are relieved by ``herringbone_relief`` mm (normal to the involute in the
     # transverse plane) at the middle plane, falling smoothly to 0 at
     # ``herringbone_relief_length`` mm either side of it (None = the rounding).  0
     # (the default): the exact shape, in contact up to the middle.
-    herringbone_relief: float = 0.0
-    herringbone_relief_length: Optional[float] = None
+    herringbone_relief: float = option(
+        0.0, key='herringbone_relief', symbol='HB_RELIEF', section='herringbone', label="Middle Relief, C",
+        unit="[mm] both flanks (gap 0; 0 = none)", flag='--herringbone-relief', group='herringbone',
+        needs='herringbone', rack=False, limit='>= 0', name="Herringbone middle relief",
+        help="backlash at the middle of halves that meet: relief [mm] of both flanks of both gears at the "
+             "middle plane (0 = exact shape).")
+    herringbone_relief_length: Optional[float] = option(
+        None, key='herringbone_relief_length', symbol='HB_RELIEF_LENGTH', section='herringbone',
+        label="Middle Relief Length", unit="[mm] either side (blank = L)", flag='--herringbone-relief-length',
+        group='herringbone', needs='herringbone', rack=False, limit='> 0', name="Herringbone relief length",
+        hint="leave it blank to use the rounding",
+        help="length [mm] of the middle relief either side of the middle plane (default: the rounding).")
     # Flank line modifications and twist of each flank (ISO 21771-1, 8.4, 8.5.3),
     # {'gear1' | 'gear2': {'left' | 'right': FlankLineModification}}; for the 3D model.
-    flank_lines: Dict[str, Dict[str, FlankLineModification]] = field(default_factory=dict)
-    # Rotational speed n1 of gear 1 in rpm (ISO 21771-1, 5.7.1), for the
-    # velocities of the mesh (report only); 0 = not given.
-    speed_n1: float = 0.0
-    # Torque T1 on gear 1 in N m, for the contact stress (Hertz) along the path
-    # of contact (report only); 0 = not given.  The contact stress also needs
-    # the face width.  Material of each gear: modulus of elasticity E (MPa) and
-    # Poisson's ratio (steel by default; None for gear 2 = the gear 1 value).
-    torque_t1: float = 0.0
-    elastic_modulus: float = 206000.0
-    poisson_ratio: float = 0.3
-    driven_elastic_modulus: Optional[float] = None
-    driven_poisson_ratio: Optional[float] = None
-    # ISO 6336 load capacity (issue #44, report only; see core/load_capacity.py
-    # and RATING_FIELDS): load factors, material limits, life and other factors
-    # and minimum safety factors.  All ``None`` (not given) by default; the
-    # report is made only when one of them is given, and needs T1 and the face
-    # width.  A ``driven_`` value of ``None`` is the gear 1 value.
-    application_factor: Optional[float] = None
-    dynamic_factor: Optional[float] = None
-    face_load_factor: Optional[float] = None
-    mesh_misalignment: Optional[float] = None
-    transverse_load_factor: Optional[float] = None
-    base_pitch_deviation: Optional[float] = None
-    running_in_allowance: Optional[float] = None
-    contact_limit: Optional[float] = None
-    driven_contact_limit: Optional[float] = None
-    bending_limit: Optional[float] = None
-    driven_bending_limit: Optional[float] = None
-    contact_life_factor: Optional[float] = None
-    driven_contact_life_factor: Optional[float] = None
-    bending_life_factor: Optional[float] = None
-    driven_bending_life_factor: Optional[float] = None
-    contact_other_factors: Optional[float] = None
-    bending_other_factors: Optional[float] = None
-    min_safety_contact: Optional[float] = None
-    min_safety_bending: Optional[float] = None
-    # Given centre distance a_w (mm, magnitude; ISO 21771-1, 5.4).  When set,
-    # the profile shift of gear 2 is derived from it (the sum of the shifts
-    # follows from a_w), and the gear 2 shift given above is not used.  ``None``
-    # (the default) keeps both shifts as given.
-    center_distance: Optional[float] = None
+    # The GUI has sections of its own for them, from FlankLineModification.
+    flank_lines: Dict[str, Dict[str, FlankLineModification]] = option(
+        None, key='flank_line_modifications', symbol='FLANK_LINES', factory=dict, read=parse_flank_lines,
+        write=lambda lines: flank_lines_as_values(lines) or None)
     # Basic rack of gear 2 (ISO 21771-1, 9.2): its own addendum, dedendum, hob
     # edge radius and tooth edge radius factors.  ``None`` (the default) uses
     # the gear 1 values above; the pressure angle and module are shared.
-    driven_addendum_factor: Optional[float] = None
-    driven_dedendum_factor: Optional[float] = None
-    driven_hob_edge_radius: Optional[float] = None
-    driven_tooth_edge_radius: Optional[float] = None
+    driven_addendum_factor: Optional[float] = option(
+        None, key='addendum_factor_a2', symbol='A2', section='gear2', label="Addendum Factor, a2",
+        unit="(blank = gear 1)", flag='--addendum-2', dest='a2', group='tooth', limit='> 0',
+        name="Gear 2 addendum factor a", hint="leave it blank to use the gear 1 value",
+        help="addendum factor a of the basic rack of gear 2 (default: the gear 1 value). ISO 21771-1, 9.2.")
+    driven_dedendum_factor: Optional[float] = option(
+        None, key='dedendum_factor_d2', symbol='D2', section='gear2', label="Dedendum Factor, d2",
+        unit="(blank = gear 1)", flag='--dedendum-2', dest='d2', group='tooth', limit='> 0',
+        name="Gear 2 dedendum factor d", hint="leave it blank to use the gear 1 value",
+        help="dedendum factor d of the basic rack of gear 2 (default: the gear 1 value). ISO 21771-1, 9.2.")
+    driven_hob_edge_radius: Optional[float] = option(
+        None, key='hob_edge_radius_c2', symbol='C2', section='gear2', label="Hob Edge Radius, c2",
+        unit="(blank = gear 1)", flag='--hob-edge-2', dest='c2', group='tooth', limit='>= 0',
+        name="Gear 2 hob edge radius factor c", hint="leave it blank to use the gear 1 value",
+        help="hob edge radius factor c of the basic rack of gear 2 (default: the gear 1 value). ISO 21771-1, 9.2.")
+    driven_tooth_edge_radius: Optional[float] = option(
+        None, key='tooth_edge_radius_e2', symbol='E2', section='gear2', label="Tooth Edge Radius, e2",
+        unit="(blank = gear 1)", flag='--tooth-edge-2', dest='e2', group='tooth', limit='>= 0',
+        name="Gear 2 tooth edge radius factor e", hint="leave it blank to use the gear 1 value",
+        help="tooth edge radius factor e of the basic rack of gear 2 (default: the gear 1 value). ISO 21771-1, 9.2.")
     # Limit deviations of the normal tooth thickness on the reference cylinder
     # (ISO 21771-1, 9.4), mm: upper E_sns and lower E_sni of each gear.  They
     # give the ranges of the inspection dimensions; the drawn tooth still
     # follows the backlash factor.  ``None`` (the default): no ranges.
-    driver_thickness_upper: Optional[float] = None
-    driver_thickness_lower: Optional[float] = None
-    driven_thickness_upper: Optional[float] = None
-    driven_thickness_lower: Optional[float] = None
+    driver_thickness_upper: Optional[float] = option(
+        None, key='thickness_upper_esns', symbol='ESNS', section='gear1_more', label="Thickness Dev., E_sns",
+        unit="[mm] (blank = none)", flag='--thickness-upper', dest='esns', group='measure',
+        help="upper limit deviation E_sns of the normal tooth thickness of gear 1 [mm]; gives the W and M "
+             "ranges (give both limits). ISO 21771-1, 9.4.")
+    driver_thickness_lower: Optional[float] = option(
+        None, key='thickness_lower_esni', symbol='ESNI', section='gear1_more', label="Thickness Dev., E_sni",
+        unit="[mm] (blank = none)", flag='--thickness-lower', dest='esni', group='measure',
+        help="lower limit deviation E_sni of the normal tooth thickness of gear 1 [mm]; gives the W and M "
+             "ranges (give both limits). ISO 21771-1, 9.4.")
+    driven_thickness_upper: Optional[float] = option(
+        None, key='thickness_upper_esns2', symbol='ESNS2', section='gear2_more', label="Thickness Dev., E_sns2",
+        unit="[mm] (blank = none)", flag='--thickness-upper-2', dest='esns2', group='measure',
+        rack="thickness deviations of gear 2",
+        help="upper limit deviation E_sns of the normal tooth thickness of gear 2 [mm]; gives the W and M "
+             "ranges (give both limits). ISO 21771-1, 9.4.")
+    driven_thickness_lower: Optional[float] = option(
+        None, key='thickness_lower_esni2', symbol='ESNI2', section='gear2_more', label="Thickness Dev., E_sni2",
+        unit="[mm] (blank = none)", flag='--thickness-lower-2', dest='esni2', group='measure',
+        rack="thickness deviations of gear 2",
+        help="lower limit deviation E_sni of the normal tooth thickness of gear 2 [mm]; gives the W and M "
+             "ranges (give both limits). ISO 21771-1, 9.4.")
     # Protuberance hob (ISO 21771-1, 8.2.1 and 9.2.1): protuberance pr and
     # machining allowance q (mm, normal to the flank) and the protuberance angle alpha_pr (deg)
     # of the rack tool.  The tool leaves pr - q of controlled undercut in the
     # root of an external rack-cut gear.  pr = 0 (the default): plain hob.  The
     # gear 2 values are ``None`` to use the gear 1 values.
-    hob_protuberance: float = 0.0
-    hob_protuberance_angle_deg: float = DEFAULT_PROTUBERANCE_ANGLE
-    hob_allowance: float = 0.0
-    driven_hob_protuberance: Optional[float] = None
-    driven_hob_protuberance_angle_deg: Optional[float] = None
-    driven_hob_allowance: Optional[float] = None
+    hob_protuberance: float = option(
+        0.0, key='hob_protuberance_pr', symbol='PR', section='gear1_more', label="Hob Protuberance, pr",
+        unit="[mm] (0 = none)", flag='--protuberance', group='hob', limit='>= 0', name="Hob protuberance pr of gear 1",
+        help="protuberance pr [mm] of gear 1. ISO 21771-1, 8.2.1 and 9.2.1.")
+    hob_protuberance_angle_deg: float = option(
+        10.0, key='hob_protuberance_angle', symbol='ALPHA_PR', section='gear1_more', label="Protuberance Angle",
+        unit="[deg] (< alpha)", flag='--protuberance-angle', group='hob', zero_is_blank=True, place=True, needs='hob',
+        help="protuberance angle alpha_pr [deg] of gear 1. ISO 21771-1, 8.2.1 and 9.2.1.")
+    hob_allowance: float = option(
+        0.0, key='hob_allowance_q', symbol='Q', section='gear1_more', label="Grinding Allowance, q",
+        unit="[mm] (<= pr)", flag='--allowance', group='hob', limit='>= 0', name="Machining allowance q of gear 1",
+        help="grinding allowance q [mm] of gear 1. ISO 21771-1, 8.2.1 and 9.2.1.")
+    driven_hob_protuberance: Optional[float] = option(
+        None, key='hob_protuberance_pr2', symbol='PR2', section='gear2_more', label="Hob Protuberance, pr2",
+        unit="(blank = gear 1)", flag='--protuberance-2', dest='protuberance2', group='hob',
+        rack="hob protuberance of gear 2", limit='>= 0', name="Hob protuberance pr of gear 2",
+        help="protuberance pr [mm] of gear 2 (default: the gear 1 value). ISO 21771-1, 8.2.1 and 9.2.1.")
+    driven_hob_protuberance_angle_deg: Optional[float] = option(
+        None, key='hob_protuberance_angle2', symbol='ALPHA_PR2', section='gear2_more', label="Protuberance Angle 2",
+        unit="(blank = gear 1)", flag='--protuberance-angle-2', dest='protuberance_angle2', group='hob', place=True,
+        needs='hob2', rack="hob protuberance of gear 2",
+        help="protuberance angle alpha_pr [deg] of gear 2 (default: the gear 1 value). ISO 21771-1, 8.2.1 and 9.2.1.")
+    driven_hob_allowance: Optional[float] = option(
+        None, key='hob_allowance_q2', symbol='Q2', section='gear2_more', label="Grinding Allowance, q2",
+        unit="(blank = gear 1)", flag='--allowance-2', dest='allowance2', group='hob',
+        rack="hob protuberance of gear 2", limit='>= 0', name="Machining allowance q of gear 2",
+        help="grinding allowance q [mm] of gear 2 (default: the gear 1 value). ISO 21771-1, 8.2.1 and 9.2.1.")
     # Tip corner chamfer (ISO 21771-1, 8.2.2): height h_K (mm, radial, so the tip
     # form diameter is d_a - 2 h_K) and the normal chamfering pressure angle
     # alpha_KP0 (deg) of the semi-topping tool that generates it.  h_K = 0 (the
     # default): no chamfer.  Gear 2 ``None`` uses the gear 1 values.
-    tip_chamfer_height: float = 0.0
-    tip_chamfer_angle_deg: float = DEFAULT_CHAMFER_ANGLE
-    driven_tip_chamfer_height: Optional[float] = None
-    driven_tip_chamfer_angle_deg: Optional[float] = None
+    tip_chamfer_height: float = option(
+        0.0, key='tip_chamfer_hk', symbol='HK', section='gear1_more', label="Tip Chamfer, h_K", unit="[mm] (0 = none)",
+        flag='--tip-chamfer', dest='chamfer', group='hob', limit='>= 0', name="Tip chamfer height h_K of gear 1",
+        help="tip chamfer height h_K [mm] of gear 1. ISO 21771-1, 8.2.2.")
+    tip_chamfer_angle_deg: float = option(
+        30.0, key='tip_chamfer_angle', symbol='ALPHA_K', section='gear1_more', label="Chamfer Angle, alpha_KP0",
+        unit="[deg] (> alpha)", flag='--tip-chamfer-angle', dest='chamfer_angle', group='hob', zero_is_blank=True,
+        place=True, needs='chamfer', help="chamfering pressure angle alpha_KP0 [deg] of gear 1. ISO 21771-1, 8.2.2.")
+    driven_tip_chamfer_height: Optional[float] = option(
+        None, key='tip_chamfer_hk2', symbol='HK2', section='gear2_more', label="Tip Chamfer, h_K2",
+        unit="(blank = gear 1)", flag='--tip-chamfer-2', dest='chamfer2', group='hob', limit='>= 0',
+        name="Tip chamfer height h_K of gear 2",
+        help="tip chamfer height h_K [mm] of gear 2 (default: the gear 1 value). ISO 21771-1, 8.2.2.")
+    driven_tip_chamfer_angle_deg: Optional[float] = option(
+        None, key='tip_chamfer_angle2', symbol='ALPHA_K2', section='gear2_more', label="Chamfer Angle 2",
+        unit="(blank = gear 1)", flag='--tip-chamfer-angle-2', dest='chamfer_angle2', group='hob', place=True,
+        needs='chamfer2',
+        help="chamfering pressure angle alpha_KP0 [deg] of gear 2 (default: the gear 1 value). ISO 21771-1, 8.2.2.")
     # Tip and root relief (ISO 21771-1, 8.3.2): amounts C_alpha_a, C_alpha_f in mm,
     # normal to the involute in the transverse plane, growing linearly along the
     # line of action from the start diameters d_C_alpha_a, d_C_alpha_f (mm) to the tip and root
     # form diameters.  0 (the default): no relief.  Each gear has its own values,
     # since the diameters belong to one gear.
-    tip_relief: float = 0.0
-    tip_relief_diameter: float = 0.0
-    root_relief: float = 0.0
-    root_relief_diameter: float = 0.0
-    driven_tip_relief: float = 0.0
-    driven_tip_relief_diameter: float = 0.0
-    driven_root_relief: float = 0.0
-    driven_root_relief_diameter: float = 0.0
+    tip_relief: float = option(
+        0.0, key='tip_relief_caa', symbol='CAA', section='gear1_more', label="Tip Relief, C_alpha_a",
+        unit="[mm] (0 = none)", flag='--tip-relief', group='profile', limit='>= 0',
+        name="Tip relief C_alpha_a of gear 1", help="tip relief C_alpha_a [mm] of gear 1. ISO 21771-1, 8.3.2.")
+    driven_tip_relief: float = option(
+        0.0, key='tip_relief_caa2', symbol='CAA2', section='gear2_more', label="Tip Relief, C_alpha_a2",
+        unit="[mm] (0 = none)", flag='--tip-relief-2', dest='tip_relief2', group='profile',
+        rack="profile modifications of gear 2 (the rack has its own)", limit='>= 0',
+        name="Tip relief C_alpha_a of gear 2", help="tip relief C_alpha_a [mm] of gear 2. ISO 21771-1, 8.3.2.")
+    tip_relief_diameter: float = option(
+        0.0, key='tip_relief_dca', symbol='DCA', section='gear1_more', label="Tip Relief Start, d_C_alpha_a",
+        unit="[mm] diameter", flag='--tip-relief-diameter', dest='tip_relief_d', group='profile', place=True,
+        needs='tip_relief', help="tip relief start diameter d_C_alpha_a [mm] of gear 1. ISO 21771-1, 8.3.2.")
+    driven_tip_relief_diameter: float = option(
+        0.0, key='tip_relief_dca2', symbol='DCA2', section='gear2_more', label="Tip Relief Start, d_Ca2",
+        unit="[mm] diameter", flag='--tip-relief-diameter-2', dest='tip_relief_d2', group='profile', place=True,
+        needs='driven_tip_relief', rack=False,
+        help="tip relief start diameter d_C_alpha_a [mm] of gear 2. ISO 21771-1, 8.3.2.")
+    root_relief: float = option(
+        0.0, key='root_relief_caf', symbol='CAF', section='gear1_more', label="Root Relief, C_alpha_f",
+        unit="[mm] (0 = none)", flag='--root-relief', group='profile', limit='>= 0',
+        name="Root relief C_alpha_f of gear 1", help="root relief C_alpha_f [mm] of gear 1. ISO 21771-1, 8.3.2.")
+    driven_root_relief: float = option(
+        0.0, key='root_relief_caf2', symbol='CAF2', section='gear2_more', label="Root Relief, C_alpha_f2",
+        unit="[mm] (0 = none)", flag='--root-relief-2', dest='root_relief2', group='profile',
+        rack="profile modifications of gear 2 (the rack has its own)", limit='>= 0',
+        name="Root relief C_alpha_f of gear 2", help="root relief C_alpha_f [mm] of gear 2. ISO 21771-1, 8.3.2.")
+    root_relief_diameter: float = option(
+        0.0, key='root_relief_dcf', symbol='DCF', section='gear1_more', label="Root Relief Start, d_C_alpha_f",
+        unit="[mm] diameter", flag='--root-relief-diameter', dest='root_relief_d', group='profile', place=True,
+        needs='root_relief', help="root relief start diameter d_C_alpha_f [mm] of gear 1. ISO 21771-1, 8.3.2.")
+    driven_root_relief_diameter: float = option(
+        0.0, key='root_relief_dcf2', symbol='DCF2', section='gear2_more', label="Root Relief Start, d_Cf2",
+        unit="[mm] diameter", flag='--root-relief-diameter-2', dest='root_relief_d2', group='profile', place=True,
+        needs='driven_root_relief', rack=False,
+        help="root relief start diameter d_C_alpha_f [mm] of gear 2. ISO 21771-1, 8.3.2.")
     # Profile slope modification C_H_alpha (ISO 21771-1, 8.3.3) and profile crowning
     # C_alpha (8.3.4), mm, normal to the involute in the transverse plane, over the
     # whole drawn flank.  Slope: positive takes material off towards the tip (0 at
@@ -1088,12 +1252,170 @@ class GearPairParameters:
     # the length of roll from its centre d_C_alpha (0 = middle of the flank's roll
     # length), C_alpha at the farther end.  0 (the default): no modification.  Each
     # gear has its own values.
-    profile_slope: float = 0.0
-    profile_crowning: float = 0.0
-    profile_crowning_diameter: float = 0.0
-    driven_profile_slope: float = 0.0
-    driven_profile_crowning: float = 0.0
-    driven_profile_crowning_diameter: float = 0.0
+    profile_slope: float = option(
+        0.0, key='profile_slope_cha', symbol='CHA', section='gear1_more', label="Profile Slope, C_H_alpha",
+        unit="[mm] (+ = tip, 0 = none)", flag='--profile-slope', group='profile',
+        help="profile slope modification C_H_alpha [mm] (+ = less material towards the tip, 8.3.3) of gear 1."
+             " ISO 21771-1.")
+    driven_profile_slope: float = option(
+        0.0, key='profile_slope_cha2', symbol='CHA2', section='gear2_more', label="Profile Slope, C_H_alpha2",
+        unit="[mm] (+ = tip, 0 = none)", flag='--profile-slope-2', dest='profile_slope2', group='profile',
+        rack="profile modifications of gear 2 (the rack has its own)",
+        help="profile slope modification C_H_alpha [mm] (+ = less material towards the tip, 8.3.3) of gear 2."
+             " ISO 21771-1.")
+    profile_crowning: float = option(
+        0.0, key='profile_crowning_ca', symbol='CALPHA', section='gear1_more', label="Profile Crowning, C_alpha",
+        unit="[mm] (0 = none)", flag='--profile-crowning', group='profile', limit='>= 0',
+        name="Profile crowning C_alpha of gear 1",
+        help="profile crowning C_alpha [mm] (8.3.4) of gear 1. ISO 21771-1.")
+    driven_profile_crowning: float = option(
+        0.0, key='profile_crowning_ca2', symbol='CALPHA2', section='gear2_more', label="Profile Crowning, C_alpha2",
+        unit="[mm] (0 = none)", flag='--profile-crowning-2', dest='profile_crowning2', group='profile',
+        rack="profile modifications of gear 2 (the rack has its own)", limit='>= 0',
+        name="Profile crowning C_alpha of gear 2",
+        help="profile crowning C_alpha [mm] (8.3.4) of gear 2. ISO 21771-1.")
+    profile_crowning_diameter: float = option(
+        0.0, key='profile_crowning_dca', symbol='DCALPHA', section='gear1_more', label="Crowning Centre, d",
+        unit="[mm] (0 = middle)", flag='--profile-crowning-diameter', dest='profile_crowning_d', group='profile',
+        place=True, needs='profile_crowning', limit='>= 0', name="Profile crowning centre diameter of gear 1",
+        hint="0 = middle of the flank",
+        help="diameter of the crowning centre [mm] (0 = middle of the flank) of gear 1. ISO 21771-1.")
+    driven_profile_crowning_diameter: float = option(
+        0.0, key='profile_crowning_dca2', symbol='DCALPHA2', section='gear2_more', label="Crowning Centre 2, d",
+        unit="[mm] (0 = middle)", flag='--profile-crowning-diameter-2', dest='profile_crowning_d2', group='profile',
+        place=True, needs='driven_profile_crowning', rack=False, limit='>= 0',
+        name="Profile crowning centre diameter of gear 2", hint="0 = middle of the flank",
+        help="diameter of the crowning centre [mm] (0 = middle of the flank) of gear 2. ISO 21771-1.")
+    # Rotational speed n1 of gear 1 in rpm (ISO 21771-1, 5.7.1), for the
+    # velocities of the mesh (report only); 0 = not given.
+    speed_n1: float = option(
+        0.0, key='speed_n1', symbol='N1', section='gear1', label="Speed, n1", unit="[rpm] (0 = not given)",
+        flag='--speed', dest='speed_n1', group='load', limit='>= 0', name="Speed n1", hint="0 = not given",
+        help="rotational speed n1 of gear 1 [rpm], for the mesh velocities (ISO 21771-1, 5.7).")
+    # Torque T1 on gear 1 in N m, for the contact stress (Hertz) along the path
+    # of contact (report only); 0 = not given.  The contact stress also needs
+    # the face width.  Material of each gear: modulus of elasticity E (MPa) and
+    # Poisson's ratio (steel by default; None for gear 2 = the gear 1 value).
+    torque_t1: float = option(
+        0.0, key='torque_t1', symbol='T1', section='gear1', label="Torque, T1", unit="[N m] (0 = not given)",
+        flag='--torque', dest='torque_t1', group='load', rack="torque (contact stress and load capacity)",
+        limit='>= 0', name="Torque T1", hint="0 = not given",
+        help="torque T1 on gear 1 [N m], for the Hertz contact stress along the path of contact (needs --face-width).")
+    elastic_modulus: float = option(
+        206000.0, key='elastic_modulus_e', symbol='YOUNG', section='gear1_more', label="Modulus of Elasticity, E",
+        unit="[MPa] (steel 206000)", flag='--elastic-modulus', group='load', rack=False, zero_is_blank=True,
+        place=True, limit='> 0', name="Modulus of elasticity of gear 1",
+        help="modulus of elasticity of gear 1 [MPa] (default 206000, steel).")
+    driven_elastic_modulus: Optional[float] = option(
+        None, key='elastic_modulus_e2', symbol='YOUNG2', section='gear2_more', label="Modulus of Elasticity, E2",
+        unit="[MPa] (blank = gear 1)", flag='--elastic-modulus-2', dest='elastic_modulus2', group='load', rack=False,
+        place=True, limit='> 0', name="Modulus of elasticity of gear 2",
+        help="modulus of elasticity of gear 2 [MPa] (default: gear 1).")
+    poisson_ratio: float = option(
+        0.3, key='poisson_ratio_nu', symbol='POISSON', section='gear1_more', label="Poisson's Ratio, nu",
+        unit="(steel 0.3)", flag='--poisson', dest='poisson_ratio', group='load', rack=False, place=True,
+        help="Poisson's ratio of gear 1 (default 0.3, steel).")
+    driven_poisson_ratio: Optional[float] = option(
+        None, key='poisson_ratio_nu2', symbol='POISSON2', section='gear2_more', label="Poisson's Ratio, nu2",
+        unit="(blank = gear 1)", flag='--poisson-2', dest='poisson_ratio2', group='load', rack=False, place=True,
+        help="Poisson's ratio of gear 2 (default: gear 1).")
+    # ISO 6336 load capacity (issue #44, report only; see core/load_capacity.py):
+    # load factors, material limits, life and other factors and minimum safety
+    # factors.  All ``None`` (not given) by default; the report is made only when
+    # one of them is given, and needs T1 and the face width.  A ``driven_`` value
+    # of ``None`` is the gear 1 value.
+    application_factor: Optional[float] = option(
+        None, key='application_factor_ka', symbol='KA', section='rating', label="Application Factor, K_A",
+        unit="(blank = 1)", flag='--ka', dest='application_factor', group='rating', limit='> 0',
+        rack="load capacity values")
+    dynamic_factor: Optional[float] = option(
+        None, key='dynamic_factor_kv', symbol='KV', section='rating', label="Dynamic Factor, K_v", unit="(blank = 1)",
+        flag='--kv', dest='dynamic_factor', group='rating', limit='> 0', rack="load capacity values")
+    face_load_factor: Optional[float] = option(
+        None, key='face_load_factor_khb', symbol='KHB', section='rating', label="Face Load Factor, K_H_beta",
+        unit="(blank = from F_beta_y, or 1)", flag='--khb', dest='face_load_factor', group='rating', limit='> 0',
+        rack="load capacity values")
+    mesh_misalignment: Optional[float] = option(
+        None, key='mesh_misalignment_fby', symbol='FBY', section='rating', label="Mesh Misalignment, F_beta_y",
+        unit="[um] (blank = none)", flag='--fby', dest='mesh_misalignment', group='rating', limit='>= 0',
+        rack="load capacity values")
+    transverse_load_factor: Optional[float] = option(
+        None, key='transverse_load_factor_kha', symbol='KHA', section='rating',
+        label="Transverse Load Factor, K_H_alpha", unit="(blank = from f_pb, or 1)", flag='--kha',
+        dest='transverse_load_factor', group='rating', limit='> 0', rack="load capacity values")
+    base_pitch_deviation: Optional[float] = option(
+        None, key='base_pitch_deviation_fpb', symbol='FPB', section='rating', label="Base Pitch Deviation, f_pb",
+        unit="[um] (blank = none)", flag='--fpb', dest='base_pitch_deviation', group='rating', limit='>= 0',
+        rack="load capacity values")
+    running_in_allowance: Optional[float] = option(
+        None, key='running_in_allowance_ya', symbol='YA', section='rating', label="Running-in Allowance, y_alpha",
+        unit="[um] (blank = 0)", flag='--ya', dest='running_in_allowance', group='rating', limit='>= 0',
+        rack="load capacity values")
+    contact_limit: Optional[float] = option(
+        None, key='contact_limit_shlim', symbol='SHLIM', section='rating', label="Contact Limit, sigma_Hlim1",
+        unit="[MPa] (blank = none)", flag='--sigma-hlim', dest='contact_limit', group='rating', limit='> 0',
+        rack="load capacity values")
+    driven_contact_limit: Optional[float] = option(
+        None, key='contact_limit_shlim2', symbol='SHLIM2', section='rating', label="Contact Limit, sigma_Hlim2",
+        unit="[MPa] (blank = gear 1)", flag='--sigma-hlim-2', dest='driven_contact_limit', group='rating', limit='> 0',
+        rack="load capacity values")
+    bending_limit: Optional[float] = option(
+        None, key='bending_limit_sflim', symbol='SFLIM', section='rating', label="Bending Limit, sigma_Flim1",
+        unit="[MPa] (blank = none)", flag='--sigma-flim', dest='bending_limit', group='rating', limit='> 0',
+        rack="load capacity values")
+    driven_bending_limit: Optional[float] = option(
+        None, key='bending_limit_sflim2', symbol='SFLIM2', section='rating', label="Bending Limit, sigma_Flim2",
+        unit="[MPa] (blank = gear 1)", flag='--sigma-flim-2', dest='driven_bending_limit', group='rating', limit='> 0',
+        rack="load capacity values")
+    contact_life_factor: Optional[float] = option(
+        None, key='life_factor_znt', symbol='ZNT', section='rating', label="Life Factor, Z_NT1", unit="(blank = 1)",
+        flag='--znt', dest='contact_life_factor', group='rating', limit='> 0', rack="load capacity values")
+    driven_contact_life_factor: Optional[float] = option(
+        None, key='life_factor_znt2', symbol='ZNT2', section='rating', label="Life Factor, Z_NT2",
+        unit="(blank = gear 1)", flag='--znt-2', dest='driven_contact_life_factor', group='rating', limit='> 0',
+        rack="load capacity values")
+    bending_life_factor: Optional[float] = option(
+        None, key='life_factor_ynt', symbol='YNT', section='rating', label="Life Factor, Y_NT1", unit="(blank = 1)",
+        flag='--ynt', dest='bending_life_factor', group='rating', limit='> 0', rack="load capacity values")
+    driven_bending_life_factor: Optional[float] = option(
+        None, key='life_factor_ynt2', symbol='YNT2', section='rating', label="Life Factor, Y_NT2",
+        unit="(blank = gear 1)", flag='--ynt-2', dest='driven_bending_life_factor', group='rating', limit='> 0',
+        rack="load capacity values")
+    contact_other_factors: Optional[float] = option(
+        None, key='other_factors_z', symbol='ZOTHER', section='rating', label="Z_L Z_v Z_R Z_W Z_X",
+        unit="(product, blank = 1)", flag='--z-other', dest='contact_other_factors', group='rating', limit='> 0',
+        rack="load capacity values")
+    bending_other_factors: Optional[float] = option(
+        None, key='other_factors_y', symbol='YOTHER', section='rating', label="Y_delta_relT Y_R_relT Y_X",
+        unit="(product, blank = 1)", flag='--y-other', dest='bending_other_factors', group='rating', limit='> 0',
+        rack="load capacity values")
+    min_safety_contact: Optional[float] = option(
+        None, key='min_safety_shmin', symbol='SHMIN', section='rating', label="Min. Safety, S_Hmin",
+        unit="(blank = not checked)", flag='--sh-min', dest='min_safety_contact', group='rating', limit='> 0',
+        rack="load capacity values")
+    min_safety_bending: Optional[float] = option(
+        None, key='min_safety_sfmin', symbol='SFMIN', section='rating', label="Min. Safety, S_Fmin",
+        unit="(blank = not checked)", flag='--sf-min', dest='min_safety_bending', group='rating', limit='> 0',
+        rack="load capacity values")
+    # Position of gear 1 in the drawing (mm).
+    center_x: float = option(
+        0.0, key='x_0', symbol='X_0', section='graphics', label="Center, x_0", unit="[mm]", strict=True)
+    center_y: float = option(
+        0.0, key='y_0', symbol='Y_0', section='graphics', label="Center, y_0", unit="[mm]", strict=True)
+    # How finely the curves are drawn: the shape tolerance, or without one the numbers of points.
+    segmentation: SegmentationSettings = nested(
+        item('tolerance', 0.0001, key='shape_tolerance', symbol='SHAPE_TOLERANCE', section='graphics',
+            label="Shape Tolerance", unit="[mm] (blank = Seg counts)", flag='--shape-tolerance', group='output',
+            read=shape_tolerance,
+            help="largest shape error allowed [mm] (config.json: 0.0001); the points of every flank, root "
+                 "fillet and tip chamfer are then chosen for each gear so that its spline stays within it (0 "
+                 "= use the segment counts)."),
+        item('involute', 15, key='seg_involute', symbol='SEG_INVOLUTE', section='graphics', label="Seg, involute",
+            unit="[ea] (tolerance blank)", whole=True, required=True),
+        item('edge', 15, key='seg_edge_r', symbol='SEG_EDGE_R', whole=True, required=True),
+        item('root_round', 15, key='seg_root_r', symbol='SEG_ROOT_R', section='graphics', label="Seg, root_r",
+            unit="[ea] (tolerance blank)", whole=True, required=True),
+    )
     # Set by helical.transverse_parameters(): the values above are the
     # transverse section's (spur-equivalent) values.  Not an input.
     transverse: bool = False
@@ -1103,29 +1425,9 @@ class GearPairParameters:
 
         if _unchecked.get():
             return
-        if self.module <= 0:
-            raise ValueError("Module must be positive.")
+        check_limits(self)
         if not 0 < self.pressure_angle_deg < 90:
             raise ValueError("Pressure angle must be between 0 and 90 degrees.")
-        for label, value in (("Addendum factor a", self.addendum_factor),
-                             ("Dedendum factor d", self.dedendum_factor)):
-            if not value > 0:
-                raise ValueError(f"{label} must be positive (got {value:g}).")
-        for label, value in (("Backlash factor b", self.backlash_factor),
-                             ("Hob edge radius factor c", self.hob_edge_radius),
-                             ("Tooth edge radius factor e", self.tooth_edge_radius)):
-            if not value >= 0:
-                raise ValueError(f"{label} must not be negative (got {value:g}).")
-        for label, value in (("Gear 2 addendum factor a", self.driven_addendum_factor),
-                             ("Gear 2 dedendum factor d", self.driven_dedendum_factor)):
-            if value is not None and not value > 0:
-                raise ValueError(f"{label} must be positive (got {value:g}); "
-                                 "leave it blank to use the gear 1 value.")
-        for label, value in (("Gear 2 hob edge radius factor c", self.driven_hob_edge_radius),
-                             ("Gear 2 tooth edge radius factor e", self.driven_tooth_edge_radius)):
-            if value is not None and not value >= 0:
-                raise ValueError(f"{label} must not be negative (got {value:g}); "
-                                 "leave it blank to use the gear 1 value.")
         for gear, upper, lower in (
                 ("gear 1", self.driver_thickness_upper, self.driver_thickness_lower),
                 ("gear 2", self.driven_thickness_upper, self.driven_thickness_lower)):
@@ -1149,57 +1451,11 @@ class GearPairParameters:
             self._check_chamfer("gear 2", *self.tip_chamfer('driven'))
         self._check_relief("gear 1", *self.profile_relief('driver'))
         self._check_relief("gear 2", *self.profile_relief('driven'))
-        for gear, (_, crowning, centre) in (("gear 1", self.profile_modification('driver')),
-                                            ("gear 2", self.profile_modification('driven'))):
-            if not crowning >= 0:
-                raise ValueError(f"Profile crowning C_alpha of {gear} must not be negative "
-                                 f"(got {crowning:g}).")
-            if not centre >= 0:
-                raise ValueError(f"Profile crowning centre diameter of {gear} must not be "
-                                 f"negative (got {centre:g}; 0 = middle of the flank).")
-        if not self.mating_allowance >= 0:
-            raise ValueError(
-                f"Mating fillet allowance must not be negative (got {self.mating_allowance:g})."
-            )
-        if not self.mating_tool_radius >= 0:
-            raise ValueError(
-                f"End mill radius must not be negative (got {self.mating_tool_radius:g}).")
-        if not self.mating_tool_neck >= 0:
-            raise ValueError(
-                f"End mill neck diameter must not be negative (got {self.mating_tool_neck:g}).")
-        if not self.mating_tool_scallop >= 0:
-            raise ValueError(
-                f"End mill scallop height must not be negative (got {self.mating_tool_scallop:g}).")
-        if self.mating_tool_machine not in TOOL_MACHINES:
-            raise ValueError(f"Machine set-up must be one of {', '.join(TOOL_MACHINES)} "
-                             f"(got '{self.mating_tool_machine}').")
-        if self.mating_tool_entry not in TOOL_ENTRIES:
-            raise ValueError(f"End mill entry must be one of {', '.join(TOOL_ENTRIES)} "
-                             f"(got '{self.mating_tool_entry}').")
-        if not self.mating_tool_holder >= 0:
-            raise ValueError(
-                f"Tool holder diameter must not be negative (got {self.mating_tool_holder:g}).")
-        if not self.mating_tool_length >= 0:
-            raise ValueError(
-                f"End mill neck length must not be negative (got {self.mating_tool_length:g}).")
         if not 0 <= self.helix_angle_deg < 45:
             raise ValueError(
                 f"Helix angle must be at least 0 and less than 45 degrees (got {self.helix_angle_deg:g}); "
                 "choose the hand with the helix hand."
             )
-        if self.helix_hand not in HELIX_HANDS:
-            raise ValueError(f"Helix hand must be one of {', '.join(HELIX_HANDS)} (got '{self.helix_hand}').")
-        if not self.face_width >= 0:
-            raise ValueError(f"Face width must not be negative (got {self.face_width:g}).")
-        if self.driven_face_width is not None and not self.driven_face_width >= 0:
-            raise ValueError(f"Face width of gear 2 must not be negative (got {self.driven_face_width:g}); "
-                             "leave it blank to use the face width of gear 1.")
-        for gear, bore in (("gear 1", self.driver_bore_diameter), ("gear 2", self.driven_bore_diameter)):
-            if not bore >= 0:
-                raise ValueError(f"Bore diameter of {gear} must not be negative (got {bore:g}; 0 = none).")
-        if self.rim_diameter is not None and not self.rim_diameter > 0:
-            raise ValueError(f"Rim diameter must be positive (got {self.rim_diameter:g}); "
-                             "leave it blank for the default.")
         if isinstance(self.flank_lines, dict) and self.flank_lines and not all(
                 isinstance(f, FlankLineModification)
                 for sides in self.flank_lines.values() for f in sides.values()):
@@ -1210,56 +1466,13 @@ class GearPairParameters:
                 # A herringbone gear's flank line modifications are those of one helix.
                 self.flank_line(gear_type, side).check(self.flank_line_width(gear_type),
                                                        f"{label} {side} flank")
-        if not self.speed_n1 >= 0:
-            raise ValueError(f"Speed n1 must not be negative (got {self.speed_n1:g}; 0 = not given).")
-        if not self.torque_t1 >= 0:
-            raise ValueError(f"Torque T1 must not be negative (got {self.torque_t1:g}; 0 = not given).")
-        for label, modulus, ratio in (("gear 1", self.elastic_modulus, self.poisson_ratio),
-                                      ("gear 2", self.driven_elastic_modulus, self.driven_poisson_ratio)):
-            if modulus is not None and not modulus > 0:
-                raise ValueError(f"Modulus of elasticity of {label} must be positive (got {modulus:g} MPa).")
+        for label, ratio in (("gear 1", self.poisson_ratio), ("gear 2", self.driven_poisson_ratio)):
             if ratio is not None and not 0 <= ratio < 0.5:
                 raise ValueError(f"Poisson's ratio of {label} must be at least 0 and below 0.5 (got {ratio:g}).")
-        for rating in RATING_FIELDS:
-            value = getattr(self, rating.attr)
-            if value is None:
-                continue
-            ok = value >= 0 if rating.kind == 'micron' else value > 0
-            if not ok:
-                need = "zero or more" if rating.kind == 'micron' else "positive"
-                raise ValueError(f"{rating.label} must be {need} (got {value:g}); "
-                                 "leave it blank when not given.")
-        if self.center_distance is not None and not self.center_distance > 0:
-            raise ValueError(
-                f"Centre distance must be positive (got {self.center_distance:g}); "
-                "leave it blank to use the profile shift of gear 2."
-            )
-        if self.driven_fillet_method is not None and self.driven_fillet_method not in FILLET_METHODS:
-            raise ValueError(
-                f"Unknown root fillet method '{self.driven_fillet_method}' for gear 2. "
-                f"Expected one of {', '.join(FILLET_METHODS)}."
-            )
-        if self.root_fillet_method not in FILLET_METHODS:
-            raise ValueError(
-                f"Unknown root fillet method '{self.root_fillet_method}'. "
-                f"Expected one of {', '.join(FILLET_METHODS)}."
-            )
 
     def _check_herringbone(self) -> None:
         """Raise ``ValueError`` when the herringbone inputs do not fit together."""
 
-        for label, value in (("Herringbone gap", self.herringbone_gap),
-                             ("Herringbone rounding", self.herringbone_round)):
-            if not value >= 0:
-                raise ValueError(f"{label} must not be negative (got {value:g} mm).")
-        if not self.herringbone_relief >= 0:
-            raise ValueError(f"Herringbone middle relief must not be negative (got {self.herringbone_relief:g} mm).")
-        if self.herringbone_relief_length is not None and not self.herringbone_relief_length > 0:
-            raise ValueError(f"Herringbone relief length must be positive (got {self.herringbone_relief_length:g} "
-                             "mm); leave it blank to use the rounding.")
-        if self.herringbone_groove_depth is not None and not self.herringbone_groove_depth >= 0:
-            raise ValueError(f"Herringbone groove depth must not be negative "
-                             f"(got {self.herringbone_groove_depth:g} mm); leave it blank for the default.")
         if not self.herringbone:
             return
         if not self.helix_angle_deg > 0:
@@ -1339,7 +1552,8 @@ class GearPairParameters:
     def rating_requested(self) -> bool:
         """Whether any ISO 6336 load capacity input is given."""
 
-        return any(getattr(self, f.attr) is not None for f in RATING_FIELDS)
+        return any(one.value_in(self) is not None for one in options_of(type(self))
+                   if one.group == 'rating')
 
     def gear_face_width(self, gear_type: str) -> float:
         """Face width (mm) of ``'driver'`` or ``'driven'``; 0 = not given."""
@@ -1362,12 +1576,7 @@ class GearPairParameters:
     def flank_lines_dict(self) -> Dict[str, Dict[str, Dict[str, float]]]:
         """Flank line modifications as plain values (for parameter files)."""
 
-        out = {}
-        for gear, sides in self.flank_lines.items():
-            flanks = {side: f.to_dict() for side, f in sides.items() if f.to_dict()}
-            if flanks:
-                out[gear] = flanks
-        return out
+        return flank_lines_as_values(self.flank_lines)
 
     def rack_factors(self, gear_type: str) -> Tuple[float, float, float, float]:
         """Basic rack ``(a, d, c, e)`` of ``'driver'`` (gear 1) or ``'driven'`` (gear 2).
@@ -1384,10 +1593,6 @@ class GearPairParameters:
         return tuple(float(o) if g is None else float(g) for o, g in zip(own, given, strict=True))
 
     def _check_protuberance(self, gear: str, pr: float, angle: float, q: float) -> None:
-        if not pr >= 0:
-            raise ValueError(f"Hob protuberance pr of {gear} must not be negative (got {pr:g}).")
-        if not q >= 0:
-            raise ValueError(f"Machining allowance q of {gear} must not be negative (got {q:g}).")
         if q > pr:
             raise ValueError(
                 f"Machining allowance q of {gear} ({q:g}) must not exceed the hob protuberance "
@@ -1398,9 +1603,6 @@ class GearPairParameters:
                 f"{self.pressure_angle_deg:g} deg (got {angle:g} deg).")
 
     def _check_chamfer(self, gear: str, height: float, angle: float) -> None:
-        if not height >= 0:
-            raise ValueError(f"Tip chamfer height h_K of {gear} must not be negative "
-                             f"(got {height:g}).")
         # Transverse parameters carry the transverse pressure angle; the chamfering
         # angle stays a normal value, so it is checked on the given parameters only.
         if height > 0 and not self.transverse and not self.pressure_angle_deg < angle < 90:
@@ -1411,14 +1613,10 @@ class GearPairParameters:
     @staticmethod
     def _check_relief(gear: str, tip: float, tip_diameter: float, root: float,
                       root_diameter: float) -> None:
-        for name, amount, diameter, symbols in (("Tip", tip, tip_diameter, ("C_alpha_a", "d_C_alpha_a")),
-                                                ("Root", root, root_diameter,
-                                                 ("C_alpha_f", "d_C_alpha_f"))):
-            if not amount >= 0:
-                raise ValueError(f"{name} relief {symbols[0]} of {gear} must not be negative "
-                                 f"(got {amount:g}).")
+        for name, amount, diameter, symbol in (("Tip", tip, tip_diameter, "d_C_alpha_a"),
+                                               ("Root", root, root_diameter, "d_C_alpha_f")):
             if amount > 0 and not diameter > 0:
-                raise ValueError(f"{name} relief of {gear}: give the start diameter {symbols[1]} "
+                raise ValueError(f"{name} relief of {gear}: give the start diameter {symbol} "
                                  f"in mm (got {diameter:g}).")
 
     def profile_relief(self, gear_type: str) -> Tuple[float, float, float, float]:
@@ -1499,187 +1697,56 @@ class GearPairParameters:
     def to_calculation_dict(self) -> Dict[str, object]:
         """Translate the dataclass into the dictionary form used by the engine."""
 
-        return {
-            "M": self.module,
-            "Z": self.driver.teeth,
-            "ALPHA": self.pressure_angle_deg,
-            "X": self.driver.profile_shift,
-            "B": self.backlash_factor,
-            "A": self.addendum_factor,
-            "D": self.dedendum_factor,
-            "C": self.hob_edge_radius,
-            "E": self.tooth_edge_radius,
-            "SEG_INVOLUTE": self.segmentation.involute,
-            "SEG_EDGE_R": self.segmentation.edge,
-            "SEG_ROOT_R": self.segmentation.root_round,
-            "SHAPE_TOLERANCE": self.segmentation.tolerance,
-            "z2": self.driven.teeth,
-            "x2": self.driven.profile_shift,
-            "X_0": self.center_x,
-            "Y_0": self.center_y,
-            "FILLET_METHOD": self.root_fillet_method,
-            "FILLET_METHOD_2": self.driven_fillet_method,
-            "TIP_SHORTENING": self.tip_shortening,
-            "MATING_ALLOWANCE": self.mating_allowance,
-            "MATING_TOOL_RADIUS": self.mating_tool_radius,
-            "MATING_TOOL_NECK": self.mating_tool_neck,
-            "MATING_TOOL_SCALLOP": self.mating_tool_scallop,
-            "MATING_TOOL_MACHINE": self.mating_tool_machine,
-            "MATING_TOOL_ENTRY": self.mating_tool_entry,
-            "MATING_TOOL_HOLDER": self.mating_tool_holder,
-            "MATING_TOOL_LENGTH": self.mating_tool_length,
-            "HELIX_ANGLE": self.helix_angle_deg,
-            "HELIX_HAND": self.helix_hand,
-            "FACE_WIDTH": self.face_width,
-            "FACE_WIDTH2": self.driven_face_width,
-            "AXIAL_OFFSET": self.axial_offset,
-            "BORE": self.driver_bore_diameter,
-            "BORE2": self.driven_bore_diameter,
-            "RIM_DIAMETER": self.rim_diameter,
-            "HERRINGBONE": self.herringbone,
-            "HB_GAP": self.herringbone_gap,
-            "HB_ROUND": self.herringbone_round,
-            "HB_GROOVE_DEPTH": self.herringbone_groove_depth,
-            "HB_RELIEF": self.herringbone_relief,
-            "HB_RELIEF_LENGTH": self.herringbone_relief_length,
-            "FLANK_LINES": self.flank_lines_dict(),
-            "N1": self.speed_n1,
-            "T1": self.torque_t1,
-            "YOUNG": self.elastic_modulus,
-            "POISSON": self.poisson_ratio,
-            "YOUNG2": self.driven_elastic_modulus,
-            "POISSON2": self.driven_poisson_ratio,
-            **{f.params_key: getattr(self, f.attr) for f in RATING_FIELDS},
-            "CENTER_DISTANCE": self.center_distance,
-            "A2": self.driven_addendum_factor,
-            "D2": self.driven_dedendum_factor,
-            "C2": self.driven_hob_edge_radius,
-            "E2": self.driven_tooth_edge_radius,
-            "ESNS": self.driver_thickness_upper,
-            "ESNI": self.driver_thickness_lower,
-            "ESNS2": self.driven_thickness_upper,
-            "ESNI2": self.driven_thickness_lower,
-            "PR": self.hob_protuberance,
-            "ALPHA_PR": self.hob_protuberance_angle_deg,
-            "Q": self.hob_allowance,
-            "PR2": self.driven_hob_protuberance,
-            "ALPHA_PR2": self.driven_hob_protuberance_angle_deg,
-            "Q2": self.driven_hob_allowance,
-            "HK": self.tip_chamfer_height,
-            "ALPHA_K": self.tip_chamfer_angle_deg,
-            "HK2": self.driven_tip_chamfer_height,
-            "ALPHA_K2": self.driven_tip_chamfer_angle_deg,
-            "CAA": self.tip_relief,
-            "DCA": self.tip_relief_diameter,
-            "CAF": self.root_relief,
-            "DCF": self.root_relief_diameter,
-            "CAA2": self.driven_tip_relief,
-            "DCA2": self.driven_tip_relief_diameter,
-            "CAF2": self.driven_root_relief,
-            "DCF2": self.driven_root_relief_diameter,
-            "CHA": self.profile_slope,
-            "CALPHA": self.profile_crowning,
-            "DCALPHA": self.profile_crowning_diameter,
-            "CHA2": self.driven_profile_slope,
-            "CALPHA2": self.driven_profile_crowning,
-            "DCALPHA2": self.driven_profile_crowning_diameter,
-        }
+        values = {one.symbol: one.value_in(self) for one in options_of(type(self)) if one.owner != 'shaper_cutter'}
+        return {**values, "FLANK_LINES": self.flank_lines_dict()}
 
     @classmethod
     def from_dict(cls, params: Dict[str, object]) -> "GearPairParameters":
         """Build an instance from the legacy dictionary representation.
 
-        ``FILLET_METHOD`` is optional and defaults to ``rack_trochoid``.
+        The values that older dictionaries do not hold have their defaults; without a
+        ``SHAPE_TOLERANCE`` the segment counts are used.
         """
 
-        segmentation = SegmentationSettings(
-            involute=int(params["SEG_INVOLUTE"]),
-            edge=int(params["SEG_EDGE_R"]),
-            root_round=int(params["SEG_ROOT_R"]),
-            tolerance=optional_float(params.get("SHAPE_TOLERANCE")) or None,
-        )
-        return cls(
-            module=float(params["M"]),
-            pressure_angle_deg=float(params["ALPHA"]),
-            backlash_factor=float(params["B"]),
-            addendum_factor=float(params["A"]),
-            dedendum_factor=float(params["D"]),
-            hob_edge_radius=float(params["C"]),
-            tooth_edge_radius=float(params["E"]),
-            driver=GearSpec(teeth=int(params["Z"]), profile_shift=float(params["X"])),
-            driven=GearSpec(teeth=int(params["z2"]), profile_shift=float(params["x2"])),
-            segmentation=segmentation,
-            root_fillet_method=str(params.get("FILLET_METHOD", "rack_trochoid")),
-            driven_fillet_method=params.get("FILLET_METHOD_2"),
-            tip_shortening=parse_flag(params.get("TIP_SHORTENING", False)),
-            center_x=float(params.get("X_0", 0.0)),
-            center_y=float(params.get("Y_0", 0.0)),
-            mating_allowance=float(params.get("MATING_ALLOWANCE", DEFAULT_MATING_ALLOWANCE)),
-            mating_tool_radius=float(params.get("MATING_TOOL_RADIUS", 0.0) or 0.0),
-            mating_tool_neck=float(params.get("MATING_TOOL_NECK", 0.0) or 0.0),
-            mating_tool_scallop=float(params.get("MATING_TOOL_SCALLOP", 0.0) or 0.0),
-            mating_tool_machine=str(params.get("MATING_TOOL_MACHINE") or "3+1"),
-            mating_tool_entry=str(params.get("MATING_TOOL_ENTRY") or "radial"),
-            mating_tool_holder=float(params.get("MATING_TOOL_HOLDER", 0.0) or 0.0),
-            mating_tool_length=float(params.get("MATING_TOOL_LENGTH", 0.0) or 0.0),
-            helix_angle_deg=float(params.get("HELIX_ANGLE", 0.0)),
-            helix_hand=str(params.get("HELIX_HAND", "right")),
-            face_width=float(params.get("FACE_WIDTH", 0.0)),
-            driven_face_width=optional_float(params.get("FACE_WIDTH2")),
-            axial_offset=float(params.get("AXIAL_OFFSET") or 0.0),
-            driver_bore_diameter=float(params.get("BORE") or 0.0),
-            driven_bore_diameter=float(params.get("BORE2") or 0.0),
-            rim_diameter=optional_float(params.get("RIM_DIAMETER")),
-            herringbone=parse_flag(params.get("HERRINGBONE", False)),
-            herringbone_gap=float(params.get("HB_GAP") or 0.0),
-            herringbone_round=float(params.get("HB_ROUND") or 0.0),
-            herringbone_groove_depth=optional_float(params.get("HB_GROOVE_DEPTH")),
-            herringbone_relief=float(params.get("HB_RELIEF") or 0.0),
-            herringbone_relief_length=optional_float(params.get("HB_RELIEF_LENGTH")),
-            flank_lines=parse_flank_lines(params.get("FLANK_LINES")),
-            speed_n1=float(params.get("N1") or 0.0),
-            torque_t1=float(params.get("T1") or 0.0),
-            elastic_modulus=float(params.get("YOUNG") or 206000.0),
-            poisson_ratio=float(optional_float(params.get("POISSON")) if optional_float(params.get("POISSON"))
-                                is not None else 0.3),
-            driven_elastic_modulus=optional_float(params.get("YOUNG2")),
-            driven_poisson_ratio=optional_float(params.get("POISSON2")),
-            **{f.attr: optional_float(params.get(f.params_key)) for f in RATING_FIELDS},
-            center_distance=optional_float(params.get("CENTER_DISTANCE")),
-            driven_addendum_factor=optional_float(params.get("A2")),
-            driven_dedendum_factor=optional_float(params.get("D2")),
-            driven_hob_edge_radius=optional_float(params.get("C2")),
-            driven_tooth_edge_radius=optional_float(params.get("E2")),
-            driver_thickness_upper=optional_float(params.get("ESNS")),
-            driver_thickness_lower=optional_float(params.get("ESNI")),
-            driven_thickness_upper=optional_float(params.get("ESNS2")),
-            driven_thickness_lower=optional_float(params.get("ESNI2")),
-            hob_protuberance=float(params.get("PR") or 0.0),
-            hob_protuberance_angle_deg=float(
-                params.get("ALPHA_PR") or DEFAULT_PROTUBERANCE_ANGLE),
-            hob_allowance=float(params.get("Q") or 0.0),
-            driven_hob_protuberance=optional_float(params.get("PR2")),
-            driven_hob_protuberance_angle_deg=optional_float(params.get("ALPHA_PR2")),
-            driven_hob_allowance=optional_float(params.get("Q2")),
-            tip_chamfer_height=float(params.get("HK") or 0.0),
-            tip_chamfer_angle_deg=float(params.get("ALPHA_K") or DEFAULT_CHAMFER_ANGLE),
-            driven_tip_chamfer_height=optional_float(params.get("HK2")),
-            driven_tip_chamfer_angle_deg=optional_float(params.get("ALPHA_K2")),
-            tip_relief=float(params.get("CAA") or 0.0),
-            tip_relief_diameter=float(params.get("DCA") or 0.0),
-            root_relief=float(params.get("CAF") or 0.0),
-            root_relief_diameter=float(params.get("DCF") or 0.0),
-            driven_tip_relief=float(params.get("CAA2") or 0.0),
-            driven_tip_relief_diameter=float(params.get("DCA2") or 0.0),
-            driven_root_relief=float(params.get("CAF2") or 0.0),
-            driven_root_relief_diameter=float(params.get("DCF2") or 0.0),
-            profile_slope=float(params.get("CHA") or 0.0),
-            profile_crowning=float(params.get("CALPHA") or 0.0),
-            profile_crowning_diameter=float(params.get("DCALPHA") or 0.0),
-            driven_profile_slope=float(params.get("CHA2") or 0.0),
-            driven_profile_crowning=float(params.get("CALPHA2") or 0.0),
-            driven_profile_crowning_diameter=float(params.get("DCALPHA2") or 0.0),
-        )
+        def given(one: Option) -> object:
+            if one.symbol == "SHAPE_TOLERANCE":
+                return params.get(one.symbol)
+            return params[one.symbol] if one.required else params.get(one.symbol, one.default)
+
+        return cls.from_options(given, cutter=False)
+
+    @classmethod
+    def from_options(cls, given: Callable[[Option], object], cutter: bool = True) -> "GearPairParameters":
+        """Build an instance from what ``given(option)`` returns for every input, as a settings file,
+        ``config.json`` or the window holds it.
+
+        The shaper cutter is read (``cutter``) only when a root fillet needs it.
+
+        Raises:
+            ValueError: For a value that cannot be read or is refused.
+        """
+
+        values: Dict[str, object] = {}
+        parts: Dict[str, Dict[str, object]] = {}
+
+        def read(chosen: Callable[[Option], bool]) -> None:
+            for one in filter(chosen, options_of(cls)):
+                into = parts.setdefault(one.owner, {}) if one.owner else values
+                into[one.name_of_field] = one.value_from(given(one))
+
+        read(lambda one: one.owner != 'shaper_cutter')
+        if cutter and 'shaper_trochoid' in (values['root_fillet_method'], values['driven_fillet_method']):
+            read(lambda one: one.owner == 'shaper_cutter')
+        return cls(**values, **{name: PARTS[name](**own) for name, own in parts.items()})
+
+
+# The dataclasses inside GearPairParameters, by their field.
+PARTS = {'driver': GearSpec, 'driven': GearSpec, 'segmentation': SegmentationSettings,
+         'shaper_cutter': ShaperCutterParameters}
+PAIR_OPTIONS = options_of(GearPairParameters)
+# Inputs of the ISO 6336 load capacity report; all ``None`` (not given) by
+# default, and the report is made only when one of them is given.
+RATING_OPTIONS = tuple(one for one in PAIR_OPTIONS if one.group == 'rating')
 
 
 @dataclass

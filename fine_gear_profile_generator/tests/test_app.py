@@ -35,7 +35,7 @@ class TestModelsAndConfig(unittest.TestCase):
         params = config_manager.get_default_gear_pair_parameters({})
         data = params.to_calculation_dict()
         data['FILLET_METHOD'] = 'magic'
-        with self.assertRaisesRegex(ValueError, "Unknown root fillet method"):
+        with self.assertRaisesRegex(ValueError, "Root fillet method must be one of"):
             GearPairParameters.from_dict(data)
 
     def test_shaper_defaults_from_config(self):

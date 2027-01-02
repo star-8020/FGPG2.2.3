@@ -18,176 +18,47 @@ except ImportError:
 
 from .. import cad
 from ..core import gear_core, inspection, model3d, segmentation
-from ..core.models import (DEFAULT_MATING_ALLOWANCE, FILLET_METHODS, HELIX_HANDS, RATING_FIELDS,
-                           TOOL_ENTRIES, TOOL_MACHINES,
-                           GearPairParameters, GearSpec, SegmentationSettings, labelled_notes,
-                           optional_float, parse_flag, parse_flank_lines)
+from ..core.bevel_blank import BACKLASH, BEVEL_OPTIONS, BevelGearPair, SpiralBevelPair, backlash_thickness
+from ..core.models import (PAIR_OPTIONS, FlankLineModification, GearPairParameters, SkivingCutterParameters,
+                           labelled_notes, parse_flank_lines)
+from ..core.options import Option, is_blank, optional_float, options_of, parse_flag
+from ..core.rack import RackParameters
 from ..io import dxf_exporter, image_exporter, step_exporter, tool_exporter, toolpath_exporter
 from ..utils import config_manager, output_naming
 
-SPEC_FIELDS = [
-    ("module_m", "Module, m", "[mm], (>0)"),
-    ("teeth_number_z", "Teeth Number, z1", "[ea], (+/-)"),
-    ("pressure_angle_alpha", "Pressure Angle, alpha", "[deg]"),
-    ("offset_factor_x", "Offset Factor, x1", "(-1~+1)"),
-    ("backlash_factor_b", "Backlash Factor, b", "(0~1)"),
-    ("addendum_factor_a", "Addendum Factor, a", "(e.g. 1.0)"),
-    ("dedendum_factor_d", "Dedendum Factor, d", "(e.g. 1.25)"),
-    ("hob_edge_radius_c", "Hob Edge Radius, c", ""),
-    ("tooth_edge_radius_e", "Tooth Edge Radius, e", ""),
-    ("helix_angle_beta", "Helix Angle, beta", "[deg] (0 = spur)"),
-    ("face_width", "Face Width", "[mm] (0 = not given)"),
-    ("bore_diameter", "Bore Diameter", "[mm] (0 = none, 3D)"),
-    ("speed_n1", "Speed, n1", "[rpm] (0 = not given)"),
-    ("torque_t1", "Torque, T1", "[N m] (0 = not given)"),
-    ("thickness_upper_esns", "Thickness Dev., E_sns", "[mm] (blank = none)"),
-    ("thickness_lower_esni", "Thickness Dev., E_sni", "[mm] (blank = none)"),
-    ("hob_protuberance_pr", "Hob Protuberance, pr", "[mm] (0 = none)"),
-    ("hob_protuberance_angle", "Protuberance Angle", "[deg] (< alpha)"),
-    ("hob_allowance_q", "Grinding Allowance, q", "[mm] (<= pr)"),
-    ("tip_chamfer_hk", "Tip Chamfer, h_K", "[mm] (0 = none)"),
-    ("tip_chamfer_angle", "Chamfer Angle, alpha_KP0", "[deg] (> alpha)"),
-    ("tip_relief_caa", "Tip Relief, C_alpha_a", "[mm] (0 = none)"),
-    ("tip_relief_dca", "Tip Relief Start, d_C_alpha_a", "[mm] diameter"),
-    ("root_relief_caf", "Root Relief, C_alpha_f", "[mm] (0 = none)"),
-    ("root_relief_dcf", "Root Relief Start, d_C_alpha_f", "[mm] diameter"),
-    ("profile_slope_cha", "Profile Slope, C_H_alpha", "[mm] (+ = tip, 0 = none)"),
-    ("profile_crowning_ca", "Profile Crowning, C_alpha", "[mm] (0 = none)"),
-    ("profile_crowning_dca", "Crowning Centre, d", "[mm] (0 = middle)"),
-    ("elastic_modulus_e", "Modulus of Elasticity, E", "[MPa] (steel 206000)"),
-    ("poisson_ratio_nu", "Poisson's Ratio, nu", "(steel 0.3)"),
-]
+# Every input of a gear, rack, bevel pair or skiving cutter that the window shows, from its
+# definition.  ``Option.section`` names the part of the window:
+#   gear1, gear2                 the frames "1. Gear Spec" and "1.5. Mating Gear Spec"
+#   gear1_more, gear2_more       their folded part "Tolerances, hob and profile modifications"
+#   mating                       shown in frame 1.5 with the fillet method mating_optimized only
+#   herringbone, rating, skiving, bevel_localisation    folded parts
+#   shaper, bevel, rack, graphics                       frames of their own
+INPUTS = (*PAIR_OPTIONS, *BEVEL_OPTIONS, BACKLASH, *options_of(RackParameters), *options_of(SkivingCutterParameters))
+# These rows come first in their part, in this order; the others follow in the order of their definition.
+FIRST_ROWS = ("module_m", "teeth_number_z", "pressure_angle_alpha", "offset_factor_x",
+              "bevel_shaft_angle", "bevel_x2", "bevel_backlash", "bevel_edge_radius",
+              "bevel_spiral_hand", "bevel_depth")
 
-HELIX_HAND_LABEL = "Helix Hand (gear 1) ="
 
-# The tolerance, hob and profile modification fields sit in a collapsible
-# part of each gear frame (folded at start, opened when a loaded file uses them).
-FIRST_ADVANCED_KEY = "thickness_upper_esns"
-FIRST_ADVANCED_KEY_2 = "thickness_upper_esns2"
-# Angles and diameters only say where or how a modification is made; a
-# loaded value that differs from the default still opens the section.
-_ADVANCED_PLACE_KEYS = ("hob_protuberance_angle", "tip_chamfer_angle", "tip_relief_dca",
-                        "root_relief_dcf", "profile_crowning_dca",
-                        # material (steel by default): only a changed value opens the section
-                        "elastic_modulus_e", "poisson_ratio_nu")
+def section_inputs(section: str) -> List[Option]:
+    """The inputs of one part of the window in the order of its rows: entries, lists, check boxes."""
+
+    def place(one: Option) -> tuple:
+        first = FIRST_ROWS.index(one.key) if one.key in FIRST_ROWS else len(FIRST_ROWS)
+        return one.is_flag, bool(one.choices), first
+
+    return sorted((one for one in INPUTS if one.section == section), key=place)
+
 
 # On/off settings shown as check boxes ('on' / 'off' in the variables).
-CHECKBOX_KEYS = ("tip_shortening", "dxf_reference", "dxf_sections", "step_output", "tool_shapes", "herringbone", "bevel",
-                 "rack")
-
-# Power skiving cutter of the tool shapes (core.skiving); blank = the default.
-SKIVING_FIELDS = [
-    ("skiving_teeth", "Skiving Cutter Teeth, z_0", "[ea] (blank = 20)"),
-    ("skiving_shaft_angle", "Shaft Angle, Sigma", "[deg] (blank = 20)"),
-    ("skiving_rake_angle", "Top Rake Angle", "[deg] (blank = 0)"),
-    ("skiving_relief_angle", "Top Relief Angle", "[deg] (blank = 5)"),
-    ("skiving_profile_shift", "Cutter Shift, x_0", "(blank = 0)"),
-    ("skiving_width", "Cutter Tooth Length", "[mm] (blank = 3 m_n)"),
-]
-
-# Herringbone gears (core.model3d): a folded section of the gear 1 frame, for the pair.
-HERRINGBONE_FIELDS = [
-    ("herringbone_gap", "Herringbone Gap", "[mm] (0 = halves meet)"),
-    ("herringbone_round", "Middle Rounding, L", "[mm] either side (gap 0; 0 = sharp)"),
-    ("herringbone_groove_depth", "Gap Depth", "[mm] below root (blank = 0.25 m)"),
-    ("herringbone_relief", "Middle Relief, C", "[mm] both flanks (gap 0; 0 = none)"),
-    ("herringbone_relief_length", "Middle Relief Length", "[mm] either side (blank = L)"),
-]
-
-# Bevel gear pair (issue #45): with "bevel" on, Run makes a bevel pair from these and from
-# m (outer transverse module m_et), z1, z2, alpha, x1, a, d, the face width and the bores above.
-# The backlash has its own field: by default a bevel pair has none, the cylindrical pair has.
-BEVEL_FIELDS = [
-    ("bevel_shaft_angle", "Shaft Angle, Sigma", "[deg] (blank = 90)"),
-    ("bevel_x2", "Offset Factor, x2 (bevel)", "(blank = -x1)"),
-    ("bevel_backlash", "Backlash Factor, b (bevel)", "x m (blank or 0 = none)"),
-    ("bevel_edge_radius", "Edge Radius, rho_a0*", "x m (blank = 0.2)"),
-    ("bevel_spiral_angle", "Spiral Angle, beta_m", "[deg] (blank = straight bevel)"),
-    ("bevel_cutter_radius", "Cutter Radius, r_c", "[mm] (blank = R_m)"),
-    ("bevel_blade_groups", "Blade Groups, z0", "(face hobbing; blank = 5)"),
-]
-BEVEL_HANDS = ("right", "left")
-BEVEL_DEPTHS = ("uniform", "tapered")
-BEVEL_TIP_CONES = ("apex", "parallel")
-BEVEL_CUTTINGS = ("face_milling", "face_hobbing")
-# Contact localisation of a spiral bevel pair (0 or blank = none: the exact conjugate teeth).
-BEVEL_LOCALISATION_FIELDS = [
-    ("bevel_lengthwise_crowning1", "Lengthwise Crowning, gear 1", "[mm] at toe and heel (0 = none)"),
-    ("bevel_lengthwise_crowning2", "Lengthwise Crowning, gear 2", "[mm] at toe and heel (0 = none)"),
-    ("bevel_profile_crowning1", "Profile Crowning, gear 1", "[mm] at the tip (0 = none)"),
-    ("bevel_profile_crowning2", "Profile Crowning, gear 2", "[mm] at the tip (0 = none)"),
-    ("bevel_bias1", "Bias (flank twist), gear 1", "[mm] (0 = none)"),
-    ("bevel_bias2", "Bias (flank twist), gear 2", "[mm] (0 = none)"),
-    ("bevel_blade_angle_relief1", "Blade Angle Change, gear 1", "[mm] at the tip (- root; 0 = none)"),
-    ("bevel_blade_angle_relief2", "Blade Angle Change, gear 2", "[mm] at the tip (- root; 0 = none)"),
-]
-
-# Rack in place of gear 2 (core.rack): with "rack" on, Run makes gear 1 and a rack in mesh.
-RACK_FIELDS = [
-    ("rack_teeth", "Rack Teeth", "[ea] (blank = z1)"),
-    ("rack_length", "Rack Length, L", "[mm] (instead of teeth)"),
-    ("rack_height", "Rack Height", "[mm] back to tip (blank = body 3 m_n)"),
-    ("rack_tip_relief", "Rack Tip Relief", "[mm] (blank = none)"),
-    ("rack_tip_relief_start", "Tip Relief Start", "[mm] height over datum line"),
-    ("rack_root_relief", "Rack Root Relief", "[mm] (blank = none)"),
-    ("rack_root_relief_start", "Root Relief Start", "[mm] (negative = below it)"),
-    ("rack_profile_slope", "Rack Profile Slope", "[mm] (+ = tip, blank = none)"),
-    ("rack_profile_crowning", "Rack Profile Crowning", "[mm] (blank = none)"),
-    ("rack_crowning_centre", "Crowning Centre", "[mm] height (blank = middle)"),
-]
-
-
-MATING_FIELDS = [
-    ("teeth_number_z2", "Teeth Number, z2", "[ea]"),
-    ("offset_factor_x2", "Offset Factor, x2", ""),
-    ("center_distance_aw", "Centre Distance, a_w", "[mm] (blank = from x2)"),
-    ("face_width2", "Face Width 2", "[mm] (blank = gear 1)"),
-    ("axial_offset", "Axial Offset, gear 2", "[mm] face I (3D)"),
-    ("bore_diameter2", "Bore Diameter 2", "[mm] (0 = none, 3D)"),
-    ("rim_diameter", "Ring Rim Diameter", "[mm] (blank = default, 3D)"),
-    ("addendum_factor_a2", "Addendum Factor, a2", "(blank = gear 1)"),
-    ("dedendum_factor_d2", "Dedendum Factor, d2", "(blank = gear 1)"),
-    ("hob_edge_radius_c2", "Hob Edge Radius, c2", "(blank = gear 1)"),
-    ("tooth_edge_radius_e2", "Tooth Edge Radius, e2", "(blank = gear 1)"),
-    ("thickness_upper_esns2", "Thickness Dev., E_sns2", "[mm] (blank = none)"),
-    ("thickness_lower_esni2", "Thickness Dev., E_sni2", "[mm] (blank = none)"),
-    ("hob_protuberance_pr2", "Hob Protuberance, pr2", "(blank = gear 1)"),
-    ("hob_protuberance_angle2", "Protuberance Angle 2", "(blank = gear 1)"),
-    ("hob_allowance_q2", "Grinding Allowance, q2", "(blank = gear 1)"),
-    ("tip_chamfer_hk2", "Tip Chamfer, h_K2", "(blank = gear 1)"),
-    ("tip_chamfer_angle2", "Chamfer Angle 2", "(blank = gear 1)"),
-    ("tip_relief_caa2", "Tip Relief, C_alpha_a2", "[mm] (0 = none)"),
-    ("tip_relief_dca2", "Tip Relief Start, d_Ca2", "[mm] diameter"),
-    ("root_relief_caf2", "Root Relief, C_alpha_f2", "[mm] (0 = none)"),
-    ("root_relief_dcf2", "Root Relief Start, d_Cf2", "[mm] diameter"),
-    ("profile_slope_cha2", "Profile Slope, C_H_alpha2", "[mm] (+ = tip, 0 = none)"),
-    ("profile_crowning_ca2", "Profile Crowning, C_alpha2", "[mm] (0 = none)"),
-    ("profile_crowning_dca2", "Crowning Centre 2, d", "[mm] (0 = middle)"),
-    ("elastic_modulus_e2", "Modulus of Elasticity, E2", "[MPa] (blank = gear 1)"),
-    ("poisson_ratio_nu2", "Poisson's Ratio, nu2", "(blank = gear 1)"),
-]
+CHECKBOX_KEYS = ("dxf_reference", "dxf_sections", "step_output", "tool_shapes", "bevel", "rack",
+                 *(one.key for one in INPUTS if one.is_flag))
 
 # Flank line modifications of the 3D model (ISO 21771-1, 8.4, 8.5.2, 8.5.3;
 # issue #43), one folded section per gear.  The values apply to both flanks
 # ("both" in the parameter file, as ISO keys); per-flank values and a
 # topographical modification (8.5.1) stay in the parameter file.
-FLANK_LINE_FIELDS = [
-    ("C_H_beta", "Helix Slope, C_H_beta", "[mm] (at face II, 0 = none)"),
-    ("C_beta", "Lead Crowning, C_beta", "[mm] (0 = none)"),
-    ("b_C_beta", "Crowning Centre, b_C_beta", "[mm] from face I (blank = middle)"),
-    ("crowning_shape", "Crowning Shape", "parabolic / arc"),
-    ("C_beta_I", "End Relief I, C_beta_I", "[mm] (0 = none)"),
-    ("L_C_beta_I", "End Relief Length, L_I", "[mm] from face I"),
-    ("C_beta_II", "End Relief II, C_beta_II", "[mm] (0 = none)"),
-    ("L_C_beta_II", "End Relief Length, L_II", "[mm] from face II"),
-    ("end_relief_shape", "End Relief Shape", "linear / parabolic"),
-    ("C_Ta", "Triangular Relief, C_Ta", "[mm] towards the tip (0 = none)"),
-    ("xi_Ta", "Triangular Start, xi_Ta", "[deg] roll angle at face I"),
-    ("C_Tf", "Triangular Relief, C_Tf", "[mm] towards the root (0 = none)"),
-    ("xi_Tf", "Triangular Start, xi_Tf", "[deg] roll angle at face I"),
-    ("S_alpha", "Profile Twist, S_alpha", "[mm] (0 = none)"),
-    ("S_beta", "Flank Line Twist, S_beta", "[mm] (0 = none)"),
-]
+FLANK_LINE_OPTIONS = options_of(FlankLineModification)
 FLANK_LINE_GEARS = ("gear1", "gear2")
 
 
@@ -196,7 +67,7 @@ def flank_line_key(gear: str, iso_key: str) -> str:
     return f"flank_line_{gear}_{iso_key}"
 
 
-FLANK_LINE_VAR_KEYS = tuple(flank_line_key(g, k) for g in FLANK_LINE_GEARS for k, _, _ in FLANK_LINE_FIELDS)
+FLANK_LINE_VAR_KEYS = tuple(flank_line_key(g, one.key) for g in FLANK_LINE_GEARS for one in FLANK_LINE_OPTIONS)
 FLANK_LINE_FILE_NOTE = ("Per-flank values or a topography from the parameter file are kept; "
                         "edit them there.")
 
@@ -219,26 +90,7 @@ def flank_line_fields_of_file(sides: object) -> Optional[Dict[str, object]]:
     return dicts[0]
 
 
-# ISO 6336 load capacity inputs (issue #44), in their own folded section.
-RATING_GUI_FIELDS = [(f.config_key, f.label, f.unit) for f in RATING_FIELDS]
-
-SHAPER_FIELDS = [
-    ("n0", "Shaper Teeth, n0", "[ea], (>=5)"),
-    ("tip_radius_factor", "Tip Radius, rho0/m", "(blank = c)"),
-    ("protuberance_factor", "Protuberance, delta0/m", "(0 = none)"),
-    ("profile_shift_x0", "Cutter Offset, x0", ""),
-    ("protuberance_angle", "Protuberance Angle, alpha_pr0", "[deg] (blank = offset flank)"),
-]
-
-SAME_AS_GEAR1 = "same as gear 1"
-
-GRAPHIC_FIELDS = [
-    ("x_0", "Center, x_0", "[mm]"),
-    ("y_0", "Center, y_0", "[mm]"),
-    ("shape_tolerance", "Shape Tolerance", "[mm] (blank = Seg counts)"),
-    ("seg_involute", "Seg, involute", "[ea] (tolerance blank)"),
-    ("seg_root_r", "Seg, root_r", "[ea] (tolerance blank)"),
-]
+SAME_AS_GEAR1 = next(one.text_for_none for one in PAIR_OPTIONS if one.key == 'root_fillet_method_2')
 
 INSPECTION_FIELDS = [
     ("pin_diameter_1", "Pin/Ball Dia., gear 1", "[mm] (blank = ideal)"),
@@ -249,19 +101,6 @@ INSPECTION_RESULTS = ('inspection_1', 'inspection_2')
 PREVIEW_SIZE = 600  # pixels
 REPORT_LINES = 10   # visible lines of the run report (it scrolls)
 WARNING_COLOUR = "#b45309"
-
-
-def _float_or(text: str, default: float) -> float:
-    """A number from an entry; blank gives ``default`` (0 stays 0)."""
-    value = optional_float(text)
-    return default if value is None else value
-
-
-def _split_fields(fields, first_advanced_key):
-    """Split a field list into the always shown part and the collapsible part."""
-    keys = [key for key, _, _ in fields]
-    index = keys.index(first_advanced_key)
-    return fields[:index], fields[index:]
 
 
 def _ui_values_from_file(data: Dict[str, object], known) -> Dict[str, object]:
@@ -306,9 +145,10 @@ class GearApp(tk.Tk):
         self.config_data = config_manager.load_app_config()
         self.defaults = config_manager.get_defaults(self.config_data)
         # Flank line modifications that the fields cannot show, per gear (kept as
-        # given in config.json or a loaded parameter file); see FLANK_LINE_FIELDS.
+        # given in config.json or a loaded parameter file); see FLANK_LINE_OPTIONS.
         self.flank_line_file: Dict[str, object] = {}
         self.entries: Dict[str, ttk.Entry] = {}
+        self.input_widgets: Dict[str, list] = {}  # of every input, by its key
 
         window_config = self.config_data.get('window', {})
         self.title(window_config.get('title', "FGPG - Fine Gear Profile Generator"))
@@ -416,86 +256,84 @@ class GearApp(tk.Tk):
         widgets[2].grid(row=row, column=2, sticky="w")
         return widgets
 
+    def create_input(self, parent: ttk.Frame, row: int, one: Option, default_val: object) -> list:
+        """Create the widgets of an input by its definition (entry, list or check box) and return them."""
+
+        if not (one.is_flag or one.choices):
+            widgets = self.create_entry(parent, row, one.key, one.label, default_val, one.unit)
+        elif one.is_flag:
+            var = self.vars[one.key] = tk.StringVar(value='on' if parse_flag(default_val) else 'off')
+            widgets = [ttk.Checkbutton(parent, text=one.label, variable=var, onvalue='on', offvalue='off')]
+            widgets[0].grid(row=row, column=0, columnspan=3, sticky="w", pady=2)
+        else:
+            shown = [one.text_for_none] if one.default is None else []
+            var = self.vars[one.key] = tk.StringVar(value=default_val or one.default or one.text_for_none)
+            widgets = [ttk.Label(parent, text=f"{one.label} ="),
+                       ttk.Combobox(parent, textvariable=var, values=shown + list(one.choices), state="readonly",
+                                    width=8 if one.section == 'mating' else 15)]
+            widgets[0].grid(row=row, column=0, sticky="w", pady=2)
+            widgets[1].grid(row=row, column=1, columnspan=1 if one.unit else 2, sticky="w", padx=5)
+            if one.unit:
+                widgets.append(ttk.Label(parent, text=one.unit))
+                widgets[2].grid(row=row, column=2, sticky="w")
+        self.input_widgets[one.key] = widgets
+        return widgets
+
+    def create_inputs(self, parent: ttk.Frame, row: int, section: str) -> int:
+        """Create the inputs of one part of the window from ``row`` on; returns the next free row."""
+
+        for one in section_inputs(section):
+            self.create_input(parent, row, one, self.defaults.get(one.key))
+            row += 1
+        return row
+
     def create_spec_widgets(self, parent: ttk.Frame) -> None:
         """Create widgets that capture the first gear's specification."""
 
         frame = ttk.LabelFrame(parent, text="1. Gear Spec (Gear 1)", padding="10")
         frame.grid(row=0, column=0, sticky="ew", pady=5)
-        basic, advanced = _split_fields(SPEC_FIELDS, FIRST_ADVANCED_KEY)
-        for i, (key, label, unit) in enumerate(basic):
-            default_val = self.defaults.get(key)
-            self.create_entry(frame, i, key, label, default_val, unit)
-
-        # Helix hand of gear 1 (an external mate has the other hand).
-        row_index = len(basic)
-        ttk.Label(frame, text=HELIX_HAND_LABEL).grid(row=row_index, column=0, sticky="w", pady=2)
-        self.vars['helix_hand'] = tk.StringVar(value=self.defaults.get('helix_hand') or 'right')
-        ttk.Combobox(frame, textvariable=self.vars['helix_hand'], values=list(HELIX_HANDS),
-                     state="readonly", width=15).grid(row=row_index, column=1, columnspan=2,
-                                                      padx=5, sticky="w")
-
-        # Add root fillet method dropdown
-        row_index += 1
-        ttk.Label(frame, text="Fillet Method =").grid(row=row_index, column=0, sticky="w", pady=5)
-        var = tk.StringVar(value=self.defaults.get('root_fillet_method', 'rack_trochoid'))
-        self.vars['root_fillet_method'] = var
-        fillet_options = list(FILLET_METHODS)
-        fillet_combo = ttk.Combobox(frame, textvariable=var, values=fillet_options, state="readonly", width=15)
-        fillet_combo.grid(
-            row=row_index, column=1, columnspan=2, padx=5, sticky="w"
-        )
-        fillet_combo.bind("<<ComboboxSelected>>", self._toggle_shaper_widgets)
+        row = self.create_inputs(frame, 0, 'gear1')
+        self.input_widgets['root_fillet_method'][1].bind("<<ComboboxSelected>>", self._toggle_shaper_widgets)
 
         self.advanced_sections = []
         self.flank_line_notes: Dict[str, tk.StringVar] = {}
-        self._add_advanced_section(frame, row_index + 1, advanced,
-                                   "Tolerances, hob and profile modifications")
-        self._add_flank_line_section(frame, row_index + 2 + len(advanced), "gear1")
-        self._add_herringbone_section(frame, row_index + 4 + len(advanced) + len(FLANK_LINE_FIELDS))
+        row = self._add_input_section(frame, row, 'gear1_more', "Tolerances, hob and profile modifications")
+        row = self._add_flank_line_section(frame, row, "gear1")
+        self._add_input_section(frame, row, 'herringbone', "Herringbone, 3D")
 
-    def _add_herringbone_section(self, frame: ttk.Frame, row: int) -> None:
-        """Folded section of the herringbone inputs (both gears): on/off, gap, rounding."""
+    def _add_input_section(self, frame: ttk.Frame, row: int, section: str, title: str) -> int:
+        """A folded part of ``frame`` with the inputs of ``section``; returns the next free row."""
 
-        var = tk.StringVar(value='on' if parse_flag(self.defaults.get('herringbone')) else 'off')
-        self.vars['herringbone'] = var
-        check = ttk.Checkbutton(frame, text="Herringbone (two helices of opposite hand)", variable=var,
-                                onvalue='on', offvalue='off')
-        check.grid(row=row + 1 + len(HERRINGBONE_FIELDS), column=0, columnspan=3, sticky="w", pady=2)
-        section = self._add_advanced_section(frame, row, HERRINGBONE_FIELDS, "Herringbone, 3D",
-                                             extra_widgets=[check])
-        section['keys'].append('herringbone')
+        inputs = section_inputs(section)
+        end = self.create_inputs(frame, row + 1, section)
+        self._add_folded_section(frame, row, title, [one.key for one in inputs],
+                                 [widget for one in inputs for widget in self.input_widgets[one.key]])
+        return end
 
-    def _add_advanced_section(self, frame: ttk.Frame, row: int, fields, title: str,
-                              extra_widgets=()) -> dict:
-        """Entries for ``fields`` under a button that folds and unfolds them (folded at start).
+    def _add_folded_section(self, frame: ttk.Frame, row: int, title: str, keys: List[str], widgets: list) -> None:
+        """A button in ``row`` that folds and unfolds ``widgets``, already in the grid (folded at start)."""
 
-        ``extra_widgets`` (already placed in the grid) fold and unfold with them.
-        """
-
-        widgets = []
-        for i, (key, label, unit) in enumerate(fields, row + 1):
-            widgets += self.create_entry(frame, i, key, label, self.defaults.get(key), unit)
-        widgets += list(extra_widgets)
         button = ttk.Button(frame, style="Toolbutton")
         button.grid(row=row, column=0, columnspan=3, sticky="w", pady=(6, 2))
-        section = {'title': title, 'button': button, 'widgets': widgets,
-                   'keys': [key for key, _, _ in fields], 'open': True}
+        section = {'title': title, 'button': button, 'widgets': widgets, 'keys': keys, 'open': True}
         button.configure(command=lambda: self.set_advanced_open(section, not section['open']))
         self.advanced_sections.append(section)
         self.set_advanced_open(section, False)
-        return section
 
-    def _add_flank_line_section(self, frame: ttk.Frame, row: int, gear: str) -> None:
-        """Folded section of the flank line modifications of ``gear`` (both flanks)."""
+    def _add_flank_line_section(self, frame: ttk.Frame, row: int, gear: str) -> int:
+        """Folded section of the flank line modifications of ``gear`` (both flanks); returns the next free row."""
 
-        fields = [(flank_line_key(gear, key), label, unit) for key, label, unit in FLANK_LINE_FIELDS]
-        note = tk.StringVar(value="")
-        self.flank_line_notes[gear] = note
+        keys, widgets, end = [], [], row + 1
+        for one in FLANK_LINE_OPTIONS:
+            keys.append(flank_line_key(gear, one.key))
+            widgets += self.create_entry(frame, end, keys[-1], one.label, None, one.unit)
+            end += 1
+        note = self.flank_line_notes[gear] = tk.StringVar(value="")
         label = ttk.Label(frame, textvariable=note, wraplength=320, foreground="gray25")
-        label.grid(row=row + 1 + len(fields), column=0, columnspan=3, sticky="w", pady=2)
+        label.grid(row=end, column=0, columnspan=3, sticky="w", pady=2)
         suffix = "" if gear == "gear1" else " (gear 2)"
-        self._add_advanced_section(frame, row, fields,
-                                   f"Flank line modifications, 3D{suffix}", extra_widgets=[label])
+        self._add_folded_section(frame, row, f"Flank line modifications, 3D{suffix}", keys, widgets + [label])
+        return end + 1
 
     def set_flank_line_inputs(self, values: object) -> None:
         """Show the flank line modifications of a parameter file in the fields.
@@ -512,9 +350,9 @@ class GearApp(tk.Tk):
                 self.flank_line_file[gear] = values[gear]
                 shown = {}
             disabled = gear in self.flank_line_file
-            for key, _, _ in FLANK_LINE_FIELDS:
-                var_key = flank_line_key(gear, key)
-                value = shown.get(key)
+            for one in FLANK_LINE_OPTIONS:
+                var_key = flank_line_key(gear, one.key)
+                value = shown.get(one.key)
                 self.vars[var_key].set("" if value is None else str(value))
                 self.entries[var_key].configure(state="disabled" if disabled else "normal")
             self.flank_line_notes[gear].set(FLANK_LINE_FILE_NOTE if disabled else "")
@@ -527,8 +365,7 @@ class GearApp(tk.Tk):
             if gear in self.flank_line_file:
                 out[gear] = self.flank_line_file[gear]
                 continue
-            both = {key: self.vars[flank_line_key(gear, key)].get().strip()
-                    for key, _, _ in FLANK_LINE_FIELDS}
+            both = {one.key: self.vars[flank_line_key(gear, one.key)].get().strip() for one in FLANK_LINE_OPTIONS}
             both = {key: value for key, value in both.items() if value}
             if both:
                 out[gear] = {"both": both}
@@ -549,6 +386,7 @@ class GearApp(tk.Tk):
         """Whether any field of a collapsible section holds a value that matters."""
 
         defaults = getattr(self, '_default_inputs', {})
+        places = {one.key for one in INPUTS if one.place}
         for key in section['keys']:
             text = self.vars[key].get().strip()
             if key in CHECKBOX_KEYS:
@@ -557,7 +395,7 @@ class GearApp(tk.Tk):
                 continue
             if text != str(defaults.get(key, text)).strip():
                 return True
-            if not text or key.rstrip('2') in _ADVANCED_PLACE_KEYS:
+            if not text or key in places:
                 continue
             try:
                 if float(text) != 0.0:
@@ -571,7 +409,7 @@ class GearApp(tk.Tk):
 
         for section in self.advanced_sections:
             if self._advanced_in_use(section) or any(
-                    flank_line_key(gear, FLANK_LINE_FIELDS[0][0]) in section['keys']
+                    flank_line_key(gear, FLANK_LINE_OPTIONS[0].key) in section['keys']
                     for gear in self.flank_line_file):
                 self.set_advanced_open(section, True)
 
@@ -581,12 +419,9 @@ class GearApp(tk.Tk):
         # Grid placement is handled by _toggle_shaper_widgets
 
         shaper_defaults = config_manager.get_shaper_defaults(self.config_data)
-        for i, (key, label, unit) in enumerate(SHAPER_FIELDS):
-            default_val = shaper_defaults.get(key)
-            self.create_entry(
-                self.shaper_frame, i, f"shaper_{key}", label,
-                "" if default_val is None else default_val, unit,
-            )
+        for row, one in enumerate(section_inputs('shaper')):
+            self.create_input(self.shaper_frame, row, one,
+                              shaper_defaults[one.key.removeprefix(config_manager.SHAPER_PREFIX)])
 
     def _toggle_shaper_widgets(self, event=None) -> None:
         """Show or hide the shaper cutter widgets based on the selected fillet method."""
@@ -607,103 +442,18 @@ class GearApp(tk.Tk):
 
         frame = ttk.LabelFrame(parent, text="1.5. Mating Gear Spec (Gear 2)", padding="10")
         frame.grid(row=2, column=0, sticky="ew", pady=5)
-        basic, advanced = _split_fields(MATING_FIELDS, FIRST_ADVANCED_KEY_2)
-        for i, (key, label, unit) in enumerate(basic):
-            default_val = self.defaults.get(key)
-            self.create_entry(frame, i, key, label, default_val, unit)
-
-        row_index = len(basic)
-        ttk.Label(frame, text="Fillet Method =").grid(row=row_index, column=0, sticky="w", pady=5)
-        var = tk.StringVar(value=self.defaults.get('root_fillet_method_2') or SAME_AS_GEAR1)
-        self.vars['root_fillet_method_2'] = var
-        combo = ttk.Combobox(frame, textvariable=var, values=[SAME_AS_GEAR1, *FILLET_METHODS],
-                             state="readonly", width=15)
-        combo.grid(row=row_index, column=1, columnspan=2, padx=5, sticky="w")
-        combo.bind("<<ComboboxSelected>>", self._toggle_shaper_widgets)
-
-        # A pair setting: shortens both tips of a profile-shifted external pair.
-        var = tk.StringVar(value='on' if parse_flag(self.defaults.get('tip_shortening')) else 'off')
-        self.vars['tip_shortening'] = var
-        ttk.Checkbutton(frame, text="Tip Shortening (keep clearance (d-a)·m)", variable=var,
-                        onvalue='on', offvalue='off').grid(
-            row=row_index + 1, column=0, columnspan=3, sticky="w", pady=2)
-
-        # Centre distance allowance of the mating-optimised fillet (shown only
-        # when that method is selected for either gear).
-        default = self.defaults.get('mating_allowance', DEFAULT_MATING_ALLOWANCE)
-        self.vars['mating_allowance'] = tk.StringVar(value=str(default))
-        self.mating_allowance_widgets = [
-            ttk.Label(frame, text="Mating Fillet \u0394a ="),
-            ttk.Entry(frame, textvariable=self.vars['mating_allowance'], width=10),
-            ttk.Label(frame, text="x m"),
-        ]
-        # Ball end mill the mating-optimised fillet has to fit (issue #41).
-        self.vars['mating_tool_radius'] = tk.StringVar(
-            value=str(self.defaults.get('mating_tool_radius') or 0.0))
-        self.mating_tool_widgets = [
-            ttk.Label(frame, text="End Mill Radius, r_T ="),
-            ttk.Entry(frame, textvariable=self.vars['mating_tool_radius'], width=10),
-            ttk.Label(frame, text="[mm] (0 = no limit)"),
-        ]
-        self.vars['mating_tool_neck'] = tk.StringVar(
-            value=str(self.defaults.get('mating_tool_neck') or 0.0))
-        self.mating_neck_widgets = [
-            ttk.Label(frame, text="End Mill Neck, d_N ="),
-            ttk.Entry(frame, textvariable=self.vars['mating_tool_neck'], width=10),
-            ttk.Label(frame, text="[mm] (0 = 2 r_T)"),
-        ]
-        self.vars['mating_tool_scallop'] = tk.StringVar(
-            value=str(self.defaults.get('mating_tool_scallop') or 0.0))
-        self.mating_scallop_widgets = [
-            ttk.Label(frame, text="End Mill Scallop, h ="),
-            ttk.Entry(frame, textvariable=self.vars['mating_tool_scallop'], width=10),
-            ttk.Label(frame, text="[mm] (0 = no tool path)"),
-        ]
-        # Machine set-up, direction of entry and holder of the end mill (issue #41).
-        self.vars['mating_tool_machine'] = tk.StringVar(
-            value=str(self.defaults.get('mating_tool_machine') or '3+1'))
-        self.mating_machine_widgets = [
-            ttk.Label(frame, text="Machine Set-up ="),
-            ttk.Combobox(frame, textvariable=self.vars['mating_tool_machine'], values=list(TOOL_MACHINES),
-                         state="readonly", width=8),
-            ttk.Label(frame, text="(3+1 / 3+2 / 4axis / 5axis)"),
-        ]
-        self.vars['mating_tool_entry'] = tk.StringVar(
-            value=str(self.defaults.get('mating_tool_entry') or 'radial'))
-        self.mating_entry_widgets = [
-            ttk.Label(frame, text="End Mill Entry ="),
-            ttk.Combobox(frame, textvariable=self.vars['mating_tool_entry'], values=list(TOOL_ENTRIES),
-                         state="readonly", width=8),
-            ttk.Label(frame, text="(radial / axial from the face)"),
-        ]
-        self.vars['mating_tool_holder'] = tk.StringVar(
-            value=str(self.defaults.get('mating_tool_holder') or 0.0))
-        self.mating_holder_widgets = [
-            ttk.Label(frame, text="Holder Diameter, d_H ="),
-            ttk.Entry(frame, textvariable=self.vars['mating_tool_holder'], width=10),
-            ttk.Label(frame, text="[mm] (0 = not checked)"),
-        ]
-        self.vars['mating_tool_length'] = tk.StringVar(
-            value=str(self.defaults.get('mating_tool_length') or 0.0))
-        self.mating_length_widgets = [
-            ttk.Label(frame, text="Neck Length, l_N ="),
-            ttk.Entry(frame, textvariable=self.vars['mating_tool_length'], width=10),
-            ttk.Label(frame, text="[mm] (0 = not checked)"),
-        ]
-        self.mating_rows = [(row_index + 2, self.mating_allowance_widgets),
-                            (row_index + 3, self.mating_tool_widgets),
-                            (row_index + 4, self.mating_neck_widgets),
-                            (row_index + 5, self.mating_scallop_widgets),
-                            (row_index + 6, self.mating_machine_widgets),
-                            (row_index + 7, self.mating_entry_widgets),
-                            (row_index + 8, self.mating_holder_widgets),
-                            (row_index + 9, self.mating_length_widgets)]
-        self._add_advanced_section(frame, row_index + 10, advanced,
-                                   "Tolerances, hob and profile modifications (gear 2)")
-        self._add_flank_line_section(frame, row_index + 11 + len(advanced), "gear2")
+        row = self.create_inputs(frame, 0, 'gear2')
+        self.input_widgets['root_fillet_method_2'][1].bind("<<ComboboxSelected>>", self._toggle_shaper_widgets)
+        # The mating-optimised fillet and the end mill it has to fit (issue #41): shown only
+        # when that method is selected for either gear.
+        self.mating_rows = []
+        for one in [one for one in INPUTS if one.section == 'mating']:
+            self.mating_rows.append((row, self.create_input(frame, row, one, self.defaults.get(one.key))))
+            row += 1
+        row = self._add_input_section(frame, row, 'gear2_more', "Tolerances, hob and profile modifications (gear 2)")
+        row = self._add_flank_line_section(frame, row, "gear2")
         # ISO 6336 load capacity (issue #44): pair inputs, all blank by default.
-        self._add_advanced_section(frame, row_index + 13 + len(advanced) + len(FLANK_LINE_FIELDS),
-                                   RATING_GUI_FIELDS, "Load capacity, ISO 6336 (reference values)")
+        self._add_input_section(frame, row, 'rating', "Load capacity, ISO 6336 (reference values)")
 
     def create_bevel_widgets(self, parent: ttk.Frame) -> None:
         """Bevel gear pair (issue #45): on/off, shaft and spiral angle, contact localisation."""
@@ -719,38 +469,11 @@ class GearApp(tk.Tk):
                               "the face width and the bores of the frames above; the backlash "
                               "factor of frame 1 is not used.",
                   wraplength=320, foreground="gray25").grid(row=1, column=0, columnspan=3, sticky="w")
-        for i, (key, label, unit) in enumerate(BEVEL_FIELDS, 2):
-            self.create_entry(frame, i, key, label, self.defaults.get(key), unit)
-        row = 2 + len(BEVEL_FIELDS)
-        ttk.Label(frame, text="Spiral Hand (gear 1) =").grid(row=row, column=0, sticky="w", pady=2)
-        self.vars['bevel_spiral_hand'] = tk.StringVar(value=self.defaults.get('bevel_spiral_hand') or 'right')
-        ttk.Combobox(frame, textvariable=self.vars['bevel_spiral_hand'], values=list(BEVEL_HANDS),
-                     state="readonly", width=15).grid(row=row, column=1, columnspan=2, padx=5, sticky="w")
-        row += 1
-        ttk.Label(frame, text="Tooth Depth (spiral) =").grid(row=row, column=0, sticky="w", pady=2)
-        self.vars['bevel_depth'] = tk.StringVar(value=self.defaults.get('bevel_depth') or 'uniform')
-        ttk.Combobox(frame, textvariable=self.vars['bevel_depth'], values=list(BEVEL_DEPTHS),
-                     state="readonly", width=15).grid(row=row, column=1, sticky="w", padx=5)
-        ttk.Label(frame, text="(tapered: cones through the apex)").grid(row=row, column=2, sticky="w")
-        row += 1
-        ttk.Label(frame, text="Tip Cone (straight, tapered) =").grid(row=row, column=0, sticky="w", pady=2)
-        self.vars['bevel_tip_cone'] = tk.StringVar(value=self.defaults.get('bevel_tip_cone') or 'apex')
-        ttk.Combobox(frame, textvariable=self.vars['bevel_tip_cone'], values=list(BEVEL_TIP_CONES),
-                     state="readonly", width=15).grid(row=row, column=1, sticky="w", padx=5)
-        ttk.Label(frame, text="(parallel to mate's root: Gleason)").grid(row=row, column=2, sticky="w")
-        row += 1
-        ttk.Label(frame, text="Cutting (spiral) =").grid(row=row, column=0, sticky="w", pady=2)
-        self.vars['bevel_cutting'] = tk.StringVar(value=self.defaults.get('bevel_cutting') or 'face_milling')
-        ttk.Combobox(frame, textvariable=self.vars['bevel_cutting'], values=list(BEVEL_CUTTINGS),
-                     state="readonly", width=15).grid(row=row, column=1, sticky="w", padx=5)
-        ttk.Label(frame, text="(hobbing: continuous indexing)").grid(row=row, column=2, sticky="w")
-        self._add_advanced_section(frame, row + 1, BEVEL_LOCALISATION_FIELDS,
-                                   "Contact localisation (spiral bevel)")
+        row = self.create_inputs(frame, 2, 'bevel')
+        self._add_input_section(frame, row, 'bevel_localisation', "Contact localisation (spiral bevel)")
 
     def _bevel_pair_from_ui(self):
         """The bevel pair of the inputs (``BevelGearPair``, or ``SpiralBevelPair`` with a spiral angle)."""
-
-        from ..core.bevel_blank import BevelGearPair, SpiralBevelPair, backlash_thickness
 
         def text(key: str) -> str:
             return self.vars[key].get().strip()
@@ -758,42 +481,33 @@ class GearApp(tk.Tk):
         values = dict(
             teeth1=int(text('teeth_number_z')), teeth2=int(text('teeth_number_z2')),
             module=float(text('module_m')), face_width=float(text('face_width') or 0),
-            shaft_angle_deg=_float_or(text('bevel_shaft_angle'), 90.0),
             pressure_angle_deg=float(text('pressure_angle_alpha')),
             addendum_factor=float(text('addendum_factor_a')), dedendum_factor=float(text('dedendum_factor_d')),
-            edge_radius_factor=_float_or(text('bevel_edge_radius'), 0.2),
-            profile_shift1=float(text('offset_factor_x')), profile_shift2=optional_float(text('bevel_x2')),
-            tip_cone=text('bevel_tip_cone') or 'apex',
+            profile_shift1=float(text('offset_factor_x')),
+            **{one.name_of_field: self._input_value(one) for one in options_of(BevelGearPair)},
         )
-        backlash = _float_or(text('bevel_backlash'), 0.0)
+        backlash = self._input_value(BACKLASH)
         if backlash:
             values.update(backlash_thickness(backlash, values['pressure_angle_deg']))
         if not values['face_width'] > 0:
             raise ValueError("a bevel gear pair needs a face width (frame 1).")
-        spiral = optional_float(text('bevel_spiral_angle'))
-        localisation = {key[len('bevel_'):]: _float_or(text(key), 0.0) for key, _, _ in BEVEL_LOCALISATION_FIELDS}
-        depth = self.vars['bevel_depth'].get() or 'uniform'
-        cutting = self.vars['bevel_cutting'].get() or 'face_milling'
-        groups = text('bevel_blade_groups')
-        if spiral is None:
-            if any(localisation.values()):
+        spiral = {one.name_of_field: self._input_value(one) for one in options_of(SpiralBevelPair)}
+        if is_blank(text('bevel_spiral_angle')):
+            if any(spiral[one.name_of_field] for one in section_inputs('bevel_localisation')):
                 raise ValueError("contact localisation (crowning, bias) is for spiral bevel gears: "
                                  "give a spiral angle.")
-            if text('bevel_cutter_radius') or groups:
+            if text('bevel_cutter_radius') or text('bevel_blade_groups'):
                 raise ValueError("the cutter radius and the blade groups are for spiral bevel gears: "
                                  "give a spiral angle, or leave them blank for a straight bevel pair.")
             # Straight bevel gears always have tapered depth; the choice is for spiral ones.
             return BevelGearPair(**values)
-        extra = {'blade_groups': int(groups)} if groups and cutting == 'face_hobbing' else {}
-        return SpiralBevelPair(spiral_angle_deg=spiral, hand=self.vars['bevel_spiral_hand'].get() or 'right',
-                               depth=depth, cutting=cutting, **extra,
-                               cutter_radius=optional_float(text('bevel_cutter_radius')), **values,
-                               **localisation)
+        if spiral['cutting'] != 'face_hobbing':
+            del spiral['blade_groups']
+        return SpiralBevelPair(**values, **spiral)
 
     def _run_bevel(self, step_tolerance: float = 0.0) -> None:
         """Run with the bevel pair on: report, drawing, preview and (on request) STEP."""
 
-        from ..core.bevel_blank import SpiralBevelPair
         from ..io import bevel_exporter
 
         try:
@@ -809,9 +523,8 @@ class GearApp(tk.Tk):
         step = parse_flag(self.vars['step_output'].get())
         notes = []
         if not spiral:
-            unused = [label for key, label, default in (
-                ('bevel_spiral_hand', "spiral hand", 'right'), ('bevel_depth', "tooth depth", 'uniform'),
-                ('bevel_cutting', "cutting", 'face_milling')) if (self.vars[key].get() or default) != default]
+            unused = [one.name for one in options_of(SpiralBevelPair)
+                      if one.choices and self._input_value(one) != one.default]
             if unused:
                 notes.append(f"No spiral angle is given, so this is a straight bevel pair; not used: "
                              f"{', '.join(unused)}.")
@@ -862,8 +575,7 @@ class GearApp(tk.Tk):
                               "gear 1) and gear 2's flank line modifications; the other values of gear 2 are "
                               "not used.",
                   wraplength=320, foreground="gray25").grid(row=1, column=0, columnspan=3, sticky="w")
-        for i, (key, label, unit) in enumerate(RACK_FIELDS, 2):
-            self.create_entry(frame, i, key, label, self.defaults.get(key), unit)
+        self.create_inputs(frame, 2, 'rack')
 
     def _run_rack(self, params: GearPairParameters, step_tolerance: float = 0.0) -> None:
         """Run with the rack on: gear 1 and the rack, report, drawings, preview and (on request) STEP."""
@@ -872,7 +584,7 @@ class GearApp(tk.Tk):
         from ..io import rack_exporter
 
         try:
-            rack = config_manager.rack_parameters({key: self.vars[key].get() for key, _, _ in RACK_FIELDS})
+            rack = config_manager.rack_parameters(self._texts(options_of(RackParameters)))
             pin_diameter = self._pin_diameters_from_ui()[0]
         except ValueError as error:
             messagebox.showerror("Input Error", f"Invalid or missing input value: {error}")
@@ -954,9 +666,7 @@ class GearApp(tk.Tk):
 
         frame = ttk.LabelFrame(parent, text="2. Graphics & Misc.", padding="10")
         frame.grid(row=6, column=0, sticky="ew", pady=5)
-        for i, (key, label, unit) in enumerate(GRAPHIC_FIELDS):
-            default_val = self.defaults.get(key)
-            self.create_entry(frame, i, key, label, "" if default_val is None else default_val, unit)
+        row = self.create_inputs(frame, 0, 'graphics')
 
         # Output options (the CLI's --dxf-reference, --dxf-sections, --step and --tool-shapes).
         options = (
@@ -965,23 +675,23 @@ class GearApp(tk.Tk):
             ('step_output', "STEP 3D Solids (<name>.step, needs face width and the 3D layer)"),
             ('tool_shapes', "Tool Shapes (hob, shaper, ball R, skiving; DXF, with STEP 3D also STEP)"),
         )
-        for i, (key, text) in enumerate(options, len(GRAPHIC_FIELDS)):
+        for key, text in options:
             var = tk.StringVar(value='on' if parse_flag(self.defaults.get(key)) else 'off')
             self.vars[key] = var
             ttk.Checkbutton(frame, text=text, variable=var, onvalue='on', offvalue='off').grid(
-                row=i, column=0, columnspan=3, sticky="w", pady=2)
+                row=row, column=0, columnspan=3, sticky="w", pady=2)
+            row += 1
         default_val = self.defaults.get('step_tolerance')  # as the CLI's --step-tolerance
-        self.create_entry(frame, len(GRAPHIC_FIELDS) + len(options), 'step_tolerance', "STEP Tolerance",
-                          default_val, "[mm] (blank or 0 = full model)")
-        self._add_advanced_section(frame, len(GRAPHIC_FIELDS) + len(options) + 1, SKIVING_FIELDS,
-                                   "Skiving cutter of the tool shapes")
+        self.create_entry(frame, row, 'step_tolerance', "STEP Tolerance", default_val,
+                          "[mm] (blank or 0 = full model)")
+        self._add_input_section(frame, row + 1, 'skiving', "Skiving cutter of the tool shapes")
 
     def _step_tolerance_from_ui(self) -> float:
         """The STEP tolerance (mm); 0, the full model, for a blank field or without STEP output."""
 
         if not parse_flag(self.vars['step_output'].get()):
             return 0.0
-        tolerance = _float_or(self.vars['step_tolerance'].get(), 0.0)
+        tolerance = optional_float(self.vars['step_tolerance'].get()) or 0.0
         step_exporter.check_tolerance(tolerance)
         return tolerance
 
@@ -1100,118 +810,24 @@ class GearApp(tk.Tk):
         if dir_name:
             self.vars['working_directory'].set(dir_name)
 
+    def _given(self, one: Option) -> object:
+        """What the window holds for an input; one that it does not show has its default."""
+
+        if one.key == 'flank_line_modifications':
+            return self.flank_line_inputs()
+        return self.vars[one.key].get() if one.key in self.vars else self.defaults.get(one.key, one.default)
+
+    def _input_value(self, one: Option) -> object:
+        return one.value_from(self._given(one))
+
+    def _texts(self, options) -> Dict[str, str]:
+        return {one.key: self.vars[one.key].get() for one in options}
+
     def _params_from_ui(self) -> Optional[GearPairParameters]:
         """Parse UI fields into a ``GearPairParameters`` instance."""
 
         try:
-            segmentation = SegmentationSettings(
-                involute=int(self.vars['seg_involute'].get()),
-                edge=int(self.defaults.get('seg_edge_r', 15)),  # tip rounds are exact arcs
-                root_round=int(self.vars['seg_root_r'].get()),
-                tolerance=config_manager.shape_tolerance(self.vars['shape_tolerance'].get()),
-            )
-            driver = GearSpec(
-                teeth=int(self.vars['teeth_number_z'].get()),
-                profile_shift=float(self.vars['offset_factor_x'].get()),
-            )
-            driven = GearSpec(
-                teeth=int(self.vars['teeth_number_z2'].get()),
-                profile_shift=float(self.vars['offset_factor_x2'].get()),
-            )
-            shaper_params = None
-            root_fillet_method = self.vars['root_fillet_method'].get()
-            driven_method = self.vars['root_fillet_method_2'].get()
-            driven_method = None if driven_method in ('', SAME_AS_GEAR1) else driven_method
-            if 'shaper_trochoid' in (root_fillet_method, driven_method):
-                shaper_params = config_manager.build_shaper_cutter_parameters(
-                    {key: self.vars[f"shaper_{key}"].get() for key, _, _ in SHAPER_FIELDS}
-                )
-
-            params = GearPairParameters(
-                module=float(self.vars['module_m'].get()),
-                pressure_angle_deg=float(self.vars['pressure_angle_alpha'].get()),
-                backlash_factor=float(self.vars['backlash_factor_b'].get()),
-                addendum_factor=float(self.vars['addendum_factor_a'].get()),
-                dedendum_factor=float(self.vars['dedendum_factor_d'].get()),
-                hob_edge_radius=float(self.vars['hob_edge_radius_c'].get()),
-                tooth_edge_radius=float(self.vars['tooth_edge_radius_e'].get()),
-                driver=driver,
-                driven=driven,
-                segmentation=segmentation,
-                center_x=float(self.vars['x_0'].get()),
-                center_y=float(self.vars['y_0'].get()),
-                root_fillet_method=root_fillet_method,
-                shaper_cutter=shaper_params,
-                driven_fillet_method=driven_method,
-                tip_shortening=parse_flag(self.vars['tip_shortening'].get()),
-                mating_allowance=float(self.vars['mating_allowance'].get()),
-                mating_tool_radius=float(self.vars['mating_tool_radius'].get() or 0),
-                mating_tool_neck=float(self.vars['mating_tool_neck'].get() or 0),
-                mating_tool_scallop=float(self.vars['mating_tool_scallop'].get() or 0),
-                mating_tool_machine=self.vars['mating_tool_machine'].get() or '3+1',
-                mating_tool_entry=self.vars['mating_tool_entry'].get() or 'radial',
-                mating_tool_holder=float(self.vars['mating_tool_holder'].get() or 0),
-                mating_tool_length=float(self.vars['mating_tool_length'].get() or 0),
-                helix_angle_deg=float(self.vars['helix_angle_beta'].get() or 0),
-                helix_hand=self.vars['helix_hand'].get() or 'right',
-                face_width=float(self.vars['face_width'].get() or 0),
-                driven_face_width=optional_float(self.vars['face_width2'].get()),
-                axial_offset=float(self.vars['axial_offset'].get() or 0),
-                driver_bore_diameter=float(self.vars['bore_diameter'].get() or 0),
-                driven_bore_diameter=float(self.vars['bore_diameter2'].get() or 0),
-                rim_diameter=optional_float(self.vars['rim_diameter'].get()),
-                herringbone=parse_flag(self.vars['herringbone'].get()),
-                herringbone_gap=float(self.vars['herringbone_gap'].get() or 0),
-                herringbone_round=float(self.vars['herringbone_round'].get() or 0),
-                herringbone_groove_depth=optional_float(self.vars['herringbone_groove_depth'].get()),
-                herringbone_relief=float(self.vars['herringbone_relief'].get() or 0),
-                herringbone_relief_length=optional_float(self.vars['herringbone_relief_length'].get()),
-                flank_lines=parse_flank_lines(self.flank_line_inputs()),
-                speed_n1=float(self.vars['speed_n1'].get() or 0),
-                torque_t1=float(self.vars['torque_t1'].get() or 0),
-                elastic_modulus=float(self.vars['elastic_modulus_e'].get() or 206000),
-                poisson_ratio=_float_or(self.vars['poisson_ratio_nu'].get(), 0.3),
-                driven_elastic_modulus=optional_float(self.vars['elastic_modulus_e2'].get()),
-                driven_poisson_ratio=optional_float(self.vars['poisson_ratio_nu2'].get()),
-                **{f.attr: optional_float(self.vars[f.config_key].get()) for f in RATING_FIELDS},
-                center_distance=optional_float(self.vars['center_distance_aw'].get()),
-                driven_addendum_factor=optional_float(self.vars['addendum_factor_a2'].get()),
-                driven_dedendum_factor=optional_float(self.vars['dedendum_factor_d2'].get()),
-                driven_hob_edge_radius=optional_float(self.vars['hob_edge_radius_c2'].get()),
-                driven_tooth_edge_radius=optional_float(self.vars['tooth_edge_radius_e2'].get()),
-                driver_thickness_upper=optional_float(self.vars['thickness_upper_esns'].get()),
-                driver_thickness_lower=optional_float(self.vars['thickness_lower_esni'].get()),
-                driven_thickness_upper=optional_float(self.vars['thickness_upper_esns2'].get()),
-                driven_thickness_lower=optional_float(self.vars['thickness_lower_esni2'].get()),
-                hob_protuberance=float(self.vars['hob_protuberance_pr'].get() or 0),
-                hob_protuberance_angle_deg=float(self.vars['hob_protuberance_angle'].get() or 10),
-                hob_allowance=float(self.vars['hob_allowance_q'].get() or 0),
-                driven_hob_protuberance=optional_float(self.vars['hob_protuberance_pr2'].get()),
-                driven_hob_protuberance_angle_deg=optional_float(
-                    self.vars['hob_protuberance_angle2'].get()),
-                driven_hob_allowance=optional_float(self.vars['hob_allowance_q2'].get()),
-                tip_chamfer_height=float(self.vars['tip_chamfer_hk'].get() or 0),
-                tip_chamfer_angle_deg=float(self.vars['tip_chamfer_angle'].get() or 30),
-                driven_tip_chamfer_height=optional_float(self.vars['tip_chamfer_hk2'].get()),
-                driven_tip_chamfer_angle_deg=optional_float(
-                    self.vars['tip_chamfer_angle2'].get()),
-                tip_relief=float(self.vars['tip_relief_caa'].get() or 0),
-                tip_relief_diameter=float(self.vars['tip_relief_dca'].get() or 0),
-                root_relief=float(self.vars['root_relief_caf'].get() or 0),
-                root_relief_diameter=float(self.vars['root_relief_dcf'].get() or 0),
-                driven_tip_relief=float(self.vars['tip_relief_caa2'].get() or 0),
-                driven_tip_relief_diameter=float(self.vars['tip_relief_dca2'].get() or 0),
-                driven_root_relief=float(self.vars['root_relief_caf2'].get() or 0),
-                driven_root_relief_diameter=float(self.vars['root_relief_dcf2'].get() or 0),
-                profile_slope=float(self.vars['profile_slope_cha'].get() or 0),
-                profile_crowning=float(self.vars['profile_crowning_ca'].get() or 0),
-                profile_crowning_diameter=float(self.vars['profile_crowning_dca'].get() or 0),
-                driven_profile_slope=float(self.vars['profile_slope_cha2'].get() or 0),
-                driven_profile_crowning=float(self.vars['profile_crowning_ca2'].get() or 0),
-                driven_profile_crowning_diameter=float(
-                    self.vars['profile_crowning_dca2'].get() or 0),
-            )
-            return params
+            return GearPairParameters.from_options(self._given)
         except (ValueError, KeyError) as error:
             messagebox.showerror("Input Error", f"Invalid or missing input value: {error}")
             return None
@@ -1261,7 +877,7 @@ class GearApp(tk.Tk):
 
         try:
             pin_diameters = self._pin_diameters_from_ui()
-            skiving = (config_manager.skiving_parameters({key: self.vars[key].get() for key, _, _ in SKIVING_FIELDS})
+            skiving = (config_manager.skiving_parameters(self._texts(options_of(SkivingCutterParameters)))
                        if parse_flag(self.vars['tool_shapes'].get()) else None)
             os.makedirs(working_dir, exist_ok=True)
             # A given centre distance sets the profile shift of gear 2.

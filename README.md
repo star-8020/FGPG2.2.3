@@ -424,7 +424,8 @@ The details behind the inputs and results are in `docs/`:
 fine_gear_profile_generator/
   main.py                 entry point (GUI / --headless)
   core/
-    models.py             dataclasses: GearPairParameters, ShaperCutterParameters, results
+    options.py            what defines an input once: name, default, limits, file key, command-line option, GUI text
+    models.py             dataclasses: GearPairParameters (the inputs of a pair), ShaperCutterParameters, results
     gear_math.py          involute function, contact ratio, tooth angles, rack curves
     geometry_generator.py draws one tooth (fillet, involute, tip round, arcs)
     tooth_setup.py        resolved tooth data and cutter set-up for the outline

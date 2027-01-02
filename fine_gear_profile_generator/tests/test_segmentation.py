@@ -12,7 +12,7 @@ import pytest
 
 from fine_gear_profile_generator import cad
 from fine_gear_profile_generator.core import gear_core, outline, projection, segmentation
-from fine_gear_profile_generator.core.models import GearSpec, SegmentationSettings, Spline
+from fine_gear_profile_generator.core.models import GearSpec, SegmentationSettings, Spline, shape_tolerance
 from fine_gear_profile_generator.io import dxf_exporter
 from fine_gear_profile_generator.main import run_headless_mode
 from fine_gear_profile_generator.tests.helpers import with_counts
@@ -124,8 +124,8 @@ class ToleranceTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             SegmentationSettings(involute=15, edge=15, root_round=15, tolerance=-0.001)
         for blank in (None, "", "0", 0):
-            self.assertIsNone(config_manager.shape_tolerance(blank))
-        self.assertEqual(config_manager.shape_tolerance("0.002"), 0.002)
+            self.assertIsNone(shape_tolerance(blank))
+        self.assertEqual(shape_tolerance("0.002"), 0.002)
 
     def test_dxf_splines_as_read_back_stay_within_the_tolerance(self):
         """The DXF written in tolerance mode, read by ezdxf as CAD does (with its end
