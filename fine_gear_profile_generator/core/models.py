@@ -804,8 +804,8 @@ class FlankLineModification:
 def parse_flank_lines(values: object) -> Dict[str, Dict[str, "FlankLineModification"]]:
     """Flank line modifications from a parameter file.
 
-    ``values`` maps ``gear1`` / ``gear2`` to a mapping of ``left`` / ``right`` /
-    ``both`` to the values of one flank, by the keys (ISO symbols) of
+    ``values`` maps ``gear1`` / ``gear2`` (and ``ring``, the ring of a planetary set:
+    :mod:`.planetary`) to a mapping of ``left`` / ``right`` / ``both`` to the values of one flank, by the keys (ISO symbols) of
     :class:`FlankLineModification`; ``both`` applies to the two flanks, and a
     side given as well replaces ``both`` for that side.
     """
@@ -816,8 +816,9 @@ def parse_flank_lines(values: object) -> Dict[str, Dict[str, "FlankLineModificat
     if not isinstance(values, dict):
         raise ValueError("Flank line modifications must be a mapping of gear1/gear2 to flanks.")
     for gear, sides in values.items():
-        if gear not in ("gear1", "gear2"):
-            raise ValueError(f"Flank line modifications: unknown gear '{gear}' (gear1 or gear2).")
+        if gear not in ("gear1", "gear2", "ring"):
+            raise ValueError(f"Flank line modifications: unknown gear '{gear}' (gear1 or gear2; ring for the ring "
+                             "of a planetary set).")
         if not isinstance(sides, dict):
             raise ValueError(f"Flank line modifications of {gear} must map left/right/both to values.")
         both = sides.get("both")

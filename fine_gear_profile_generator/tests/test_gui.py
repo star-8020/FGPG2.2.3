@@ -489,10 +489,12 @@ class TestGearAppGui(unittest.TestCase):
     def test_advanced_inputs_fold_and_open_on_load(self):
         import json
         # gear 1, gear 2, ISO 6336 load capacity (the flank line, herringbone and bevel
-        # contact localisation sections: their own tests; the skiving cutter: test_tool_shapes)
+        # contact localisation sections: their own tests; the skiving cutter: test_tool_shapes;
+        # the ring of a planetary set: test_planetary_set)
         sections = [s for s in self.app.advanced_sections
                     if 'Flank line' not in s['title'] and 'Herringbone' not in s['title']
-                    and 'Contact localisation' not in s['title'] and 'Skiving' not in s['title']]
+                    and 'Contact localisation' not in s['title'] and 'Skiving' not in s['title']
+                    and s['title'] != 'Ring']
         self.assertEqual(len(sections), 3)
         for section in sections:
             self.assertFalse(section['open'])
@@ -556,7 +558,8 @@ class TestGearAppGui(unittest.TestCase):
         gui = self.fgpg_gui
         sections = {s['title']: s for s in self.app.advanced_sections if 'Flank line' in s['title']}
         self.assertEqual(sorted(sections), ['Flank line modifications, 3D',
-                                            'Flank line modifications, 3D (gear 2)'])
+                                            'Flank line modifications, 3D (gear 2)',
+                                            'Flank line modifications, 3D (ring)'])
         self.assertTrue(all(not s['open'] for s in sections.values()))
         key = gui.flank_line_key
         self.assertNotIn(key('gear1', 'C_beta'), self.app._ui_values())
@@ -760,6 +763,69 @@ class TestGearAppGui(unittest.TestCase):
                              ({'root_fillet_method': 'mating_optimized'}, 'mating-optimised')):
             with self.subTest(values=values):
                 self.app.vars['rack'].set('on')
+                before = {key: self.app.vars[key].get() for key in values}
+                for key, value in values.items():
+                    self.app.vars[key].set(value)
+                self.errors.clear()
+                self.app.run_calculation()
+                self.assertEqual(len(self.errors), 1)
+                self.assertIn(text, self.errors[0])
+                for key, value in before.items():
+                    self.app.vars[key].set(value)
+
+    def test_planetary_set(self):
+        import json
+
+        for key, value in {'planetary': 'on', 'module_m': '2', 'teeth_number_z': '24', 'teeth_number_z2': '18',
+                           'offset_factor_x': '0', 'ring_addendum': '0.8', 'bore_diameter2': '8',
+                           'flank_line_ring_C_beta': '0.005', 'face_width': '10', 'tool_shapes': 'on'}.items():
+            self.app.vars[key].set(value)
+        self.app.run_calculation()
+        self.assertEqual(self.errors, [])
+        base = self.app.last_output_base
+        self.assertTrue(base.startswith('FGPG_planetary_m2_z24_z18_z60_n3_'), base)
+        for ext in ('.txt', '.dxf', '_sun.dxf', '_planet.dxf', '_ring.dxf', '.png', '.json'):
+            self.assertTrue(os.path.exists(os.path.join(self._tmp.name, base + ext)), ext)
+        self.assertTrue(self.app.status_var.get().startswith("Run: OK (planetary set)"), self.app.status_var.get())
+        report = self.app.warning_var.get()
+        self.assertIn('3.5 sun to carrier', report)
+        self.assertIn('shaper cutter (z_0 = 30)', report)  # half of 60; 50 is the one in frame 1.2
+        self.assertIn('Not made for a planetary set: tool shapes', report)
+        self.assertIn('sun / ring', self.app.vars['contact_ratio'].get())
+        with open(os.path.join(self._tmp.name, base + '.json'), encoding='utf-8') as handle:
+            record = json.load(handle)
+        self.assertEqual(record['inputs']['flank_line_modifications'], {'ring': {'both': {'C_beta': '0.005'}}})
+        # Saved inputs come back on Load, the ring's too.
+        for key in ('planetary', 'ring_addendum', 'flank_line_ring_C_beta'):
+            self.app.vars[key].set('off' if key == 'planetary' else '')
+        self.app.load_params_from_file(os.path.join(self._tmp.name, base + '.json'))
+        for key, value in (('planetary', 'on'), ('ring_addendum', '0.8'), ('flank_line_ring_C_beta', '0.005')):
+            self.assertEqual(self.app.vars[key].get(), value)
+        self.assertTrue(next(s for s in self.app.advanced_sections if s['title'] == 'Ring')['open'])
+
+    def test_cycloidal_reducer(self):
+        for key, value in {'cycloid': 'on', 'cycloid_pins': '12', 'cycloid_pin_circle': '90',
+                           'cycloid_pin_diameter': '10', 'cycloid_eccentricity': '2', 'cycloid_flank_clearance': '0.02',
+                           'cycloid_discs': '2', 'teeth_number_z': 'not read'}.items():
+            self.app.vars[key].set(value)
+        self.app.run_calculation()
+        self.assertEqual(self.errors, [])
+        base = self.app.last_output_base
+        self.assertTrue(base.startswith('FGPG_cycloid_N12_D90_d10_e2_'), base)
+        for ext in ('.txt', '.dxf', '_disc1.dxf', '_housing.dxf', '.png', '.json'):
+            self.assertTrue(os.path.exists(os.path.join(self._tmp.name, base + ext)), ext)
+        self.assertTrue(self.app.status_var.get().startswith("Run: OK (cycloidal reducer)"))
+        self.assertIn('-11 eccentric to disc', self.app.warning_var.get())
+        self.app.vars['cycloid_pins'].set('')
+        self.app.load_params_from_file(os.path.join(self._tmp.name, base + '.json'))
+        self.assertEqual(self.app.vars['cycloid_pins'].get(), '12')
+
+    def test_set_and_reducer_input_errors(self):
+        for values, text in (({'cycloid': 'on'}, 'needs: number of ring pins'),
+                             ({'cycloid': 'on', 'planetary': 'on'}, 'choose one'),
+                             ({'planetary': 'on', 'planets': '2.5'}, 'whole'),
+                             ({'planetary': 'on', 'planets': '7'}, 'whole number')):
+            with self.subTest(values=values):
                 before = {key: self.app.vars[key].get() for key in values}
                 for key, value in values.items():
                     self.app.vars[key].set(value)

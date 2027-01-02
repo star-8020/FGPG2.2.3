@@ -14,6 +14,7 @@ from datetime import datetime
 from typing import Dict, Iterable, Optional, Sequence, Union
 
 from ..core.bevel_blank import BevelGearPair, SpiralBevelPair
+from ..core.cycloidal import CycloidalParameters
 from ..core.inspection import InspectionDimensions
 from ..core.models import PAIR_OPTIONS, GearPairParameters, GearPairResult, warning_notes
 from ..core.rack import RackParameters
@@ -23,7 +24,9 @@ RESULT_EXTENSIONS = ('.png', '.dxf', '.json', '.txt', '.step', '_gear1.step', '_
                      '_gear1_toolpath.csv', '_gear2_toolpath.csv',
                      *(f'_gear{gear}_{tool}{ending}' for gear in (1, 2)
                        for tool in ('hob', 'shaper', 'ball', 'skiving') for ending in ('.dxf', '.step')),
-                     '_tools.txt', '_rack.dxf', '_rack.step')
+                     '_tools.txt', '_rack.dxf', '_rack.step',
+                     *(f'_{part}{ending}' for part in ('sun', 'planet', 'ring', 'disc1', 'disc2', 'disc3', 'housing')
+                       for ending in ('.dxf', '.step')))
 
 
 def _num(value: float) -> str:
@@ -88,6 +91,22 @@ def describe_rack(params: GearPairParameters, rack: RackParameters) -> str:
     if params.helix_angle_deg:
         text += f"_beta{_num(params.helix_angle_deg)}{params.helix_hand[0].upper()}"
     return re.sub(r'[^A-Za-z0-9._+-]', '_', text)
+
+
+def describe_planetary(params: GearPairParameters, ring_teeth: int, planets: int) -> str:
+    """Short description of a planetary set, e.g. ``planetary_m2_z18_z15_z48_n3`` (sun, planet, ring, planets)."""
+
+    text = f"planetary_m{_num(params.module)}_z{params.driver.teeth}_z{params.driven.teeth}_z{ring_teeth}_n{planets}"
+    if params.helix_angle_deg:
+        text += f"_beta{_num(params.helix_angle_deg)}{params.helix_hand[0].upper()}"
+    return re.sub(r'[^A-Za-z0-9._+-]', '_', text)
+
+
+def describe_cycloidal(asked: CycloidalParameters) -> str:
+    """Short description of a cycloidal reducer, e.g. ``cycloid_N40_D164_d7_e1.5``."""
+
+    return (f"cycloid_N{asked.pins}_D{_num(asked.pin_circle)}_d{_num(asked.pin_diameter)}"
+            f"_e{_num(asked.eccentricity)}")
 
 
 def timed_stem(description: str, now: Optional[datetime] = None) -> str:

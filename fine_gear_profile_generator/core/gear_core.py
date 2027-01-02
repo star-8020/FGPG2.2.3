@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
-from typing import Dict, Union
+from typing import Dict, Optional, Union
 
 import numpy as np
 
@@ -61,8 +61,13 @@ def _describe_undercut(geometry_status: str) -> str:
 
 def generate_gear_pair(
     params: Union[GearPairParameters, Dict[str, float]],
+    drawn: Optional[Dict[str, GearProfileGeometry]] = None,
 ) -> GearPairResult:
-    """Compute all derived geometry and analysis data for the supplied gear pair."""
+    """Compute all derived geometry and analysis data for the supplied gear pair.
+
+    ``drawn`` holds a gear (``'driver'`` or ``'driven'``) that is drawn already, for one that meshes
+    with two others (the planet of :mod:`.planetary`): its outline is used as it is.
+    """
 
     given = resolve_center_distance(_resolve_parameters(params))
     # Helical gears are drawn in the transverse section, which meshes like a
@@ -73,7 +78,12 @@ def generate_gear_pair(
     # splines within it (core.segmentation); else the counts given are drawn.
     draw = (geometry_generator.generate_tooth_profile if p.segmentation.tolerance is None
             else segmentation.fit)
-    profiles = {gear_type: draw(p, gear_type) for gear_type in ('driver', 'driven')}
+    drawn = drawn or {}
+    profiles = {gear_type: draw(p, gear_type) for gear_type in ('driver', 'driven') if gear_type not in drawn}
+    for gear_type, ready in drawn.items():
+        report = ready.fillet_info and replace(ready.fillet_info)  # its tip clearance is that of this pair
+        profiles[gear_type] = (replace(ready.profile, fillet_info=report), ready.teeth, ready.pitch_angle,
+                               ready.alignment_angle, None)
 
     def actual_tip(gear_type: str, teeth: int):
         # External gears: use the tip radius actually drawn (it may have been
@@ -158,6 +168,8 @@ def generate_gear_pair(
 
     def geometry(gear_type: str) -> GearProfileGeometry:
         profile, teeth, pitch, align, status = profiles[gear_type]
+        if gear_type in drawn:
+            return replace(drawn[gear_type], profile=profile)
         return GearProfileGeometry(
             profile=profile,
             teeth=int(teeth),

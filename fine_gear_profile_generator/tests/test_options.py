@@ -14,11 +14,14 @@ from fine_gear_profile_generator.core.models import (PAIR_OPTIONS, PARTS, FlankL
                                                      SkivingCutterParameters, parse_flank_lines,
                                                      unchecked_parameters)
 from fine_gear_profile_generator.core.options import Option, item, nested, option, options_of
+from fine_gear_profile_generator.core.cycloidal import CycloidalParameters
+from fine_gear_profile_generator.core.planetary import PlanetaryParameters
 from fine_gear_profile_generator.core.rack import RackParameters
 from fine_gear_profile_generator.utils import config_manager, option_checks, output_naming
 
 ROOT = Path(__file__).resolve().parents[2]
-EVERY_INPUT = (*PAIR_OPTIONS, *options_of(RackParameters), *options_of(SkivingCutterParameters), *BEVEL_OPTIONS)
+EVERY_INPUT = (*PAIR_OPTIONS, *options_of(RackParameters), *options_of(PlanetaryParameters),
+               *options_of(CycloidalParameters), *options_of(SkivingCutterParameters), *BEVEL_OPTIONS)
 # Inputs of a pair that are not in the window or not on the command line, on purpose.
 NO_FLAG = {'flank_line_modifications', 'x_0', 'y_0', 'seg_involute', 'seg_edge_r', 'seg_root_r'}
 NO_FIELD = {'seg_edge_r'}  # tip rounds are exact arcs
@@ -62,7 +65,8 @@ class DefinitionTests(unittest.TestCase):
         for name, cls in PARTS.items():
             self.assertEqual({one.name_of_field for one in PAIR_OPTIONS if one.owner == name},
                              {f.name for f in dataclasses.fields(cls)}, name)
-        for cls, rest in ((RackParameters, set()), (SkivingCutterParameters, set()),
+        for cls, rest in ((RackParameters, set()), (SkivingCutterParameters, set()), (PlanetaryParameters, set()),
+                          (CycloidalParameters, set()),
                           (FlankLineModification, {'topography'})):
             self.assertEqual({f.name for f in dataclasses.fields(cls)}
                              - {one.name_of_field for one in options_of(cls)}, rest, cls.__name__)
