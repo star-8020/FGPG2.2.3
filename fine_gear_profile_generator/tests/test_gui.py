@@ -490,11 +490,12 @@ class TestGearAppGui(unittest.TestCase):
         import json
         # gear 1, gear 2, ISO 6336 load capacity (the flank line, herringbone and bevel
         # contact localisation sections: their own tests; the skiving cutter: test_tool_shapes;
-        # the ring of a planetary set: test_planetary_set)
+        # the ring of a planetary set: test_planetary_set; the load of a cycloidal reducer:
+        # test_cycloidal_reducer_without_play)
         sections = [s for s in self.app.advanced_sections
                     if 'Flank line' not in s['title'] and 'Herringbone' not in s['title']
                     and 'Contact localisation' not in s['title'] and 'Skiving' not in s['title']
-                    and s['title'] != 'Ring']
+                    and s['title'] != 'Ring' and 'without play' not in s['title']]
         self.assertEqual(len(sections), 3)
         for section in sections:
             self.assertFalse(section['open'])
@@ -820,6 +821,27 @@ class TestGearAppGui(unittest.TestCase):
         self.app.vars['cycloid_pins'].set('')
         self.app.load_params_from_file(os.path.join(self._tmp.name, base + '.json'))
         self.assertEqual(self.app.vars['cycloid_pins'].get(), '12')
+
+    def test_cycloidal_reducer_without_play(self):
+        import json
+        title = 'Load: contact pressure, sharing, profile without play'
+        section = next(s for s in self.app.advanced_sections if s['title'] == title)
+        self.assertFalse(section['open'])
+        for key, value in {'cycloid': 'on', 'cycloid_pins': '12', 'cycloid_pin_circle': '90',
+                           'cycloid_pin_diameter': '10', 'cycloid_eccentricity': '2', 'cycloid_torque': '60',
+                           'cycloid_disc_width': '10', 'cycloid_profile': 'low_pressure'}.items():
+            self.app.vars[key].set(value)
+        self.app.run_calculation()
+        self.assertEqual(self.errors, [])
+        base = os.path.join(self._tmp.name, self.app.last_output_base)
+        for ext in ('_disc1.dxf', '_load.png', '_load.csv'):
+            self.assertTrue(os.path.exists(base + ext), ext)
+        with open(base + '.json', encoding='utf-8') as handle:
+            self.assertEqual(json.load(handle)['cycloidal']['load']['this_disc']['play_arcmin'], 0)
+        self.app.vars['cycloid_profile'].set('given')
+        self.app.load_params_from_file(base + '.json')
+        self.assertEqual(self.app.vars['cycloid_profile'].get(), 'low_pressure')
+        self.assertTrue(section['open'])
 
     def test_set_and_reducer_input_errors(self):
         for values, text in (({'cycloid': 'on'}, 'needs: number of ring pins'),

@@ -24,7 +24,7 @@ RESULT_EXTENSIONS = ('.png', '.dxf', '.json', '.txt', '.step', '_gear1.step', '_
                      '_gear1_toolpath.csv', '_gear2_toolpath.csv',
                      *(f'_gear{gear}_{tool}{ending}' for gear in (1, 2)
                        for tool in ('hob', 'shaper', 'ball', 'skiving') for ending in ('.dxf', '.step')),
-                     '_tools.txt', '_rack.dxf', '_rack.step',
+                     '_tools.txt', '_rack.dxf', '_rack.step', '_load.png', '_load.csv',
                      *(f'_{part}{ending}' for part in ('sun', 'planet', 'ring', 'disc1', 'disc2', 'disc3', 'housing')
                        for ending in ('.dxf', '.step')))
 

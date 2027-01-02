@@ -18,6 +18,10 @@ Eq. 2, and Machines 10 (2022) 672, Eq. 1 and 4.)
 tips and valleys of the lobes and less on the flanks, least ``|dR| sqrt(1 - K1^2)`` where ``cos psi = K1``.  They
 are given directly, or found for the clearance wanted at tips and valleys and the least one on the flanks.
 
+**Load.**  With a torque the disc's contact with the pins is calculated (:mod:`.cycloidal_load`), and the profile can
+be searched for it: the disc then lies ``r + g(psi)`` inside the path, ``g`` a smooth free curve
+(:class:`.cycloidal_load.Relief`), in place of ``dr`` and ``dR``.
+
 FGPG's own choices: the order of the discs and where their holes stand (:meth:`CycloidalDrive.disc_turn`), the
 sizes of the housing when none are given, and the play (:meth:`CycloidalDrive.play`).
 
@@ -28,13 +32,14 @@ the first disc towards +x.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Dict, List, Optional, Tuple
 
 import numpy as np
 from scipy.optimize import brentq
 
-from . import segmentation
+from . import cycloidal_load, segmentation
+from .cycloidal_load import LoadResult, Mesh, Places, Relief, Setup
 from .models import Arc, ProfileSegment, Spline
 from .options import check_limits, option
 from .outline import GearOutline
@@ -48,11 +53,21 @@ HOUSING_WALL, HOUSING_CLEARANCE = 3.0, 0.1
 LOBE_POINTS, PLAY_STEPS = 1601, 48
 # Overlap (mm) that is reported: rounding error below it.
 TOUCH = 1e-6
+# How the profile is found: as the clearances say, or searched for the torque (cycloidal_load.AIMS).
+PROFILES = ("given", *cycloidal_load.AIMS)
+# Greatest interference (mm) of a searched profile when none is given.
+PRELOAD = 0.001
 
 
 def _input(default, key: str, label: str, unit: str, help: str, **changes):
     return option(default, key="cycloid_" + key, flag="--cycloid-" + key.replace("_", "-"), label=label, unit=unit,
                   help=help, **{"section": "cycloid", "group": "cycloid", "name": label.split(",")[0], **changes})
+
+
+def _load_input(default, key: str, label: str, unit: str, help: str, **changes):
+    """An input that needs the torque; folded in the window."""
+
+    return _input(default, key, label, unit, help, **{"section": "cycloid_load", "needs": "torque", **changes})
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -114,6 +129,35 @@ class CycloidalParameters:
         None, "housing_bore", "Housing Bore", "[mm] (blank = default)",
         "bore of the housing between the ring pins [mm] (default: the pin circle, so that the pins sit in half "
         "round seats, or larger where the lobes need it).", limit="> 0")
+    # Load (core.cycloidal_load).
+    torque: Optional[float] = _load_input(
+        None, "torque", "Output Torque, T", "[N m] (blank = no load)",
+        "output torque [N m], shared by all discs: reports the force and pressure on every ring pin, the pins that "
+        "really carry, lost motion, stiffness and hysteresis.", limit="> 0", needs="")
+    profile: str = _load_input(
+        "given", "profile", "Lobe Profile", "(searched for the torque)",
+        "the lobes as the clearances say (given), or searched for the torque without play: balanced, even_force (the "
+        "load shared most evenly), low_pressure or low_friction (least hysteresis, fewer pins carry) (default given).", choices=PROFILES)
+    preload: Optional[float] = _load_input(
+        None, "preload", "Preload of the Profile", "[mm] (blank = 0.001)",
+        "interference [mm] of a searched profile where it touches the pins without load, which leaves no play; 0: "
+        "no interference, and the least clearance is the flank clearance (default 0.001).", limit=">= 0")
+    friction: float = _load_input(
+        0.05, "friction", "Friction Coefficient", "(rolling sleeves: about 0.003)",
+        "coefficient of friction between disc and ring pins (default 0.05, for pins that slide with little oil; about "
+        "0.003 for pins on needle rollers).", limit=">= 0")
+    bearing_stiffness: Optional[float] = _load_input(
+        None, "bearing_stiffness", "Bearing Stiffness", "[N/um] (blank = rigid)",
+        "radial stiffness of the eccentric's bearing in one disc [N/um] (default: rigid).", limit="> 0")
+    pin_stiffness: Optional[float] = _load_input(
+        None, "pin_stiffness", "Pin Stiffness", "[N/um] (blank = rigid)",
+        "stiffness of one ring pin in the housing, its bending and seat [N/um] (default: rigid).", limit="> 0")
+    pin_error: float = _load_input(
+        0.0, "pin_error", "Pin Position Error, +/-", "[mm]",
+        "each ring pin stands up to this much [mm] nearer or farther, at random (default 0).", limit=">= 0")
+    modulus: float = _load_input(
+        206.0, "modulus", "Elastic Modulus, E", "[GPa]",
+        "elastic modulus of disc and pins [GPa] (default 206, steel; Poisson's ratio is 0.3).", limit="> 0")
 
     def __post_init__(self) -> None:
         check_limits(self)
@@ -135,6 +179,31 @@ class CycloidalParameters:
                 raise ValueError(f"Give at least 3 output pins, or 0 for none (got {self.output_pins}).")
             if self.output_circle is None or self.output_pin_diameter is None:
                 raise ValueError("The output pins need the diameter of their circle and their own diameter.")
+        if self.torque is not None and not self.disc_width > 0:
+            raise ValueError("The load needs the width of a disc (--cycloid-disc-width).")
+        if self.searched:
+            if self.torque is None:
+                raise ValueError("A searched profile needs the output torque (--cycloid-torque).")
+            if self.pin_radius_change is not None or self.pin_circle_change is not None:
+                raise ValueError("A searched profile takes the place of the changes of the pin radius and pin circle: "
+                                 "leave them out.")
+            if self.flank_clearance and self.preload:
+                raise ValueError("Give a searched profile a preload or a flank clearance, not both.")
+        elif self.preload is not None:
+            raise ValueError("The preload is of a searched profile: give --cycloid-profile balanced, even_force, "
+                             "low_pressure or low_friction.")
+
+    @property
+    def searched(self) -> bool:
+        return self.profile != "given"
+
+    @property
+    def interference(self) -> float:
+        """The preload (mm) of a searched profile."""
+
+        if self.preload is None:
+            return 0.0 if self.flank_clearance else PRELOAD
+        return float(self.preload)
 
 
 class Trochoid:
@@ -204,6 +273,65 @@ class Trochoid:
         return np.sum((points - self.point(phi)) * self.normal(phi), axis=-1), phi
 
 
+class DiscCurve:
+    """The edge of the disc: ``inside`` (mm) of the path of the pins it is made for, and the relief more."""
+
+    def __init__(self, path: Trochoid, inside: float, relief: Optional[Relief] = None):
+        self.path, self.inside, self.relief = path, float(inside), relief
+
+    def _place(self, phi) -> Tuple[np.ndarray, np.ndarray]:
+        """Points and outward normals with a relief: the line that circles of the radius ``inside + g`` about the
+        points of the path all touch, so that a pin there has exactly the clearance ``g``."""
+
+        path, psi = self.path, (self.path.pins - 1) * np.asarray(phi, dtype=float)
+        normal = path.normal(phi)
+        speed = path.radius * np.sqrt(1 + path.shortening ** 2 - 2 * path.shortening * np.cos(psi))
+        slope = (self.relief(psi, 1) * (path.pins - 1) / speed)[..., None]
+        tangent = np.stack([-normal[..., 1], normal[..., 0]], axis=-1)
+        out = np.sqrt(1 - slope ** 2) * normal + slope * tangent
+        return path.point(phi) - (self.inside + self.relief(psi))[..., None] * out, out
+
+    def point(self, phi) -> np.ndarray:
+        return self.path.point(phi, self.inside) if self.relief is None else self._place(phi)[0]
+
+    def height(self, points: np.ndarray, phi: np.ndarray) -> np.ndarray:
+        """Distance (mm) of points from the edge, positive outside, searched from ``phi`` on."""
+
+        if self.relief is None:
+            return self.path.height(points, phi)[0] + self.inside
+        phi = np.array(phi, dtype=float)
+        for _ in range(60):
+            edge, normal = self._place(phi)
+            away = points - edge
+            along = away[..., 1] * normal[..., 0] - away[..., 0] * normal[..., 1]
+            psi = (self.path.pins - 1) * phi
+            speed = self.path.radius * np.sqrt(1 + self.path.shortening ** 2 - 2 * self.path.shortening * np.cos(psi))
+            # Foot of the point: nearly Newton's step, the relief left out of the slope.
+            bend = self.path.curvature(np.cos(psi))
+            step = along / (speed * np.maximum(1 - self.inside * bend + bend * np.sum(away * normal, axis=-1), 0.05))
+            phi += step
+            if np.max(np.abs(step), initial=0.0) < 1e-14:
+                break
+        edge, normal = self._place(phi)
+        return np.sum((points - edge) * normal, axis=-1)
+
+    def curvature(self, psi) -> np.ndarray:
+        """Curvature (1/mm) of the edge, positive where it bulges outwards."""
+
+        bulge = self.path.curvature(np.cos(psi))
+        found = bulge / (1 - self.inside * bulge)
+        if self.relief is not None:
+            k, n, psi = self.path.shortening, self.path.pins, np.asarray(psi, dtype=float)
+
+            def stretch(at):
+                c = np.cos(at)
+                return self.path.radius * np.sqrt(1 + k * k - 2 * k * c) / (n - 1) * (1 - self.inside * self.path.curvature(c))
+            one, h = stretch(psi), 1e-5
+            found = found + (self.relief(psi, 2) - self.relief(psi, 1) * (stretch(psi + h) - stretch(psi - h)) / (2 * h)
+                             / one) / one ** 2
+        return found
+
+
 @dataclass
 class CycloidalDrive:
     """A cycloidal reducer as made."""
@@ -216,6 +344,9 @@ class CycloidalDrive:
     shape_error: float
     housing_bore: float               # radius (mm)
     housing_radius: float
+    relief: Optional[Relief] = None   # clearance of a searched profile, in place of dr and dR
+    load: Optional[LoadResult] = None
+    load_theoretical: Optional[LoadResult] = None    # the same with the theoretical profile without clearance
     warnings: List[str] = field(default_factory=list)
     notes: List[str] = field(default_factory=list)
 
@@ -256,14 +387,33 @@ class CycloidalDrive:
         return self.pin_radius + self.pin_radius_change
 
     @property
+    def edge(self) -> DiscCurve:
+        """The edge of the disc."""
+
+        return DiscCurve(self.made_path, self.made_radius, self.relief)
+
+    def _relieved(self, psi: float) -> float:
+        return 0.0 if self.relief is None else float(self.relief(psi))
+
+    @property
     def tip_radius(self) -> float:
         """Radius (mm) of the disc at the tips of the lobes."""
 
-        return self.made_path.radius + self.eccentricity - self.made_radius
+        return self.made_path.radius + self.eccentricity - self.made_radius - self._relieved(np.pi)
 
     @property
     def valley_radius(self) -> float:
-        return self.made_path.radius - self.eccentricity - self.made_radius
+        return self.made_path.radius - self.eccentricity - self.made_radius - self._relieved(0.0)
+
+    @property
+    def tip_clearance(self) -> float:
+        """Clearance (mm) of a pin at the tip of a lobe."""
+
+        return self.pin_radius_change - self.pin_circle_change + self._relieved(np.pi)
+
+    @property
+    def valley_clearance(self) -> float:
+        return self.pin_radius_change - self.pin_circle_change + self._relieved(0.0)
 
     @property
     def hole_radius(self) -> float:
@@ -367,15 +517,14 @@ class CycloidalDrive:
         beta = -alpha / self.lobes + turn
         centre = self.eccentricity * np.exp(1j * alpha)
         seen = (self.pin_circle_radius * np.exp(1j * angles) - centre) * np.exp(-1j * beta)
-        height, _ = self.made_path.height(np.stack([seen.real, seen.imag], axis=-1), angles + alpha / self.lobes)
-        return height + self.made_radius - self.pin_radius
+        return self.edge.height(np.stack([seen.real, seen.imag], axis=-1), angles + alpha / self.lobes) - self.pin_radius
 
     def least_gap(self) -> float:
         """Smallest clearance (mm) of a pin in the middle of the play, over a whole turn of a lobe past it."""
 
         phi = np.linspace(0.0, np.pi / self.lobes, 721)
-        height, _ = self.made_path.height(self.path.point(phi), phi)
-        return float(height.min() + self.made_radius - self.pin_radius)
+        height = self.edge.height(self.path.point(phi), phi)
+        return float(height.min() - self.pin_radius)
 
     def play(self, alpha: float) -> float:
         """Angle (rad) by which a disc can turn with the eccentric held at ``alpha``, from flank to flank."""
@@ -400,6 +549,26 @@ class CycloidalDrive:
         found = [self.play(a) for a in np.arange(PLAY_STEPS) / PLAY_STEPS * 2 * np.pi / self.pins]
         return min(found), max(found)
 
+    def output_play(self) -> float:
+        """Angle (rad) by which the clearance of the output holes lets a disc turn, mean over a turn of the eccentric."""
+
+        angles = np.linspace(0.0, 2 * np.pi / self.asked.output_pins, 361)[:, None]
+        arm = np.sin(angles - 2 * np.pi * np.arange(self.asked.output_pins) / self.asked.output_pins)
+        each = self.asked.output_clearance / self.asked.output_circle
+        return float(np.mean(each / arm.max(1) - each / arm.min(1)))
+
+    def load_setup(self) -> Setup:
+        """What the calculation of the load needs."""
+
+        return load_setup(self.asked)
+
+    def load_mesh(self, places: Places, error: np.ndarray) -> Mesh:
+        """The disc against the pins at ``places``, which stand ``error`` (mm) farther away."""
+
+        phi = places.psi / self.lobes
+        gap = self.edge.height(self.path.point(phi), phi) - self.pin_radius
+        return Mesh(self.load_setup(), places, gap + error, self.edge.curvature(places.psi))
+
     def webs(self) -> Dict[str, float]:
         """Thinnest material (mm) between the lobes, the output holes and the bore, over all discs."""
 
@@ -411,7 +580,7 @@ class CycloidalDrive:
         if len(centres):
             circle_radius, hole = 0.5 * float(self.asked.output_circle), self.hole_radius
             phi = np.linspace(0.0, 2 * np.pi, 40 * self.lobes + 1)
-            edge = self.made_path.point(phi, self.made_radius)
+            edge = self.edge.point(phi)
             near = np.inf
             for disc in range(self.asked.discs):
                 c, s = np.cos(self.disc_turn(disc)), np.sin(self.disc_turn(disc))
@@ -457,22 +626,21 @@ def turned(seg: ProfileSegment, angle: float) -> ProfileSegment:
                           end_tangent=rot(seg.end_tangent), smooth=seg.smooth)
 
 
-def _lobe(path: Trochoid, inside: float, tolerance: float) -> Tuple[ProfileSegment, float]:
+def _lobe(edge: DiscCurve, tolerance: float) -> Tuple[ProfileSegment, float]:
     """One lobe, from the valley on +x to the next, as a spline within ``tolerance``, and how far it is off."""
 
-    end = 2 * np.pi / (path.pins - 1)
-    points, tangents = segmentation.fit_curve(path.point(np.linspace(0.0, end, LOBE_POINTS), inside), tolerance)
+    end = 2 * np.pi / (edge.path.pins - 1)
+    points, tangents = segmentation.fit_curve(edge.point(np.linspace(0.0, end, LOBE_POINTS)), tolerance)
     # In the valleys the curve is square to the radius.
     tangents = ((0.0, 1.0), (-float(np.sin(end)), float(np.cos(end))))
     drawn = segmentation.dxf_reading(points, tangents)
     along = np.concatenate([[0.0], np.cumsum(np.hypot(*np.diff(drawn, axis=0).T))])
-    exact = path.point(np.linspace(0.0, end, LOBE_POINTS), inside)
+    exact = edge.point(np.linspace(0.0, end, LOBE_POINTS))
     length = np.concatenate([[0.0], np.cumsum(np.hypot(*np.diff(exact, axis=0).T))])
     guess = np.interp(along / along[-1], length / length[-1], np.linspace(0.0, end, LOBE_POINTS))
-    height, _ = path.height(drawn, guess)
     curve = Spline(vertices=[(float(x), float(y)) for x, y in points], start_tangent=tangents[0], end_tangent=tangents[1])
     return (ProfileSegment(role="lobe", side=None, curve=curve, start_tangent=tangents[0], end_tangent=tangents[1],
-                           smooth=True), float(np.abs(height + inside).max()))
+                           smooth=True), float(np.abs(edge.height(drawn, guess)).max()))
 
 
 # --- Making it ---------------------------------------------------------------------------------
@@ -507,6 +675,29 @@ def changes_for(asked: CycloidalParameters) -> Tuple[float, float]:
     return tip + dR, dR
 
 
+def load_setup(asked: CycloidalParameters) -> Setup:
+    """The inputs of :mod:`.cycloidal_load` (N, mm)."""
+
+    def per_mm(value):
+        return None if value is None else 1e3 * float(value)
+    return Setup(pins=asked.pins, pin_circle_radius=0.5 * asked.pin_circle, pin_radius=0.5 * asked.pin_diameter,
+                 eccentricity=float(asked.eccentricity), width=float(asked.disc_width), torque=1e3 * float(asked.torque),
+                 discs=asked.discs, modulus=1e3 * asked.modulus, friction=float(asked.friction),
+                 bearing_stiffness=per_mm(asked.bearing_stiffness), pin_stiffness=per_mm(asked.pin_stiffness),
+                 output_pins=asked.output_pins, output_circle_radius=0.5 * float(asked.output_circle or 0.0),
+                 pin_error=float(asked.pin_error))
+
+
+def searched_relief(asked: CycloidalParameters) -> Relief:
+    """The profile that the torque and the aim ask for."""
+
+    if not asked.eccentricity * asked.pins < 0.5 * asked.pin_circle:
+        raise ValueError("The eccentricity must be below R / N.")
+    least = -asked.interference if asked.interference else float(asked.flank_clearance or 0.0)
+    return cycloidal_load.best_relief(load_setup(asked), asked.profile, least=least, tip=float(asked.tip_clearance or 0.0),
+                                      no_play=asked.interference > 0)
+
+
 def make_drive(asked: CycloidalParameters, shape_tolerance: Optional[float] = None) -> CycloidalDrive:
     """The reducer for the inputs.
 
@@ -522,7 +713,7 @@ def make_drive(asked: CycloidalParameters, shape_tolerance: Optional[float] = No
     if not r < R * np.sin(np.pi / N):
         raise ValueError(f"The ring pins overlap: {N} pins on a circle of {2 * R:g} mm must be thinner than "
                          f"{2 * R * np.sin(np.pi / N):.4f} mm (got {2 * r:g}).")
-    dr, dR = changes_for(asked)
+    dr, dR = (0.0, 0.0) if asked.searched else changes_for(asked)
     made = Trochoid(N, R + dR, e)
     if not made.shortening < 1:
         raise ValueError(f"The pin circle change {dR:g} mm leaves a radius of {R + dR:.4f} mm, which must stay above "
@@ -533,14 +724,45 @@ def make_drive(asked: CycloidalParameters, shape_tolerance: Optional[float] = No
         raise ValueError(f"The disc would be undercut: its lobes allow pins of less than "
                          f"{2 * (made.smallest_outward_radius() - dr):.4f} mm in diameter (got {2 * r:g}). Thinner pins, "
                          "a smaller eccentricity or a larger pin circle help.")
-    lobe, error = _lobe(made, r + dr, tolerance)
+    relief = searched_relief(asked) if asked.searched else None
+    lobe, error = _lobe(DiscCurve(made, r + dr, relief), tolerance)
+    if relief is not None and error > tolerance:       # measured a little more finely than it was fitted
+        lobe, error = _lobe(DiscCurve(made, r + dr, relief), 0.7 * tolerance)
     reach = R + dR + 2 * e - (r + dr)      # of the lobes from the axis of the drive
     bore = max(R, reach + HOUSING_CLEARANCE * r) if asked.housing_bore is None else 0.5 * float(asked.housing_bore)
     outside = R + HOUSING_WALL * r if asked.housing_diameter is None else 0.5 * float(asked.housing_diameter)
     drive = CycloidalDrive(asked=asked, pin_radius_change=dr, pin_circle_change=dR, lobe=lobe, shape_tolerance=tolerance,
-                           shape_error=error, housing_bore=bore, housing_radius=outside)
+                           shape_error=error, housing_bore=bore, housing_radius=outside, relief=relief)
     _check(drive, reach)
+    if asked.torque is not None:
+        _load(drive)
     return drive
+
+
+def _load(drive: CycloidalDrive) -> None:
+    """Calculate the load of the disc, and of the theoretical one to compare with."""
+
+    setup = drive.load_setup()
+    drive.load = cycloidal_load.examine(setup, drive.load_mesh)
+    plain = replace(drive, pin_radius_change=0.0, pin_circle_change=0.0, relief=None)
+    drive.load_theoretical = cycloidal_load.examine(setup, plain.load_mesh)
+    if not drive.load.converged:
+        drive.warnings.append("Load: no balance was found in some positions; take its values as rough ones.")
+    if drive.load.width > 0.3:
+        drive.warnings.append(f"Load: the widest contact is {2 * drive.load.width:.2f} pin radii wide; Hertz's formulas are for "
+                              "narrow contacts, so the torque is too high for them or a hollow fits the pin too closely.")
+    if drive.load.fewest < 2:
+        drive.notes.append("Load: in some positions a single ring pin carries the torque of a disc.")
+    if setup.bearing_stiffness is None:
+        drive.notes.append("Load: the eccentric's bearing counts as rigid (--cycloid-bearing-stiffness). A real one gives "
+                           "way by more than the clearances at stake, which changes the sharing of the load and lowers "
+                           "the stiffness several times.")
+    elif not setup.output_pins:
+        drive.notes.append("Load: without output pins the side force of the output on the discs is left out.")
+    if drive.asked.output_clearance and drive.load.play < np.deg2rad(1 / 60):
+        drive.notes.append(f"The clearance of the output holes ({drive.asked.output_clearance:g} mm) alone lets the disc turn "
+                           f"by {60 * np.rad2deg(drive.output_play()):.3f} arc minutes: without play there, the drive "
+                           "has none only if the output pins fit without clearance too.")
 
 
 def _check(drive: CycloidalDrive, reach: float) -> None:
@@ -556,7 +778,13 @@ def _check(drive: CycloidalDrive, reach: float) -> None:
     if asked.output_pins and not asked.output_circle > asked.output_pin_diameter:
         raise ValueError("The output pins overlap in the middle: give them a larger circle.")
     least = drive.least_gap()
-    if least < -TOUCH:
+    if drive.relief is not None:
+        if least < -TOUCH:
+            drive.notes.append(f"The lobes overlap the ring pins by up to {-least:.4f} mm on purpose (preload): the drive has "
+                               "to be assembled with force or warmth, and a temperature difference between disc and "
+                               "ring of 1 K changes the fit by about "
+                               f"{1000 * 11.5e-6 * drive.pin_circle_radius:.2f} um at the pin circle (steel).")
+    elif least < -TOUCH:
         drive.warnings.append(f"Interference: the disc overlaps the ring pins by up to {-least:.4f} mm in the middle of "
                               "its play. A larger pin radius change or a smaller (more negative) pin circle change "
                               "gives clearance.")
@@ -586,6 +814,12 @@ def drive_data(drive: CycloidalDrive) -> Dict[str, object]:
 
     asked, path, made = drive.asked, drive.path, drive.made_path
     curvatures = made.curvature_extremes()
+    # Of the edge: its smallest radii, outwards and in the hollows.
+    outward, hollow = made.smallest_outward_radius() - drive.made_radius, (
+        float(-1 / min(curvatures) + drive.made_radius) if min(curvatures) < 0 else None)
+    if drive.relief is not None:
+        bend = drive.edge.curvature(np.linspace(0.0, np.pi, 1801))
+        outward, hollow = float(1 / bend.max()), float(-1 / bend.min()) if bend.min() < 0 else None
     play = drive.play_range()
     return {
         "ring_pins": drive.pins, "lobes": drive.lobes, "pin_circle_diameter_mm": float(asked.pin_circle),
@@ -594,13 +828,13 @@ def drive_data(drive: CycloidalDrive) -> Dict[str, object]:
         "shortening_coefficient_K1": path.shortening,
         "pin_pitch_over_diameter_K2": 2 * drive.pin_circle_radius * float(np.sin(np.pi / drive.pins)) / asked.pin_diameter,
         "pin_radius_change_dr_mm": drive.pin_radius_change, "pin_circle_change_dR_mm": drive.pin_circle_change,
-        "clearance_tip_and_valley_mm": drive.pin_radius_change - drive.pin_circle_change,
+        "clearance_tip_and_valley_mm": min(drive.tip_clearance, drive.valley_clearance),
         "clearance_least_mm": drive.least_gap(),
         "play_deg": [float(np.rad2deg(v)) for v in play],
         "disc_tip_diameter_mm": 2 * drive.tip_radius, "disc_valley_diameter_mm": 2 * drive.valley_radius,
         "lobe_height_mm": drive.tip_radius - drive.valley_radius,
-        "smallest_outward_radius_mm": made.smallest_outward_radius() - drive.made_radius,
-        "smallest_hollow_radius_mm": (float(-1 / min(curvatures) + drive.made_radius) if min(curvatures) < 0 else None),
+        "smallest_outward_radius_mm": outward,
+        "smallest_hollow_radius_mm": hollow,
         "largest_pin_diameter_mm": 2 * min(made.smallest_outward_radius() - drive.pin_radius_change,
                                            drive.pin_circle_radius * float(np.sin(np.pi / drive.pins))),
         "discs": asked.discs, "disc_parts": [k + 1 for k in drive.discs_to_make()],
@@ -611,7 +845,83 @@ def drive_data(drive: CycloidalDrive) -> Dict[str, object]:
         "housing_bore_mm": 2 * drive.housing_bore if drive.has_housing() else None,
         "housing_diameter_mm": 2 * drive.housing_radius if drive.has_housing() else None,
         "shape_error_mm": drive.shape_error, "points_per_lobe": len(drive.lobe.curve.vertices),
+        **({} if drive.relief is None else {
+            "relief_cosine_terms_mm": list(drive.relief.terms),
+            "clearance_valley_mm": drive.valley_clearance, "clearance_tip_mm": drive.tip_clearance}),
+        **({} if drive.load is None else {"load": {
+            "torque_Nm": float(asked.torque), "this_disc": load_data(drive.load),
+            "theoretical_without_clearance": load_data(drive.load_theoretical)}}),
     }
+
+
+def load_data(load: LoadResult) -> Dict[str, object]:
+    """A disc under load, for the record (N, N/mm^2, arc minutes of the disc against the ring, N m)."""
+
+    minute = float(np.rad2deg(60.0))
+    return {
+        "largest_pressure_MPa": load.peak_pressure, "largest_force_N": load.peak_force,
+        "loaded_pins_mean": load.loaded, "loaded_pins_fewest": load.fewest, "evenly_loaded_pins": load.equal,
+        "largest_force_over_mean": load.force_over_mean, "largest_pressure_over_mean": load.pressure_over_mean,
+        "play_arcmin": minute * load.play, "play_largest_arcmin": minute * load.largest_play,
+        "lost_motion_arcmin": minute * load.lost_motion,
+        "hysteresis_without_torque_arcmin": minute * load.hysteresis_at_zero,
+        "hysteresis_at_half_torque_arcmin": minute * load.hysteresis_at_half,
+        "wind_up_arcmin": minute * load.turn, "stiffness_Nm_per_arcmin": load.stiffness / (1e3 * minute),
+        "transmission_error_arcsec": 60 * minute * load.transmission_error,
+        "friction_torque_share": load.friction_share, "drag_at_rest_Nm": 1e-3 * load.rest_drag,
+        "pressure_at_rest_MPa": load.rest_pressure, "bearing_force_N": load.bearing_force}
+
+
+def _relief_lines(drive: CycloidalDrive) -> List[str]:
+    """The clearance of a searched profile."""
+
+    psi = np.linspace(0.0, 180.0, 13)
+    least = drive.least_gap()
+    terms = ", ".join(f"{1000 * v:.4f}" for v in drive.relief.terms)
+    return [
+        f"Profile         : searched for the torque ({drive.asked.profile}); its clearance to a pin goes from {1000 * least:+.3f} um"
+        f"{' (overlap)' if least < 0 else ''} at the flank to {1000 * drive.valley_clearance:+.3f} um in the valleys and "
+        f"{1000 * drive.tip_clearance:+.3f} um at the tips",
+        "Profile         : clearance from valley (0 deg) to tip (180 deg), every 15 deg of psi, in um: "
+        + " ".join(f"{1000 * float(drive.relief(np.deg2rad(a))):+.2f}" for a in psi),
+        f"Profile         : g(psi) = sum of c_j cos(j psi), j = 0 to {len(drive.relief.terms) - 1}, c_j in um: {terms}"]
+
+
+def _load_lines(drive: CycloidalDrive) -> List[str]:
+    """The disc under load beside the theoretical one without clearance."""
+
+    if drive.load is None:
+        return []
+    asked, made, plain = drive.asked, load_data(drive.load), load_data(drive.load_theoretical)
+    given = [f"E = {asked.modulus:g} GPa", f"friction {asked.friction:g}"]
+    for name, value in (("bearing", asked.bearing_stiffness), ("ring pin", asked.pin_stiffness)):
+        given.append(f"{name} rigid" if value is None else f"{name} {value:g} N/um")
+    if asked.pin_error:
+        given.append(f"pins +/-{asked.pin_error:g} mm at random (largest values: 95 of 100 positions stay below)")
+    out = [f"Load            : {asked.torque:g} N m on {asked.discs} disc{'s' if asked.discs > 1 else ''} of {asked.disc_width:g} mm, "
+           + ", ".join(given),
+           f"Load            : {'':<46}{'this disc':>12}{'theoretical, no clearance':>28}"]
+    for what, key, form in (
+            ("largest contact pressure (MPa)", "largest_pressure_MPa", ".0f"),
+            ("largest force on a pin (N)", "largest_force_N", ".0f"),
+            ("loaded pins of a disc, mean", "loaded_pins_mean", ".1f"),
+            ("loaded pins of a disc, fewest", "loaded_pins_fewest", "d"),
+            ("as even as this many pins loaded alike", "evenly_loaded_pins", ".1f"),
+            ("largest force / mean of the loaded pins", "largest_force_over_mean", ".2f"),
+            ("largest pressure / mean of the loaded pins", "largest_pressure_over_mean", ".2f"),
+            ("play without load (arc min)", "play_arcmin", ".3f"),
+            ("lost motion at +/-3 % torque (arc min)", "lost_motion_arcmin", ".3f"),
+            ("hysteresis without torque (arc min)", "hysteresis_without_torque_arcmin", ".3f"),
+            ("hysteresis at half the torque (arc min)", "hysteresis_at_half_torque_arcmin", ".3f"),
+            ("stiffness, half to full torque (N m/arc min)", "stiffness_Nm_per_arcmin", ".1f"),
+            ("transmission error (arc sec)", "transmission_error_arcsec", ".2f"),
+            ("friction torque / torque (%)", "friction_torque_share", ".2%"),
+            ("drag at the eccentric without load (N m)", "drag_at_rest_Nm", ".4f"),
+            ("largest pressure without load (MPa)", "pressure_at_rest_MPa", ".0f"),
+            ("force on the eccentric's bearing (N)", "bearing_force_N", ".0f")):
+        values = [format(one[key], form).rstrip("%") for one in (made, plain)]
+        out.append(f"Load            : {what:<46}{values[0]:>12}{values[1]:>28}")
+    return out
 
 
 def report_lines(drive: CycloidalDrive) -> List[str]:
@@ -632,13 +942,15 @@ def report_lines(drive: CycloidalDrive) -> List[str]:
         + ("" if d["smallest_hollow_radius_mm"] is None else
            f", in the hollows {d['smallest_hollow_radius_mm']:.4f} mm (the largest cutter radius)")
         + f"; ring pins up to {d['largest_pin_diameter_mm']:.4f} mm possible",
-        f"Clearance       : made for pins of r + dr = {drive.made_radius:.4f} mm (dr = {drive.pin_radius_change:+.6f}) on a circle of "
-        f"R + dR = {drive.made_path.radius:.4f} mm (dR = {drive.pin_circle_change:+.6f})",
+        *([f"Clearance       : made for pins of r + dr = {drive.made_radius:.4f} mm (dr = {drive.pin_radius_change:+.6f}) on a circle of "
+        f"R + dR = {drive.made_path.radius:.4f} mm (dR = {drive.pin_circle_change:+.6f})"] if drive.relief is None else
+          _relief_lines(drive)),
         f"Clearance       : {d['clearance_tip_and_valley_mm']:.4f} mm at the tips and valleys, least {d['clearance_least_mm']:.4f} mm "
         "on the flanks, normal to the disc",
         f"Play            : the disc turns by {60 * low:.3f} to {60 * high:.3f} arc minutes from flank to flank with the "
         "eccentric held (the play of the output holes not counted)",
     ]
+    out += _load_lines(drive)
     if asked.discs > 1:
         out.append(f"Discs           : {asked.discs}, their eccentrics {360 / asked.discs:g} deg apart; "
                    + ("all the same part (turned over where needed)" if len(d["disc_parts"]) == 1 else

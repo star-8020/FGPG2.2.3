@@ -77,6 +77,9 @@ Give `dr` and `dR`, or the clearance wanted at tips and valleys `c_t` and the le
 `e` = 1.5, `c_f` = 0.01, `c_t` = 0.05 give `dr` = -0.0755 and `dR` = -0.1255 mm. Turning the profile (a modification by rotation) is
 not made.
 
+With an output torque (`--cycloid-torque`) the load on the pins is calculated, and the lobes can be searched for it, without play:
+[Cycloidal reducers under load](cycloidal-load.md).
+
 The report gives the **play**: the angle by which the disc turns from flank to flank with the eccentric held, least and
 greatest over a turn, found from the distances of all pins to the disc.
 
