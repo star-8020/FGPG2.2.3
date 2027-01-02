@@ -591,7 +591,8 @@ class TestGearAppGui(unittest.TestCase):
         self.assertEqual(self.app.vars[key('gear1', 'C_beta')].get(), '0.01')
         self.assertEqual(self.app.vars[key('gear1', 'crowning_shape')].get(), 'arc')
         self.assertEqual(self.app.vars[key('gear2', 'S_beta')].get(), '0.004')
-        self.assertTrue(all(s['open'] for s in sections.values()))
+        self.assertEqual({t for t, s in sections.items() if s['open']},
+                         {'Flank line modifications, 3D', 'Flank line modifications, 3D (gear 2)'})
         # A bad value is refused by the run.
         self.app.vars[key('gear1', 'crowning_shape')].set('round')
         self.app.run_calculation()
