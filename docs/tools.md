@@ -16,6 +16,9 @@ python -m fine_gear_profile_generator.main --headless --tool-shapes --module 2 -
 | `<name>_gearN_skiving.dxf` / `.step` | power skiving cutter | every gear |
 | `<name>_tools.txt` | the main dimensions and notes of all of them | |
 
+With a rack in place of gear 2 (`--rack`) these are the tools of the pinion; the form cutter of the rack is the normal
+section in `<name>_rack.dxf` ([Rack and pinion](rack.md)).
+
 The same dimensions are in the report of the run and, under `results.cutting_tools`, in `<name>.json`. To get
 the other tool for a gear, choose the root fillet method that it makes: a shaper cutter cannot cut a hob's
 root, nor the other way round.

@@ -591,7 +591,7 @@ class RackSolidTests(unittest.TestCase):
         params = replace(CASES[case][0], face_width=3.0)     # narrow parts: the distances take long
         params = replace(params, driven_face_width=4.0, axial_offset=-0.5)
         pair = make_rack_pair(params, RackParameters(teeth=3))
-        pinion = rack_solid.placed_pinion(pair, solid.gear_solid(pair.params, "driver", rack_solid._as_result(pair)))
+        pinion = rack_solid.placed_pinion(pair, solid.gear_solid(pair.params, "driver", pair.as_result()))
         body = rack_solid.placed_rack(pair, rack_solid.rack_solid(pair))
 
         def moved(by):

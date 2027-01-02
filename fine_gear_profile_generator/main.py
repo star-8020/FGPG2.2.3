@@ -364,13 +364,13 @@ def run_rack_headless(
             params = _given_parameters(config_data, {**(overrides or {}), 'fillet_method': fillet_method,
                                                      'cutter_teeth': cutter_teeth})
         params = replace(params)
-        option_checks.check_cylindrical(params, overrides or {}, cutter_teeth, rack=True)
         asked = {key: value for key, value in (rack or {}).items() if value is not None}
         if 'rack_teeth' in asked and 'rack_length' not in asked:
             loaded = {**loaded, 'rack_length': None}   # one of the two replaces the other of the file
         elif 'rack_length' in asked and 'rack_teeth' not in asked:
             loaded = {**loaded, 'rack_teeth': None}
         wanted = config_manager.rack_parameters({**loaded, **asked})
+        option_checks.check_cylindrical(params, overrides or {}, cutter_teeth, rack=True, ring_method=wanted.root_method)
         option_checks.check_needs(asked, wanted)
         cutter_wanted = _skiving_cutter(config_data, loaded, skiving) if tool_shapes else None
         pair = racks.make_rack_pair(params, wanted)

@@ -221,6 +221,8 @@ def write_rack_pair(pair: RackPair, working_dir: str, base: str, inputs: Dict[st
               "warnings": pair.warnings, "notes": pair.notes}
     if pair.pinion.fillet_info is not None:
         record["pinion_fillet"] = pair.pinion.fillet_info.to_dict()
+    if pair.root_fit is not None:
+        record["rack_root"] = pair.root_fit.to_dict()
     if tool_files is not None:
         record["tools"] = tool_files.to_dict()
     with open(path(".json"), "w", encoding="utf-8") as handle:

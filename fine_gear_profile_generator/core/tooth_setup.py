@@ -649,7 +649,7 @@ def relief_from(tooth: ResolvedTooth, base_radius: float, root_roll: float,
     return _profile_relief(replace(tooth, relief=given), rb, *ends, "", [])
 
 
-def _fit_gear(params: GearPairParameters, gear_type: str) -> mating_fit_generator.FitGear:
+def fit_gear(params: GearPairParameters, gear_type: str) -> mating_fit_generator.FitGear:
     """A gear of the pair for :mod:`.mating_fit`, with the tip that is drawn."""
 
     tooth = resolve_tooth(params, gear_type)
@@ -769,13 +769,13 @@ def _fit_modified_pair(params: GearPairParameters) -> Dict[str, object]:
     from .geometry_generator import generate_tooth_profile  # drawing needs the set-up
 
     if params.mate_rack is not None:    # gear 1 and a rack (core.rack), whose own root is not fitted
-        gears = {'driver': _fit_gear(params, 'driver'), 'driven': params.mate_rack}
+        gears = {'driver': fit_gear(params, 'driver'), 'driven': params.mate_rack}
         try:
             return dict(mating_fit_generator.fit_pair(gears, {'driver': None, 'driven': 0.0}, params.mate_rack.distance,
                                                       params.mating_allowance * params.module))
         except mating_fillet_generator.FilletNotFound as exc:
             return {'driver': exc}
-    gears = {g: _fit_gear(params, g) for g in ('driver', 'driven')}
+    gears = {g: fit_gear(params, g) for g in ('driver', 'driven')}
     out: Dict[str, object] = {}
     while True:
         rolls: Dict[str, Optional[float]] = {}

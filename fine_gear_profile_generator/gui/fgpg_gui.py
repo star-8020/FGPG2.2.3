@@ -438,6 +438,8 @@ class GearApp(tk.Tk):
             self.shaper_frame.grid(row=1, column=0, sticky="ew", pady=5)
         else:
             self.shaper_frame.grid_remove()
+        if 'rack_fillet_method' in self.vars:
+            methods.add(self.vars['rack_fillet_method'].get())
         for row, widgets in getattr(self, 'mating_rows', []):
             for column, widget in enumerate(widgets):
                 if 'mating_optimized' in methods:
@@ -453,7 +455,7 @@ class GearApp(tk.Tk):
         row = self.create_inputs(frame, 0, 'gear2')
         self.input_widgets['root_fillet_method_2'][1].bind("<<ComboboxSelected>>", self._toggle_shaper_widgets)
         # The mating-optimised fillet and the end mill it has to fit (issue #41): shown only
-        # when that method is selected for either gear.
+        # when that method is selected for either gear or for the rack.
         self.mating_rows = []
         for one in [one for one in INPUTS if one.section == 'mating']:
             self.mating_rows.append((row, self.create_input(frame, row, one, self.defaults.get(one.key))))
@@ -580,10 +582,11 @@ class GearApp(tk.Tk):
             row=0, column=0, columnspan=3, sticky="w", pady=2)
         ttk.Label(frame, text="Spur or helical, as gear 1. The rack tooth takes a2, d2, c2 (root radius), e2 (tip "
                               "round), the tip chamfer 2, the face width 2 and the axial offset of frame 1.5 (blank = "
-                              "gear 1) and gear 2's flank line modifications; the other values of gear 2 are "
-                              "not used.",
+                              "gear 1), the allowance of a mating-optimised fillet and gear 2's flank line "
+                              "modifications; the other values of gear 2 are not used.",
                   wraplength=320, foreground="gray25").grid(row=1, column=0, columnspan=3, sticky="w")
         self.create_inputs(frame, 2, 'rack')
+        self.input_widgets['rack_fillet_method'][1].bind("<<ComboboxSelected>>", self._toggle_shaper_widgets)
 
     def _run_rack(self, params: GearPairParameters, step_tolerance: float = 0.0) -> None:
         """Run with the rack on: gear 1 and the rack, report, drawings, preview and (on request) STEP."""
