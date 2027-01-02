@@ -417,7 +417,7 @@ The details behind the inputs and results are in `docs/`:
 - [Rack and pinion](docs/rack.md): spur and helical racks as parts in mesh with gear 1, inputs, definitions,
   DXF and STEP.
 - [Planetary gear sets](docs/planetary.md): sun, planets and ring as one set, assembly condition, one planet for both
-  meshes, checks.
+  meshes, load sharing and contact pressure, checks.
 - [Cycloidal reducers](docs/cycloidal.md): disc, ring pins, clearance, output holes, housing, limits and checks.
 - [Cycloidal reducers under load](docs/cycloidal-load.md): pressure and force on every pin, lost motion, hysteresis, lobes without play, and hollow ring pins.
 - [Cycloidal reducers that stand machining tolerances](docs/cycloidal-tolerance.md): housing, discs and output pins that give, the tolerance a design stands, the band by place on the lobe.
@@ -464,6 +464,7 @@ fine_gear_profile_generator/
     model3d.py            3D model inputs and frames: datum face, face widths, helix, bore, rim
     rack.py               spur and helical racks in mesh with gear 1: tooth, body, mesh and rolling check
     planetary.py          planetary sets: one planet for the meshes with sun and ring, assembly, rolled check
+    planetary_load.py     planetary sets under load: load sharing, contact pressure, transmission error
     cycloidal.py          cycloidal reducers: disc, clearance, play, holes, housing
     cycloidal_load.py     the same under load, and the search for the profile of the lobes
     cycloidal_pins.py     hollow ring pins: give, stresses, and how much the pins should give

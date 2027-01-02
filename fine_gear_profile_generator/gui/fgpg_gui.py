@@ -34,7 +34,7 @@ from ..utils import config_manager, output_naming
 #   gear1, gear2                 the frames "1. Gear Spec" and "1.5. Mating Gear Spec"
 #   gear1_more, gear2_more       their folded part "Tolerances, hob and profile modifications"
 #   mating                       shown in frame 1.5 with the fillet method mating_optimized only
-#   herringbone, rating, skiving, bevel_localisation, cycloid_load, cycloid_give    folded parts
+#   herringbone, rating, skiving, bevel_localisation, planetary_load, cycloid_load, cycloid_give    folded parts
 #   shaper, bevel, rack, planetary, cycloid, graphics   frames of their own; ring: folded in that of the set
 INPUTS = (*PAIR_OPTIONS, *BEVEL_OPTIONS, BACKLASH, *options_of(RackParameters), *options_of(PlanetaryParameters),
           *options_of(CycloidalParameters), *options_of(SkivingCutterParameters))
@@ -669,6 +669,7 @@ class GearApp(tk.Tk):
             "Gear 1 is the sun and gear 2 the planet, with the inputs of frames 1 and 1.5; the ring's profile shift "
             "follows from their centre distance. Blank values of the ring are those of the sun; its root is cut by a "
             "shaper cutter unless given.", 'planetary')
+        row = self._add_input_section(frame, row, 'planetary_load', "Load, with the torque T1 of the sun (frame 1)")
         row = self._add_input_section(frame, row, 'ring', "Ring")
         self._add_flank_line_section(frame, row, "ring")
 

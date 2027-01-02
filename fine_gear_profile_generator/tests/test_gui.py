@@ -796,7 +796,8 @@ class TestGearAppGui(unittest.TestCase):
 
         for key, value in {'planetary': 'on', 'module_m': '2', 'teeth_number_z': '24', 'teeth_number_z2': '18',
                            'offset_factor_x': '0', 'ring_addendum': '0.8', 'bore_diameter2': '8',
-                           'flank_line_ring_C_beta': '0.005', 'face_width': '10', 'tool_shapes': 'on'}.items():
+                           'flank_line_ring_C_beta': '0.005', 'face_width': '10', 'tool_shapes': 'on',
+                           'torque_t1': '50', 'planetary_floating': 'sun'}.items():
             self.app.vars[key].set(value)
         self.app.run_calculation()
         self.assertEqual(self.errors, [])
@@ -807,6 +808,7 @@ class TestGearAppGui(unittest.TestCase):
         self.assertTrue(self.app.status_var.get().startswith("Run: OK (planetary set)"), self.app.status_var.get())
         report = self.app.warning_var.get()
         self.assertIn('3.5 sun to carrier', report)
+        self.assertIn('load sharing K_gamma = 1.000', report)
         self.assertIn('shaper cutter (z_0 = 30)', report)  # half of 60; 50 is the one in frame 1.2
         self.assertIn('Not made for a planetary set: tool shapes', report)
         self.assertIn('sun / ring', self.app.vars['contact_ratio'].get())
