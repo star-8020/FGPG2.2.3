@@ -14,7 +14,7 @@ Part of the FGPG documentation; start with the [README](../README.md). The input
 | Helical | yes | yes | yes |
 | Herringbone (gap, sharp or rounded middle) | yes | yes | yes, on each helix |
 | Gear 1 with a rack | yes, every root fillet | yes, every root fillet | yes |
-| Rack | yes, [starts given as heights](rack.md#inputs), both roots | yes, both roots | yes, but no grid and no triangular end relief |
+| Rack, herringbone too | yes, [starts given as heights](rack.md#inputs), both roots | yes, both roots | yes, but no grid and no triangular end relief |
 
 The clause numbers are those of ISO 21771-1:2024. Gear 2 has its own values. All amounts add up (8.6).
 

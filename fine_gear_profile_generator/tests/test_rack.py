@@ -274,7 +274,6 @@ class RackTests(unittest.TestCase):
     def test_refused(self):
         for params, wanted, text in (
                 (given(-40), {}, "external gear"),
-                (given(helix_angle_deg=20.0, herringbone=True), {}, "herringbone"),
                 (given(), {"height": 2.0}, "tooth depth"),
                 (given(), {"length": 1.0}, "one pitch"),
                 (given(driven_addendum_factor=2.3), {}, "pointed"),

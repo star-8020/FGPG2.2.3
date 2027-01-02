@@ -257,25 +257,33 @@ class RackPair:
     @property
     def lead_modified(self) -> bool:
         """Whether the flanks have flank line modifications."""
-        return self.face_width > 0 and not all(self.params.flank_line("driven", side).is_zero for side in FLANK_SIDES)
+        return self.face_width > 0 and model3d.has_flank_line_modifications(self.params, "driven")
 
     def lead_amount(self, side: str, depth: float):
         """Flank line modification of the flank ``side`` at ``depth`` by the position on the
         profile (0 at the root form, 1 at the tip form height): linear in it."""
 
         mod, at = self.params.flank_line("driven", side), float(np.clip(depth, 0.0, self.face_width))
-        low, high = (float(mod.amount(at, self.face_width, u)) for u in (0.0, 1.0))
+        relief = float(model3d.herringbone_relief_amount(self.params, "driven", at))
+        low, high = (float(model3d.flank_line_amount(self.params, "driven", mod, at, u, None)) + relief
+                     for u in (0.0, 1.0))
         return low, high - low
 
+    def side_step(self, depth: float) -> float:
+        """How far the teeth at ``depth`` (mm from face I) stand along x from those at face I: the two
+        helices of a herringbone rack go out and back (:func:`.model3d.herringbone_depth`)."""
+
+        return -self.lean * float(model3d.herringbone_depth(self.params, "driven", depth))
+
     def outline(self, z: float = 0.0) -> List[ToolCurve]:
-        """The teeth at the height ``z`` of the rack frame, cut at both ends, as one chain.
+        """The teeth at ``z`` (face I at 0, face II at -b), cut at both ends, as one chain.
 
         With the lengths along x those of the normal section: a transverse section has them
         ``1 / cos(beta)`` longer, which makes the arcs ellipses (see :meth:`transverse`).
         """
 
         squeeze = np.cos(self.beta)
-        offset = self.lean * z * squeeze
+        offset = self.side_step(-z) * squeeze
         low, high = self.first_end * squeeze, (self.first_end + self.length) * squeeze
         first = int(np.floor((low - offset) / self.normal_pitch)) - 1
         last = int(np.ceil((high - offset) / self.normal_pitch)) + 1
@@ -345,7 +353,7 @@ class RackPair:
         start_rack, end_rack = self.roll_length(self.tip_form), self.roll_length(self.root_form)
         start, end = max(form_low, start_rack), min(form_high, end_rack)
         nominal = (roll(tip) - self.roll_length(self.addendum)) / base_pitch
-        width = model3d.common_face_width(self.params)
+        width = model3d.overlap_face_width(self.params)
         overlap = helical.overlap_ratio(width, self.params.helix_angle_deg, m)
         j_n = 2 * self.params.backlash_factor * m
         pin = self.pin()
@@ -729,8 +737,6 @@ def prepare(params: GearPairParameters) -> Tuple[GearPairParameters, List[str]]:
 
     if params.driver.teeth < 0:
         raise ValueError("A rack meshes with an external gear: give gear 1 a positive number of teeth.")
-    if params.herringbone:
-        raise ValueError("A rack for a herringbone gear is not made yet: switch the herringbone option off.")
     unused, changes = [], {"mating_tool_radius": 0.0}   # the end mill check is made for gear pairs only
     if params.root_fillet_method == "mating_optimized" and params.mating_tool_radius > 0:
         unused.append("end mill")
@@ -958,6 +964,7 @@ def report_lines(pair: RackPair) -> List[str]:
         + (f", face width b = {pair.face_width:g} mm" if pair.face_width > 0 else ", no face width given"),
         f"Rack            : height {pair.height:.4f} mm (back to tip line), back to datum line "
         f"{pair.pitch_line_height:.4f} mm, body below the teeth {d['rack_body_mm']:.4f} mm",
+        *_herringbone_lines(pair),
         "Rack tooth      : " + (f"normal pitch p_n = {d['normal_pitch_mm']:.6f}, pitch along the length "
                                 f"p_t = {d['transverse_pitch_mm']:.6f} mm" if helical_pair
                                 else f"pitch p = {d['normal_pitch_mm']:.6f} mm"),
@@ -1025,6 +1032,33 @@ def _root_fit_lines(pair: RackPair) -> List[str]:
         out.append(f"Rack root       : dedendum {pair.sizes.nominal_dedendum:.4f} -> {pair.dedendum:.4f} mm (the full "
                    "root radius makes the tooth space shallower)")
     return out
+
+
+def groove_depth(pair: RackPair) -> float:
+    """How deep the gap of a herringbone rack is below its root line (mm), as on a gear."""
+
+    given = pair.params.herringbone_groove_depth
+    return 0.25 * pair.module if given is None else float(given)
+
+
+def _herringbone_lines(pair: RackPair) -> List[str]:
+    """The two helices of a herringbone pinion and rack in words."""
+
+    p = pair.params
+    if not p.herringbone:
+        return []
+    out = ["Herringbone     : two helices of opposite hand, symmetric about the middle plane of the face width; the "
+           "middle planes of pinion and rack coincide"]
+    if not pair.face_width > 0:
+        return out
+    gap, rounding = float(p.herringbone_gap), float(p.herringbone_round)
+    text = (f"gap {gap:g} mm, {groove_depth(pair):.4f} mm below the root line" if gap else
+            f"no gap, rounded over {rounding:g} mm either side of the middle plane" if rounding else
+            "no gap, sharp middle")
+    if p.herringbone_relief > 0:
+        text += (f"; middle relief {p.herringbone_relief:g} mm off all flanks, ending {p.herringbone_relief_zone:g} mm "
+                 "either side")
+    return [*out, f"Herringbone     : one helix b_B = {p.herringbone_half_width('driven'):g} mm on the rack, {text}"]
 
 
 def _modification_lines(pair: RackPair) -> List[str]:

@@ -2,7 +2,7 @@
 
 A herringbone (double helical) gear is two helical gears of opposite hand side by side on one
 body. FGPG makes both gears of a pair this way when `herringbone` is on (`--herringbone`, or the
-folded section *Herringbone, 3D* of the gear 1 frame in the GUI). The 2D section, the DXF and the
+folded section *Herringbone, 3D* of the gear 1 frame in the GUI), and a [rack](rack.md#herringbone) with its pinion too. The 2D section, the DXF and the
 transverse values are those of the helical pair; the herringbone shape is in the 3D model, the
 STEP files and the report.
 

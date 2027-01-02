@@ -68,7 +68,6 @@ What a gear pair has and a rack does not use is refused on the command line and 
 - An end mill radius for the mating-optimised root: the check for hard milling is made for spur gear pairs only.
 - The profile modifications of gear 2, which start at diameters; the rack has its own (above). A triangular end relief
   and a topographical modification of gear 2 are refused: they are placed by roll angles and diameters.
-- Herringbone racks are not made yet.
 - Torque, contact stress and load capacity, and `--dxf-sections`.
 
 ## Roots fitted to the mate
@@ -113,6 +112,25 @@ that gear 2, the difference falls in proportion to 1/z2. The tests read the DXF 
 part along the other at the smaller distance, and find the root cleared everywhere and touched within 1.5 µm
 (rack) and 2.5 µm (pinion) wherever clearance and not the contact sets the arc.
 
+## Herringbone
+
+With `--herringbone` the pinion and the rack are both herringbone. The definitions are those of
+[herringbone gears](herringbone.md), carried over to the rack:
+
+```
+python -m fine_gear_profile_generator.main --headless --rack --module 2 --z1 20 --helix-angle 25 --face-width 24 --herringbone --herringbone-gap 4 --rack-teeth 12 --step
+```
+
+- Two helices of opposite hand, mirror images about the middle plane of the face width; that plane is where the
+  helix changes, and it is the same for both parts (with different face widths `--axial-offset` is `(b1 − b2)/2`).
+- With a gap (`--herringbone-gap`): a straight slot across the rack, flat at its bottom, `--herringbone-groove-depth`
+  (0.25 m_n) below the root line. Without one the halves meet at a sharp middle, or in a rounded one over
+  `--herringbone-round` on either side: every section is the exact one, moved along the rack by the same curve that turns
+  the pinion's.
+- `--herringbone-relief` takes both flanks of both parts back at the middle. Flank line modifications are
+  given for one helix and mirrored; both fitted roots work as well.
+- The rack is one solid, and its own frame has the middle plane at z = 0. The DXF sections are those of the helical rack.
+
 ## Definitions
 
 - **Tooth.** The rack tooth is the basic rack tooth profile in the normal section (ISO 21771-1, 4.3.2 and 4.3.3):
@@ -138,7 +156,7 @@ part along the other at the smaller distance, and find the root cleared everywhe
   the ends fall where they fall; a note says so.
 - **Hand.** A right-hand pinion has a left-hand rack, as an external gear pair.
 - **Frames.** *Rack alone*: the datum line is the x axis, a tooth is centred on x = 0 at face I, the teeth point to +y,
-  face I lies at z = 0 and the rack extends to z = −b. *In mesh*: the pinion's axis at (`x_0`, `y_0`), the rack below
+  face I lies at z = 0 and the rack extends to z = −b (herringbone: from z = b/2 to −b/2). *In mesh*: the pinion's axis at (`x_0`, `y_0`), the rack below
   it, a rack tooth on the line of centres.
 - **Pin.** The report gives the height over a pin in a tooth space, from the back of the rack, with the pin that touches
   both flanks at the datum line (without modification; between modified flanks the same pin lies deeper).
@@ -162,7 +180,7 @@ The rack is exact: lines and arcs in the normal section. In the transverse secti
 ellipses, in the DXF as ELLIPSE entities. So the tip round of a helical rack is `e·m_n` measured normal to its teeth,
 while FGPG draws that of a helical gear as an arc in the transverse section. A relieved flank is two or three lines, and
 with a crowning each piece is an exact parabola (in the DXF a SPLINE of degree 2). The solid has planes and cylinders
-only, and parabolic cylinders with a crowning. With flank line modifications it is lofted through transverse sections
+only, and parabolic cylinders with a crowning. With flank line modifications, and on a herringbone rack, it is lofted through transverse sections
 (measured: within 0.0001 µm of the exact flank). The normal section in the DXF is drawn without the flank line
 modifications, the section in mesh with those at the pinion's face I. `--step-tolerance` makes the
 pinion lighter, as for a gear pair, and leaves the rack as it is.
