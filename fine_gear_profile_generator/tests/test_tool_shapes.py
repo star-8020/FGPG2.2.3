@@ -17,7 +17,7 @@ from matplotlib.path import Path
 from scipy.spatial import cKDTree
 
 from fine_gear_profile_generator import cad, main
-from fine_gear_profile_generator.core import gear_core, skiving, tool_shapes
+from fine_gear_profile_generator.core import gear_core, segmentation, skiving, tool_shapes
 from fine_gear_profile_generator.core.models import (GearPairParameters, GearSpec, SegmentationSettings,
                                                      ShaperCutterParameters, SkivingCutterParameters)
 from fine_gear_profile_generator.io import tool_exporter
@@ -300,6 +300,7 @@ class ExportedToolsCutTheDrawnGears(unittest.TestCase):
                 self.assertAlmostEqual(-depth.min(), tool.value("left_in_root_mm"), delta=3e-3)
 
 
+@split_cases
 class LargestBall(unittest.TestCase):
 
     def ball(self, **values):
@@ -332,6 +333,35 @@ class LargestBall(unittest.TestCase):
                 centre = np.append(point, 0.0) + factor * radius * n
                 deepest = max(deepest, factor * radius - np.linalg.norm(surface - centre, axis=1).min())
             self.assertEqual(deepest > 1e-5, cuts, (factor, deepest))
+
+    SPACES = {
+        "plain": {},
+        "tip_relief": {"tip_relief": 0.02, "tip_relief_diameter": 39.5},
+        "both_reliefs": {"tip_relief": 0.02, "tip_relief_diameter": 39.5,
+                         "root_relief": 0.01, "root_relief_diameter": 36.0},
+        "modified_ring": {"driven": GearSpec(-60, 0.0), **RING_MODS},
+    }
+
+    @for_cases(*SPACES)
+    def test_the_drawing_shows_the_exact_tooth_space(self, case):
+        """Also where a relief leaves a short flank of two points (issue #152: it was drawn as a chord)."""
+
+        params, result = pair(root_fillet_method="mating_optimized", **self.SPACES[case])
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        for tool, gear_type in zip(tool_shapes.pair_tools(params, result)[0], ("driver", "driven"), strict=True):
+            path = tool_exporter.write_dxf(tool, os.path.join(folder.name, gear_type + ".dxf"))
+            exact = np.vstack(segmentation.exact_curves(result.section, gear_type, 4000))
+            if tool.gear.internal:      # drawn with the ring tooth on +x
+                exact = turned(exact, -np.pi / tool.gear.teeth)
+            exact = segmentation._Exact.of_points(exact)
+            splines = [e for e in ezdxf.readfile(path).modelspace() if e.dxf.layer == "TOOTH_SPACE"]
+            # No spline runs over the corner where a relief starts: that takes hundreds of points.
+            self.assertLess(max(len(e.fit_points) for e in splines), 100)
+            drawn = np.vstack([[(p[0], p[1]) for p in e.construction_tool().approximate(300)] for e in splines])
+            either = np.minimum(exact.distance(drawn), exact.distance(drawn * [1.0, -1.0]))   # the one pitch or its image
+            self.assertLess(either.max(), 1.1e-4)
+            self.assertLess(np.abs(drawn[:, 1]).min(), 1e-9)    # both sides meet in the middle of the space
 
 
 class ToolChoice(unittest.TestCase):

@@ -209,15 +209,10 @@ def _draw_ball(msp: Modelspace, tool: ToolShape) -> None:
     """The ball at the place of the root where its radius of curvature is the smallest."""
 
     space = tool.gear
-    side, roles = tool_shapes.space_side(space, 400)
-    start = 0
-    for k in range(1, len(roles) + 1):
-        if k == len(roles) or roles[k] != roles[k - 1]:
-            part = side[start:k] if start == 0 else side[start - 1:k]
-            if len(part) > 3 and np.hypot(*(part[-1] - part[0])) > 1e-6:
-                for sign in (1.0, -1.0):
-                    _add_spline(msp, part * np.array([1.0, sign]), {"layer": SPACE_LAYER[0]})
-            start = k
+    for _, curve in tool_shapes.space_curves(space, 400):     # each on its own: a relief starts with a corner
+        if len(curve) > 3 and np.hypot(*(curve[-1] - curve[0])) > 1e-6:
+            for sign in (1.0, -1.0):
+                _add_spline(msp, curve * np.array([1.0, sign]), {"layer": SPACE_LAYER[0]})
     points, normals = tool_shapes.root_curve(space)
     at = int(np.argmax(np.cumsum(tool_shapes._on_fillet(space, points)) > 0.5 * np.sum(
         tool_shapes._on_fillet(space, points))))

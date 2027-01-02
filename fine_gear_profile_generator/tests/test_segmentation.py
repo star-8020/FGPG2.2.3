@@ -27,6 +27,19 @@ def with_tolerance(params, tolerance):
     return replace(params, segmentation=replace(params.segmentation, tolerance=tolerance))
 
 
+class TwoPointTests(unittest.TestCase):
+
+    def test_two_points_with_tangents_are_a_curve(self):
+        """A short curve of two points is read with its end tangents, as CAD and the STEP model do."""
+
+        t = np.array([0.0, 0.2])
+        points = 10.0 * np.column_stack([np.cos(t), np.sin(t)])
+        tangents = np.column_stack([-np.sin(t), np.cos(t)])
+        for read in (segmentation.step_reading(points, *tangents), segmentation.dxf_reading(points, tangents)):
+            self.assertLess(np.abs(np.hypot(*read.T) - 10.0).max(), 2e-4)     # the chord is 0.05 mm off
+        self.assertEqual(len(segmentation.dxf_reading(points)), 2)
+
+
 class ToleranceTests(unittest.TestCase):
 
     def test_counts_follow_the_gear_size_for_the_same_tolerance(self):

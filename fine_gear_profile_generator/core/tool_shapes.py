@@ -38,7 +38,7 @@ from scipy.optimize import brentq
 from . import segmentation, shaper_fillet, tool_curves
 from .gear_math import involute as _inv
 from .gear_space import FLANK_POINTS, RUN_ON, FlankPart, GearSpace, gear_space
-from .models import GearPairParameters, GearPairResult, ShaperCutterParameters, Spline
+from .models import Arc, GearPairParameters, GearPairResult, ShaperCutterParameters, Spline
 from .tool_curves import ToolCurve
 
 # Distance (x m_n) of the bottom of the tool's tooth space from the gear's tip circle.
@@ -738,10 +738,13 @@ def _on_fillet(space: GearSpace, points: np.ndarray) -> np.ndarray:
     return np.abs(radius - space.root_radius) > 1e-9 * space.root_radius
 
 
-def space_side(space: GearSpace, count: int = 400) -> Tuple[np.ndarray, List[str]]:
-    """The +y side of the drawn space from its middle to the tip, as points (and their roles)."""
+def space_curves(space: GearSpace, count: int = 400) -> List[Tuple[str, np.ndarray]]:
+    """The curves of the +y side of the drawn space from its middle to the tip: role and points of each.
 
-    parts, roles = [], []
+    Each curve of the drawing stays one of its own: where a relief starts, two curves of the
+    same flank meet at a corner."""
+
+    found: List[Tuple[str, np.ndarray]] = []
     for seg in space.profile.segments:
         points = seg.points(count)
         if isinstance(seg.curve, Spline) and seg.start_tangent is not None and seg.end_tangent is not None:
@@ -755,14 +758,42 @@ def space_side(space: GearSpace, count: int = 400) -> Tuple[np.ndarray, List[str
             polar = np.arctan2(points[:, 1], points[:, 0])
             points = points[(polar >= -1e-12) & (polar <= np.pi / space.teeth + 1e-12)]
         else:
+            if isinstance(seg.curve, Arc) and points[0, 1] < 0 < points[-1, 1]:
+                points = _from_axis(seg.curve, count)
             points = points[points[:, 1] >= -1e-12]
         if len(points) > 1:
-            parts.append(points)
-            roles += [seg.role] * len(points)
-    points = np.vstack(parts)
-    polar = np.arctan2(points[:, 1], points[:, 0])
-    order = np.argsort(polar, kind="stable") if space.internal else np.arange(len(points))
-    return points[order], [roles[i] for i in order]
+            found.append((seg.role, points))
+    if space.internal:
+        # The ring's chain may run towards the middle of the space: outwards like the rest.
+        def polar_of(points):
+            return np.arctan2(points[:, 1], points[:, 0])
+
+        found = [(role, points[np.argsort(polar_of(points), kind="stable")]) for role, points in found]
+        found.sort(key=lambda curve: float(polar_of(curve[1]).mean()))
+    return found
+
+
+def _from_axis(arc: Arc, count: int) -> np.ndarray:
+    """``count`` points of an arc that passes the x axis upwards, from the axis to its upper end."""
+
+    (x, y), r = arc.center, arc.radius
+    low, high = sorted((arc.start_angle, arc.end_angle))
+    crossings = [np.arcsin(-y / r), np.pi - np.arcsin(-y / r)]
+    crossings = [a + 2 * np.pi * k for a in crossings for k in (-1, 0, 1)]
+    at = next(a for a in crossings if low < a < high)
+    upper = high if y + r * np.sin(high) > 0 else low
+    t = np.linspace(at, upper, count)
+    points = np.column_stack([x + r * np.cos(t), y + r * np.sin(t)])
+    points[0, 1] = 0.0
+    return points
+
+
+def space_side(space: GearSpace, count: int = 400) -> Tuple[np.ndarray, List[str]]:
+    """:func:`space_curves` as one row of points (and their roles)."""
+
+    curves = space_curves(space, count)
+    return (np.vstack([points for _, points in curves]),
+            [role for role, points in curves for _ in range(len(points))])
 
 
 def _ball(space: GearSpace) -> ToolShape:
