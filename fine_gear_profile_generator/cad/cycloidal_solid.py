@@ -7,7 +7,7 @@ else exact circles and cylinders.  Faces at z = 0, the parts towards -z; lengths
 from __future__ import annotations
 
 import os
-from typing import List, Tuple
+from typing import List, Optional, Tuple
 
 from . import require
 
@@ -35,10 +35,13 @@ def disc_solid(drive: CycloidalDrive, disc: int = 0) -> TopoDS_Shape:
     return _prism(drive.disc_outline(disc), drive.asked.disc_width)
 
 
-def pin_solid(drive: CycloidalDrive, diameter: float) -> TopoDS_Shape:
-    """A ring pin or an output pin, as long as the stack of discs, about the z axis."""
+def pin_solid(drive: CycloidalDrive, diameter: float, bore: Optional[float] = None,
+              length: Optional[float] = None) -> TopoDS_Shape:
+    """A ring pin or an output pin about the z axis, as long as the stack of discs unless ``length`` is given."""
 
-    return _prism(GearOutline(outer=[circle("pin", (0.0, 0.0), 0.5 * float(diameter))]), drive.stack_width)
+    holes = [] if bore is None else [[circle("bore", (0.0, 0.0), 0.5 * float(bore))]]
+    return _prism(GearOutline(outer=[circle("pin", (0.0, 0.0), 0.5 * float(diameter))], holes=holes),
+                  drive.stack_width if length is None else length)
 
 
 def drive_solids(drive: CycloidalDrive) -> List[Tuple[str, TopoDS_Shape]]:
@@ -50,9 +53,15 @@ def drive_solids(drive: CycloidalDrive) -> List[Tuple[str, TopoDS_Shape]]:
         centre, turn = drive.disc_place(disc)
         out.append((f"Disc {disc + 1}", _moved(disc_solid(drive, disc), turn,
                                                -disc * (asked.disc_width + asked.disc_gap), centre)))
-    pin = pin_solid(drive, asked.pin_diameter)
-    out += [(f"Ring pin {k}", _moved(pin, 0.0, 0.0, (float(x), float(y))))
-            for k, (x, y) in enumerate(drive.pin_centres(), 1)]
+    if drive.seat_clearance and asked.discs > 1:       # each disc presses pins of its own back
+        pin = pin_solid(drive, asked.pin_diameter, asked.pin_bore, asked.disc_width)
+        out += [(f"Ring pin {k} of disc {disc + 1}", _moved(pin, 0.0, -disc * (asked.disc_width + asked.disc_gap),
+                                                            (float(x), float(y))))
+                for disc in range(asked.discs) for k, (x, y) in enumerate(drive.pin_centres(disc), 1)]
+    else:
+        pin = pin_solid(drive, asked.pin_diameter, asked.pin_bore)
+        out += [(f"Ring pin {k}", _moved(pin, 0.0, 0.0, (float(x), float(y))))
+                for k, (x, y) in enumerate(drive.pin_centres(), 1)]
     housing = drive.housing_outline()
     if housing is not None:
         out.append(("Housing", _prism(housing, drive.stack_width)))

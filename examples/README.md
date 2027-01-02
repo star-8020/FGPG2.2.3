@@ -15,6 +15,7 @@ parameter files.
 | [`planetary_set.json`](planetary_set.json) | Helical planetary set, 15°: sun 24, three planets 18, ring 60; ratio 3.5 |
 | [`cycloidal_reducer.json`](cycloidal_reducer.json) | Cycloidal reducer 11 to 1: 12 ring pins, two discs, 8 output pins |
 | [`cycloidal_without_play.json`](cycloidal_without_play.json) | The same without play: lobes searched for a torque of 120 N m, with their load |
+| [`cycloidal_hollow_pins.json`](cycloidal_hollow_pins.json) | Cycloidal reducer 39 to 1 with 40 hollow ring pins, whose bore is searched for errors of ±2 µm |
 
 Drawing and measurement data:
 
@@ -32,6 +33,7 @@ python -m fine_gear_profile_generator.main --headless --params examples/rack_and
 python -m fine_gear_profile_generator.main --headless --params examples/planetary_set.json --step
 python -m fine_gear_profile_generator.main --headless --params examples/cycloidal_reducer.json --step
 python -m fine_gear_profile_generator.main --headless --params examples/cycloidal_without_play.json
+python -m fine_gear_profile_generator.main --headless --params examples/cycloidal_hollow_pins.json
 ```
 
 With the cutting tools of both gears, here the shaper cutter and a skiving cutter with 25 teeth:

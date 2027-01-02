@@ -73,6 +73,8 @@ def export_drive_dxf(drive: CycloidalDrive, path: str, include_reference: bool =
                                      (drive.output_centres(), asked.output_pin_diameter, OUTPUT_LAYER[0])):
         for x, y in centres:
             msp.add_circle((float(x), float(y)), 0.5 * diameter, dxfattribs={"layer": layer})
+            if asked.pin_bore is not None and layer == PIN_LAYER[0]:
+                msp.add_circle((float(x), float(y)), 0.5 * asked.pin_bore, dxfattribs={"layer": layer})
     if housing:
         _add(msp, housing.loops, HOUSING_LAYER[0])
     if include_reference:
@@ -117,6 +119,8 @@ def export_image(drive: CycloidalDrive, path: str) -> str:
                                       (drive.output_centres(), drive.asked.output_pin_diameter, "darkorange")):
         for x, y in centres:
             draw([[cycloidal.circle("pin", (x, y), 0.5 * diameter)]], colour)
+            if drive.asked.pin_bore is not None and colour == "red":
+                draw([[cycloidal.circle("bore", (x, y), 0.5 * drive.asked.pin_bore)]], colour)
     housing = drive.housing_outline()
     if housing:
         draw(housing.loops, "black")
