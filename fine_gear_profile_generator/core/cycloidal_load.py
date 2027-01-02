@@ -96,6 +96,7 @@ class Setup:
     friction: float = 0.05
     bearing_stiffness: Optional[float] = None     # of the eccentric's bearing in one disc (N/mm); None: rigid
     pin_stiffness: Optional[float] = None         # of a pin in the housing (N/mm); None: rigid
+    pin_wall: Optional[float] = None              # of hollow pins (mm), whose give as a ring is in pin_stiffness
     output_pins: int = 0
     output_circle_radius: float = 0.0
     pin_error: float = 0.0                        # a pin stands up to this much (mm) nearer or farther
@@ -168,7 +169,9 @@ class Mesh:
         self._rounding = np.maximum(np.abs(curvature), flat)
         self._rounded = np.where(np.abs(curvature) > flat, np.sign(curvature), 0.0)
         # delta = F (a - 2 c ln F), from b^2 = F 4 / (pi B E' kappa).
-        self._a = self._c * (2 * np.log(16 * r / self._rounding) - 2
+        # A pin is pressed in against its centre, a hollow one against the middle of its wall.
+        depth = r if setup.pin_wall is None else min(r, 0.5 * setup.pin_wall)
+        self._a = self._c * (2 * np.log(16 * depth / self._rounding) - 2
                              - 2 * np.log(4 / (np.pi * B * self.reduced * self.relative)))
         if setup.pin_stiffness:
             self._a = self._a + 1 / setup.pin_stiffness

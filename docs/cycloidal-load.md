@@ -20,6 +20,10 @@ Without these options nothing changes.
 | `--cycloid-bearing-stiffness` | radial stiffness of the eccentric's bearing in one disc (N/µm; blank: rigid) |
 | `--cycloid-pin-stiffness` | stiffness of a ring pin in the housing (N/µm; blank: rigid) |
 | `--cycloid-pin-error` | each pin stands up to this much (mm) nearer or farther, at random (blank: 0) |
+| `--cycloid-pin-give` | `given`, or `searched`: how much the ring pins should give for their errors, see [Ring pins that give](#ring-pins-that-give) |
+| `--cycloid-pressure-limit` | with `searched`: the stiffest pins that keep the largest pressure below this (N/mm²) |
+| `--cycloid-pin-bore` | bore (mm) of hollow ring pins, 0.3 to 0.9 of their diameter; `--cycloid-pin-stiffness` is then that of the seats |
+| `--cycloid-seat-clearance` | the seats are larger than the pins by this radius (mm); blank: 0, or what hollow pins need |
 | `--cycloid-modulus` | elastic modulus of disc and pins (GPa; blank: 206) |
 
 With a searched profile `--cycloid-tip-clearance` is the least clearance at the tips and in the valleys. Files besides those of every
@@ -153,6 +157,66 @@ The theoretical profile without clearance cannot be made or assembled as it is: 
 and 0.57 N m, that of `balanced` 0.12 and 0.06 N m, and the largest pressures are 1315 and 1686 against 1244 and 1631 MPa. Such errors matter more than the
 choice of the curve: they decide how evenly the pins carry.
 
+## Ring pins that give
+
+The more pins, the thinner they are and the stiffer their contacts, and the fewer of them carry when their places are wrong by 1 or 2 µm. Pins that give
+by more than that share the load again. The output then turns further under the torque, and some lost motion comes back.
+
+`--cycloid-pin-give searched` tries pins from rigid to soft, each time with a profile made for them, and shows them all: pressure, force, wind-up, lost motion
+and hysteresis. It takes those with the least sum of largest pressure and wind-up, each as a share of that with rigid pins, and of nearly equal ones (1 %) the softer.
+This weighting is FGPG's choice; `--cycloid-pressure-limit` sets a limit instead. It needs `--cycloid-pin-error`, and takes about ten times as long as a searched profile.
+
+Example: errors of ±2 µm, `balanced`, 60 N m on a disc of 10 mm, pin circle 90 mm, bearing 300 N/µm; rigid pins → pins found.
+
+| Pins | 12 of 10 mm | 20 of 6 mm | 40 of 3 mm | 80 of 1.5 mm |
+|---|---|---|---|---|
+| bore found, mm | solid | 3.1 | 1.81 | 1.01 |
+| give, N/µm | rigid | 201 | 111 | 61 |
+| largest pressure, MPa | 1244 | 1427 → 1112 | 1737 → 1172 | 2073 → 1221 |
+| largest force, N | 1545 | 1136 → 699 | 894 → 412 | 693 → 229 |
+| as even as this many pins loaded alike | 4.9 | 4.8 → 8.3 | 6.2 → 14.3 | 9.4 → 25.6 |
+| wind-up, arc min | 1.87 | 1.51 → 1.71 | 1.25 → 1.50 | 1.12 → 1.44 |
+| lost motion, arc min | 0.13 | 0.11 → 0.16 | 0.08 → 0.13 | 0.07 → 0.12 |
+| hysteresis at half the torque, arc min | 0.25 | 0.11 → 0.16 | 0.09 → 0.14 | 0.09 → 0.13 |
+| drag at rest, N m | 0.12 | 0.032 → 0.018 | 0.026 → 0.011 | 0.022 → 0.006 |
+| stress in the bore under the disc, MPa | | 177 | 313 | 518 |
+
+With 12 pins nothing is gained. With 40 and 80 the pressure falls by a third and more; the hysteresis under load grows, because more pins rub, and goes with the coefficient of friction as before.
+
+### Hollow pins
+
+A hollow pin gives as a ring between two opposite forces. Its give and its stresses are those of a thick ring (Roark's Formulas, table 9.2, case 1 [14]), in plane strain on the
+width of one disc. With `R` the mean radius, `t` the wall, `e = R − t / ln(r_outside / r_bore)`, `α = e / R`, `β = 2.4 (1 + ν) α`, `k₁ = 1 − α + β`, `k₂ = 1 − α`:
+
+`1 / k = R³ (π k₁ / 4 − 2 k₂² / π) / (E / (1 − ν²) · B t e R)`, moment under the disc `F R k₂ / π`
+
+The stiffness depends only on the width and on bore / diameter, not on the size. Against the exact solution for a tube (Michell's series, in the tests) the ring gives up to 16 % more at a
+bore of half the diameter and 4 % more at 0.7; its stresses are within 11 %. The contact presses a hollow pin in against the middle of its wall instead of its centre (FGPG's choice).
+The stress is at the largest force; the pin turns in service, so each place sees it change between the values under the disc and a quarter turn away. For comparison, a fatigue limit of 684 MPa is used for
+bearing steel in the bore of hollow rollers [15]. FGPG gives no verdict on life.
+
+**The seat decides whether a hollow pin gives at all.** It has to widen sideways. In a half round seat without clearance it cannot and is 11 times stiffer. The seat must be larger by the radius
+
+`c = F / k · (1 / π) / (π / 4 − 2 / π) = 2.14 F / k`
+
+so that the pin stands on the bottom of its seat alone; that is 6 to 14 µm in these examples. FGPG sets it for the largest force when none is given, and warns when the one given is smaller.
+
+**It costs no play.** The disc presses each pin back to the bottom of its seat, so the pin's centre lies `c` from the seat's, straight away from the disc: as if a pin of the radius `r − c`
+stood in the seat's centre. The disc is made for that one, a little larger. In the files the pins are drawn where the disc presses them. This needs:
+
+- pins of its own for each disc, as long as it is wide, since two discs press a pin back in different directions;
+- this clearance as exactly as the pins' places: an error of it is an error of the place;
+- something that keeps the pins from falling out of their seats where the disc leaves them.
+
+Give found that is less than that of any hollow pin (bore 0.3) is reported as a stiffness, to be had from the seats or the bending of the pins.
+
+### Earlier work on pins that give
+
+- CN 2 056 202 U (filed 1989, lapsed 1992): a cycloidal reducer with tubes as ring pins that give radially, in grooves slightly larger than the pins.
+- US 11 359 670 B2 (application PCT/CN2018/090756 of 2018, shown as in force): ring pins of closely wound steel strip that give by 2 to 5 µm and so take up errors.
+
+They are listed as what was there before; FGPG says nothing about rights. Look into them before making or selling a drive with such pins.
+
 ## What it takes to make one
 
 - The profile departs from the theoretical one by 1 µm in the small example and by up to 3 µm in the large one. Disc and pins have to be ground and sorted to about 1 µm for it to mean anything; choose the preload near the error of the
@@ -181,6 +245,8 @@ bearings, the output holes and the seals adds to the hysteresis of the drive.
 11. J. Padgurskas et al., *Lubricants* 13 (2025) 268 (open access).
 12. *Machines* 11 (2023) 775, doi:10.3390/machines11080775; *Applied Sciences* 14 (2024) 845 (both open access); Chinese patent CN 110414056 B (shown as lapsed, fee not paid, in October 2026).
 13. *Lubricants* 14 (2026) 427 (open access).
+14. W. C. Young, R. G. Budynas, *Roark's Formulas for Stress and Strain*, 7th edition, table 9.2, case 1 (read as quoted by engineersedge.com).
+15. P. H. Darji, D. P. Vakharia, optimum hollowness of hollow cylindrical roller bearings, in *Finite Element Analysis: Applications in Mechanical Engineering*, InTech, 2012 (open access); the limit is theirs from Harris and Kotzalas.
 
 Three patents on drives that adjust their play, US 10 926 792, US 6 948 402 and US 12 013 013, could not be opened, so nothing here says what they cover. This is no search for rights.
 
@@ -188,4 +254,5 @@ Three patents on drives that adjust their play, US 10 926 792, US 6 948 402 and 
 
 `tests/test_cycloidal_load.py` holds cases 1 and 2 to the published values, solves a position again pin by pin with a root finder, checks the balance of
 forces and torque, the slopes of the search against differences, and leads a pin past the drawn lobe of the DXF by the motion alone: its distance is the curve of the record
-within 0.12 µm.
+within 0.12 µm. `tests/test_cycloidal_pins.py` holds the ring formulas to the exact solution, solves a ring in a half round seat, and finds the
+clearance of the profile between disc and pressed back pins in the DXF.
