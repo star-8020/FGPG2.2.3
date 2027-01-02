@@ -1,0 +1,20 @@
+{
+  "module_m": 2.0,
+  "teeth_number_z": 18,
+  "offset_factor_x": 0.3,
+  "teeth_number_z2": 45,
+  "offset_factor_x2": -0.3,
+  "pressure_angle_alpha": 20.0,
+  "addendum_factor_a": 1.0,
+  "dedendum_factor_d": 1.25,
+  "hob_edge_radius_c": 0.25,
+  "tooth_edge_radius_e": 0.1,
+  "backlash_factor_b": 0.025,
+  "face_width": 20.0,
+  "bore_diameter": 12.0,
+  "bore_diameter2": 20.0,
+  "thickness_upper_esns": -0.03,
+  "thickness_lower_esni": -0.06,
+  "thickness_upper_esns2": -0.04,
+  "thickness_lower_esni2": -0.08
+}

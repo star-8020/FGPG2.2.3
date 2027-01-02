@@ -44,6 +44,15 @@ NOT_FOR_RACK = (
     'tool_entry', 'tool_holder', 'tool_length', *(f.attr for f in RATING_FIELDS))
 
 
+class HelpFormatter(argparse.HelpFormatter):
+    """The usual help, with the lines of the examples at its end left as they are."""
+
+    def _fill_text(self, text: str, width: int, indent: str) -> str:
+        if text.startswith("examples:"):
+            return "".join(indent + line for line in text.splitlines(keepends=True))
+        return super()._fill_text(text, width, indent)
+
+
 class OptionParser(argparse.ArgumentParser):
     """An argument parser whose errors say what is wrong, not the usage of a hundred options."""
 

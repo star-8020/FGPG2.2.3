@@ -1,0 +1,18 @@
+{
+  "module_m": 3.0,
+  "teeth_number_z": 15,
+  "offset_factor_x": 0.3,
+  "teeth_number_z2": 40,
+  "offset_factor_x2": 0.0,
+  "pressure_angle_alpha": 20.0,
+  "addendum_factor_a": 1.0,
+  "dedendum_factor_d": 1.25,
+  "hob_edge_radius_c": 0.25,
+  "tooth_edge_radius_e": 0.1,
+  "backlash_factor_b": 0.04,
+  "root_fillet_method": "mating_optimized",
+  "mating_allowance": 0.05,
+  "face_width": 25.0,
+  "bore_diameter": 15.0,
+  "bore_diameter2": 25.0
+}

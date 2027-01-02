@@ -92,6 +92,9 @@ python -m fine_gear_profile_generator.main --headless --addendum-2 0.8 --dedendu
 python -m fine_gear_profile_generator.main --headless --thickness-upper -0.05 --thickness-lower -0.12   # see "Tooth thickness limits" in docs/gear-data.md
 ```
 
+[`examples/`](examples/README.md) holds ready-made parameter files for typical gears (spur, helical, internal,
+herringbone, rack, highest root strength) with the commands to run them, and `--help` lists all options by subject.
+
 Without `--params` a headless run uses the defaults in `config.json`. `--params FILE` reads the
 same files as the GUI's **Load**: a saved parameter file, an old `Inputs.dat` or a result
 `.json`, so a result can be run again headless (the run record of the new run holds the same
@@ -131,7 +134,7 @@ have with `--rack`, or an option without the
 one it depends on (`--helix-hand` without a helix angle, `--cutter-teeth` without a shaper
 fillet, `--herringbone-gap` without `--herringbone` ...). Values in `config.json` or a parameter
 file may stay unused. An unknown option or a wrong value stops the run with the reason in one line,
-the nearest option names if there are any, and exit code 2; `--help` lists all options.
+the nearest option names if there are any, and exit code 2; `--help` lists all options by subject, with examples.
 
 The DXF holds each gear on its own layer, so either can be hidden, locked or recoloured in CAD:
 `GEAR_1` (blue) and `GEAR_2` (red); the entities take the layer colour. Each gear is one closed
