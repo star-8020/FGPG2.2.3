@@ -163,7 +163,7 @@ def export_load_image(drive: CycloidalDrive, path: str) -> str:
         ax.spines[["top", "right"]].set_visible(False)
     for ax, text in zip(axes, ("Clearance (um)", "Force on a pin (N)", "Contact pressure (MPa)"), strict=True):
         ax.set_title(text, loc="left", fontsize=10)
-    axes[0].legend(loc="upper right", fontsize=9, frameon=False, markerscale=4)
+    axes[1].legend(loc="upper center", bbox_to_anchor=(0.6, 1.0), fontsize=9, frameon=False, markerscale=4)
     axes[2].set_xlabel("Place on the lobe, psi (deg): 0 valley, 180 tip")
     axes[2].set_xticks(range(-180, 181, 45))
     fig.suptitle(f"Loaded contact at {drive.asked.torque:g} N m", x=0.02, ha="left")

@@ -41,21 +41,27 @@ POSITIONS, ERROR_POSITIONS, SEARCH_ERROR_POSITIONS = 24, 240, 48
 ERROR_SEED = 1
 # A pin counts as loaded from this share of the largest force at the time.
 LOADED = 0.01
+# Depth (mm) from which a pin is pressed in.
+NOTHING = 1e-12
 # Lost motion is read at this share of the torque, each way.
 LOST_MOTION_AT = 0.03
 
 # The search: number of cosine terms, and the power of the mean that stands for the largest force and pressure.
-TERMS, POWER = 7, 8
+TERMS, POWER = 7, 12
 # Where the lobe must touch to have no play, as shares of the angle psi with the greatest lever; the best one is taken.
 TOUCHING = (0.5, 0.65, 0.8, 1.0)
-# A relief may take at most this share of the relative curvature away (the contact would become a wide fit).
-LEAST_CURVATURE = 0.5
+# A relief may bring the relative curvature to between these shares of what it was: less would be a wide fit in a hollow,
+# more an edge.
+LEAST_CURVATURE, MOST_CURVATURE = 0.5, 1.5
+# Weight of the clearance itself (its mean square over the wind-up at the torque, squared), so that what no pin needs
+# is not taken off.
+NEEDLESS = 2e-3
 # What is made small, by aim: the largest pressure, the largest force, the lost motion at LOST_MOTION_AT of the
 # torque, and the friction without torque and at the torque; each as a share of what the theoretical profile without
 # clearance has (the lost motion of its turn, both frictions of its friction, all at the full torque).
 AIMS: Dict[str, Tuple[float, float, float, float, float]] = {
-    "balanced": (1.0, 2.0, 1.0, 1.0, 0.0), "even_force": (0.0, 1.0, 1.0, 1.0, 0.0),
-    "low_pressure": (1.0, 0.3, 1.0, 1.0, 0.0), "low_friction": (0.5, 0.5, 1.0, 1.0, 1.0)}
+    "balanced": (1.0, 2.0, 0.5, 0.5, 0.0), "even_force": (0.0, 3.0, 1.0, 0.5, 0.0),
+    "low_pressure": (2.0, 0.3, 1.0, 0.5, 0.0), "low_friction": (0.5, 0.5, 1.0, 0.5, 1.0)}
 
 
 @dataclass(frozen=True)
@@ -166,6 +172,9 @@ class Mesh:
                              - 2 * np.log(4 / (np.pi * B * self.reduced * self.relative)))
         if setup.pin_stiffness:
             self._a = self._a + 1 / setup.pin_stiffness
+        # Largest force of the formula: half the width of the contact, b, is half the smaller of the two radii.
+        self._most = (0.5 * np.minimum(r, 1 / self._rounding)) ** 2 * np.pi * B * self.reduced * self.relative / 4
+        self._most_depth = self._most * (self._a - 2 * self._c * np.log(self._most))
         self._scale = setup.eccentricity * setup.lobes      # greatest lever: the turn is reckoned in mm there
         self._rows = np.stack([places.lever / self._scale, places.nx, places.ny], axis=-1)
         # Force of the output pins on the disc per torque, either way: they stand on the side of their holes
@@ -183,18 +192,23 @@ class Mesh:
     def _contact(self, depth: np.ndarray) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
         """Force, stiffness and energy of every pin pressed in by ``depth``."""
 
-        on = depth > 1e-10
-        d, c2 = np.where(on, depth, 1e-10), 2 * self._c
-        f = d / (self._a - c2 * np.log(100.0))
+        on = depth > NOTHING
+        d, c2 = np.where(on, depth, NOTHING), 2 * self._c
+        # Where the contact grows as wide as the pin the formula ends; the stiffness is held there.
+        f = np.minimum(d / np.maximum(self._a - c2 * np.log(100.0), c2), 0.5 * self._most)
         for _ in range(5):
             q = self._a - c2 * np.log(f)
-            f = np.maximum(f - (f * q - d) / (q - c2), 1e-3 * f)
+            f = np.clip(f - (f * q - d) / (q - c2), 1e-3 * f, self._most)
+        over = np.maximum(d - self._most_depth, 0.0)
         log = np.log(f)
         stiffness = 1 / (self._a - c2 * log - c2)
-        energy = f * d - 0.5 * f * f * (self._a - c2 * log + 0.5 * c2)
+        energy = np.where(over > 0, self._most * (self._most_depth + over) + 0.5 * stiffness * over ** 2, f * d) - (
+            0.5 * f * f * (self._a - c2 * log + 0.5 * c2))
+        f = f + stiffness * over
         return np.where(on, f, 0.0), np.where(on, stiffness, 0.0), np.where(on, energy, 0.0)
 
-    def balance(self, torque: float, rubbing: float = 0.0, start: Optional[State] = None) -> State:
+    def balance(self, torque: float, rubbing: float = 0.0, start: Optional[State] = None,
+                rounds: int = 60) -> State:
         """Balance at ``torque`` (N mm on this disc), for every position.
 
         ``rubbing``: 0 without friction, +1 (or a share of it) while the torque rises, -1 while it falls."""
@@ -212,7 +226,9 @@ class Mesh:
         if free == 3:
             own[1, 1] = own[2, 2] = s.bearing_stiffness
             load[:, 1:] = np.abs(T)[:, None] * self.side
-        if start is None:
+        if not T.any():
+            x = np.zeros((count, free))               # the middle of the play
+        elif start is None:
             x = np.zeros((count, free))
             low, high = np.full(count, -0.2), np.full(count, 0.2)
             for _ in range(18):                       # the turn with the disc's centre held
@@ -224,7 +240,7 @@ class Mesh:
             x = np.concatenate([start.turn[:, None] * self._scale, start.shift], axis=1)[:, :free]
 
         rub = rubbing * s.friction * places.friction_lever / self._scale
-        small = 1e-7 * (np.abs(load).sum(1) + 1e-3 * abs(s.torque) / self._scale)
+        small = 1e-7 * np.abs(load).sum(1) + 1e-8 * abs(s.torque) / self._scale
 
         def look(x):
             f, k, w = self._contact(np.einsum('ij,ikj->ik', x, J) - self.gap)
@@ -234,7 +250,7 @@ class Mesh:
             return f, k, rest, energy
 
         f, k, rest, energy = look(x)
-        for _ in range(60):
+        for _ in range(rounds):
             size = np.abs(rest).max(1)
             going = size > small
             if not going.any():
@@ -244,7 +260,7 @@ class Mesh:
             step = -np.linalg.solve(H, rest[..., None])[..., 0] * going[:, None]
             down = (rest * step).sum(1)
             part = np.ones(count)
-            for _ in range(30):
+            for _ in range(8 if rubbing else 30):
                 trial = look(x + part[:, None] * step)
                 # Without friction the energy must fall; with it, what is left of the balance.
                 bad = going & (np.abs(trial[2]).max(1) > 0.9 * size) & (
@@ -261,11 +277,11 @@ class Mesh:
         """Balance with friction, while the torque rises (+1) or falls (-1), from the one without it.  A pin that alone
         touches near a tip or valley can hold the disc by friction; such a position keeps the turn without friction."""
 
-        free, found = start, self.balance(torque, direction, start)
+        free, found = start, self.balance(torque, direction, start, rounds=20)
         if found.converged:
             return found
-        for share in np.linspace(0.1, 1.0, 10):      # little by little
-            start = self.balance(torque, share * direction, start)
+        for share in (0.2, 0.4, 0.6, 0.8, 1.0):      # little by little
+            start = self.balance(torque, share * direction, start, rounds=20)
         start.turn = np.where(start.balanced, start.turn, free.turn)
         return start
 
@@ -366,17 +382,22 @@ def best_relief(setup: Setup, aim: str = "balanced", least: float = 0.0, tip: fl
     near = np.argsort(np.abs(search.places.psi), axis=None)[::max(1, search.places.psi.size // 90)]
     curvature = (1 / setup.pin_radius + search.places.curvature).ravel()[near]
     bends = search.bends.reshape(-1, TERMS)[near]
+    wind_up = search.unit[2] * setup.eccentricity * setup.lobes     # mm at the greatest lever
     micro = 1e-3                       # the search runs in micrometres
 
     def worth(x):
         values, slopes, _ = search.measure(x * micro)
-        return float(weight @ (values / search.unit)), (weight / search.unit) @ slopes * micro
+        clear = grid @ x * micro / wind_up
+        return (float(weight @ (values / search.unit)) + NEEDLESS * float(np.mean(clear ** 2)),
+                (weight / search.unit) @ slopes * micro + 2 * NEEDLESS * micro / wind_up * (clear @ grid) / len(clear))
 
     limits = [(grid, least), (grid[[0, -1]], max(tip, least))]
     conditions = [dict(type='ineq', fun=lambda x, a=a, low=low: a @ x - low / micro, jac=lambda x, a=a: a)
                   for a, low in limits]
     conditions.append(dict(type='ineq', fun=lambda x: 10 * ((1 - LEAST_CURVATURE) * curvature + bends @ x * micro),
                            jac=lambda x: 10 * micro * bends))
+    conditions.append(dict(type='ineq', fun=lambda x: 10 * ((MOST_CURVATURE - 1) * curvature - bends @ x * micro),
+                           jac=lambda x: -10 * micro * bends))
     steepest = float(np.arccos(setup.eccentricity * setup.pins / setup.pin_circle_radius))
     half = np.pi / setup.pins
     best = None
@@ -431,6 +452,7 @@ class LoadResult:
     hysteresis_at_half: float       # the same at half the torque
     friction_share: float           # friction torque of the held eccentric / torque
     rest_pressure: float            # without torque
+    width: float                    # largest half width of a contact / radius of the pins
     rest_drag: float                # friction at the eccentric without torque, all discs (N mm)
     converged: bool
 
@@ -478,5 +500,7 @@ def examine(setup: Setup, mesh_at: Callable[[Places, np.ndarray], Mesh]) -> Load
         hysteresis_at_half=float((falling_half.turn - rising_half.turn).mean()),
         friction_share=setup.friction * float((force * places.friction_lever).sum(1).mean()) / torque,
         rest_pressure=float(mesh.pressure(none.force).max(1).mean()),
+        width=float(np.sqrt(force.max() and (4 * force / (np.pi * setup.width * mesh.reduced * mesh.relative)).max())
+                    / setup.pin_radius),
         rest_drag=setup.discs * setup.friction * float((none.force * places.rolling_lever).sum(1).mean()) / setup.lobes,
         converged=all(one.converged for one in states))

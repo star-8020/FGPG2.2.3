@@ -726,6 +726,8 @@ def make_drive(asked: CycloidalParameters, shape_tolerance: Optional[float] = No
                          "a smaller eccentricity or a larger pin circle help.")
     relief = searched_relief(asked) if asked.searched else None
     lobe, error = _lobe(DiscCurve(made, r + dr, relief), tolerance)
+    if relief is not None and error > tolerance:       # measured a little more finely than it was fitted
+        lobe, error = _lobe(DiscCurve(made, r + dr, relief), 0.7 * tolerance)
     reach = R + dR + 2 * e - (r + dr)      # of the lobes from the axis of the drive
     bore = max(R, reach + HOUSING_CLEARANCE * r) if asked.housing_bore is None else 0.5 * float(asked.housing_bore)
     outside = R + HOUSING_WALL * r if asked.housing_diameter is None else 0.5 * float(asked.housing_diameter)
@@ -746,6 +748,9 @@ def _load(drive: CycloidalDrive) -> None:
     drive.load_theoretical = cycloidal_load.examine(setup, plain.load_mesh)
     if not drive.load.converged:
         drive.warnings.append("Load: no balance was found in some positions; take its values as rough ones.")
+    if drive.load.width > 0.3:
+        drive.warnings.append(f"Load: the widest contact is {2 * drive.load.width:.2f} pin radii wide; Hertz's formulas are for "
+                              "narrow contacts, so the torque is too high for them or a hollow fits the pin too closely.")
     if drive.load.fewest < 2:
         drive.notes.append("Load: in some positions a single ring pin carries the torque of a disc.")
     if setup.bearing_stiffness is None:
