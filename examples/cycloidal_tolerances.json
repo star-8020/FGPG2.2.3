@@ -1,0 +1,20 @@
+{
+  "cycloid": "on",
+  "cycloid_pins": 12,
+  "cycloid_pin_circle": 90.0,
+  "cycloid_pin_diameter": 10.0,
+  "cycloid_eccentricity": 2.0,
+  "cycloid_disc_width": 10.0,
+  "cycloid_bore": 25.0,
+  "cycloid_output_pins": 8,
+  "cycloid_output_circle": 52.0,
+  "cycloid_output_pin_diameter": 6.0,
+  "cycloid_housing_diameter": 120.0,
+  "cycloid_torque": 60.0,
+  "cycloid_profile": "balanced",
+  "cycloid_preload": 0.005,
+  "cycloid_bearing_stiffness": 300.0,
+  "cycloid_elasticity": "whole",
+  "cycloid_disc_error": 0.008,
+  "cycloid_tolerance_band": "on"
+}

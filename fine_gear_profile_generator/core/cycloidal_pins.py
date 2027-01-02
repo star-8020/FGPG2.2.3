@@ -112,6 +112,8 @@ class Tried:
 
     stiffness: Optional[float]
     load: LoadResult
+    preload: Optional[float] = None     # mm, where it was searched too
+    stands: Optional[float] = None      # form error of the discs (mm, +/-) that this design stands
 
     def worth(self, rigid: LoadResult) -> float:
         """Largest pressure and turn under the torque, each as a share of that with rigid pins, added."""

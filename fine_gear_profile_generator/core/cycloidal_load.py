@@ -21,7 +21,8 @@ at the same torque is the hysteresis.
 
 FGPG's own choices, not taken from a source: that ``rho`` counts as at most ``FLAT`` pin radii in the approach (a flat
 or hollow place would have none), the random errors of the pins' places, and everything about the search.
-Left out: the errors of the disc itself, tilting, the output pins' own give, warmth, the oil film, and that a
+Here the housing, the disc's body and the output pins are rigid; :mod:`.cycloidal_stack` lets them give too, and
+:mod:`.cycloidal_tolerance` has the errors of the discs.  Left out: tilting, warmth, the oil film, and that a
 contact first creeps before it slides (so the hysteresis is that of full sliding).
 Lengths in mm, forces in N, angles in rad, torque in N mm.
 """
@@ -33,6 +34,8 @@ from typing import Callable, Dict, List, Optional, Tuple
 
 import numpy as np
 from scipy.optimize import minimize
+
+from .cycloidal_body import Bodies
 
 # The disc's radius at a contact counts as at most this many pin radii in the approach of the two bodies.
 FLAT = 2.0
@@ -100,6 +103,21 @@ class Setup:
     output_pins: int = 0
     output_circle_radius: float = 0.0
     pin_error: float = 0.0                        # a pin stands up to this much (mm) nearer or farther
+    disc_error: float = 0.0                       # the edge of a disc is up to this much (mm) off
+    size_error: float = 0.0                       # and all of it by up to this much (mm)
+    bodies: Optional[Bodies] = None               # housing, discs and output pins that give; None: they are rigid
+
+    @property
+    def uncertain(self) -> bool:
+        """Whether there are errors, so that the largest values are those of 95 of 100 positions."""
+
+        return bool(self.pin_error or self.disc_error or self.size_error)
+
+    @property
+    def together(self) -> int:
+        """Discs that are calculated at once."""
+
+        return 1 if self.bodies is None else self.discs
 
     @property
     def lobes(self) -> int:
@@ -189,24 +207,36 @@ class Mesh:
             push = -places.eccentric * arm.sum(1) / (arm ** 2).sum(1)
             self.side = np.stack([push.real, push.imag], axis=-1)
 
+    def bearing_load(self, state: State, torque: float) -> np.ndarray:
+        """Force of the eccentric's bearing on the disc, for every position."""
+
+        pull = np.stack([(state.force * self.places.nx).sum(1), (state.force * self.places.ny).sum(1)], axis=-1)
+        return np.hypot(*(pull - torque * self.side).T)
+
+    def output_load(self, state: State) -> Tuple[float, float]:
+        """Largest force of an output pin (N) and its bending stress (N/mm^2): only known where they give."""
+
+        return 0.0, 0.0
+
     def pressure(self, force: np.ndarray) -> np.ndarray:
         return np.sqrt(force * self.reduced * self.relative / (np.pi * self.setup.width))
 
-    def _contact(self, depth: np.ndarray) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
-        """Force, stiffness and energy of every pin pressed in by ``depth``."""
+    def _contact(self, depth: np.ndarray, at=slice(None)) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """Force, stiffness and energy of every pin pressed in by ``depth``, in the positions ``at``."""
 
+        a, most, most_depth = self._a[at], self._most[at], self._most_depth[at]
         on = depth > NOTHING
         d, c2 = np.where(on, depth, NOTHING), 2 * self._c
         # Where the contact grows as wide as the pin the formula ends; the stiffness is held there.
-        f = np.minimum(d / np.maximum(self._a - c2 * np.log(100.0), c2), 0.5 * self._most)
+        f = np.minimum(d / np.maximum(a - c2 * np.log(100.0), c2), 0.5 * most)
         for _ in range(5):
-            q = self._a - c2 * np.log(f)
-            f = np.clip(f - (f * q - d) / (q - c2), 1e-3 * f, self._most)
-        over = np.maximum(d - self._most_depth, 0.0)
+            q = a - c2 * np.log(f)
+            f = np.clip(f - (f * q - d) / (q - c2), 1e-3 * f, most)
+        over = np.maximum(d - most_depth, 0.0)
         log = np.log(f)
-        stiffness = 1 / (self._a - c2 * log - c2)
-        energy = np.where(over > 0, self._most * (self._most_depth + over) + 0.5 * stiffness * over ** 2, f * d) - (
-            0.5 * f * f * (self._a - c2 * log + 0.5 * c2))
+        stiffness = 1 / (a - c2 * log - c2)
+        energy = np.where(over > 0, most * (most_depth + over) + 0.5 * stiffness * over ** 2, f * d) - (
+            0.5 * f * f * (a - c2 * log + 0.5 * c2))
         f = f + stiffness * over
         return np.where(on, f, 0.0), np.where(on, stiffness, 0.0), np.where(on, energy, 0.0)
 
@@ -313,9 +343,40 @@ def errors(setup: Setup, count: int, seed: int = ERROR_SEED) -> np.ndarray:
     return np.random.default_rng(seed).uniform(-setup.pin_error, setup.pin_error, (count, setup.pins))
 
 
+def all_errors(setup: Setup, places: Places, seed: int = ERROR_SEED) -> np.ndarray:
+    """Clearance (mm) that the errors of pins and discs add at every place."""
+
+    found = np.tile(errors(setup, len(places.alpha), seed), setup.together)
+    if setup.disc_error or setup.size_error:
+        from .cycloidal_tolerance import disc_errors
+
+        found = found - disc_errors(setup, places.psi, seed)
+    return found
+
+
+def places_of(setup: Setup, positions: int) -> Places:
+    """The places of the discs that are calculated at once."""
+
+    if setup.bodies is None:
+        return Places(setup, positions)
+    from .cycloidal_stack import Stack
+
+    return Stack(setup, positions)
+
+
+def mesh_of(setup: Setup, places: Places, gap: np.ndarray, curvature: np.ndarray) -> Mesh:
+    """What balances the load: a disc in a rigid drive, or the whole reducer."""
+
+    if setup.bodies is None:
+        return Mesh(setup, places, gap, curvature)
+    from .cycloidal_stack import WholeMesh
+
+    return WholeMesh(setup, places, gap, curvature)
+
+
 def relieved_mesh(setup: Setup, places: Places, relief: Relief, error: np.ndarray) -> Mesh:
-    return Mesh(setup, places, relief(places.psi) + error,
-                places.curvature + places.bend(relief(places.psi, 1), relief(places.psi, 2)))
+    return mesh_of(setup, places, relief(places.psi) + error,
+                   places.curvature + places.bend(relief(places.psi, 1), relief(places.psi, 2)))
 
 
 # --- The search --------------------------------------------------------------------------------
@@ -324,8 +385,8 @@ class _Search:
     def __init__(self, setup: Setup):
         self.setup = setup
         self.torque = setup.torque / setup.discs
-        self.places = Places(setup, SEARCH_ERROR_POSITIONS if setup.pin_error else POSITIONS // 2)
-        self.error = errors(setup, len(self.places.alpha))
+        self.places = places_of(setup, SEARCH_ERROR_POSITIONS if setup.uncertain else POSITIONS // 2)
+        self.error = all_errors(setup, self.places)
         order = np.arange(TERMS)
         inner = np.multiply.outer(self.places.psi, order)
         self.waves = np.cos(inner)
@@ -458,13 +519,25 @@ class LoadResult:
     width: float                    # largest half width of a contact / radius of the pins
     rest_drag: float                # friction at the eccentric without torque, all discs (N mm)
     converged: bool
+    output_force: float = 0.0       # largest of an output pin on a disc, N; 0: not calculated
+    output_stress: float = 0.0      # its largest bending stress, N/mm^2
+
+
+def play_of(mesh: Mesh) -> np.ndarray:
+    """Angle (rad) by which the output can turn without load in every position, from flank to flank, the discs' centres held."""
+
+    lever = mesh.places.lever
+    with np.errstate(divide='ignore'):
+        reach = mesh.gap / np.maximum(np.abs(lever), 1e-12)
+    away = np.where(lever > 0, reach, np.inf).min(1), np.where(lever < 0, reach, np.inf).min(1)
+    return np.maximum(away[0], 0.0) + np.maximum(away[1], 0.0)
 
 
 def examine(setup: Setup, mesh_at: Callable[[Places, np.ndarray], Mesh]) -> LoadResult:
     """Load a disc; ``mesh_at`` gives its mesh for places and errors of the pins."""
 
-    places = Places(setup, ERROR_POSITIONS if setup.pin_error else POSITIONS)
-    mesh = mesh_at(places, errors(setup, len(places.alpha), ERROR_SEED + 1))
+    places = places_of(setup, ERROR_POSITIONS if setup.uncertain else POSITIONS)
+    mesh = mesh_at(places, all_errors(setup, places, ERROR_SEED + 1))
     torque = setup.torque / setup.discs
     full, half = mesh.balance(torque), mesh.balance(0.5 * torque)
     right, left = mesh.balance(LOST_MOTION_AT * torque), mesh.balance(-LOST_MOTION_AT * torque)
@@ -476,34 +549,33 @@ def examine(setup: Setup, mesh_at: Callable[[Places, np.ndarray], Mesh]) -> Load
     states = (full, half, right, left, none, up, down)
 
     force, pressure = full.force, mesh.pressure(full.force)
-    on = force > LOADED * force.max(1, keepdims=True)
+    each = force.reshape(-1, setup.pins), pressure.reshape(-1, setup.pins)          # (position and disc, pin)
+    on = each[0] > LOADED * each[0].max(1, keepdims=True)
     count = on.sum(1)
-    peak = (lambda v: float(np.quantile(v, 0.95))) if setup.pin_error else (lambda v: float(v.max()))
-    over = [float((v.max(1) * count / np.where(on, v, 0.0).sum(1)).mean()) for v in (force, pressure)]
-    with np.errstate(divide='ignore'):
-        reach = mesh.gap / np.maximum(np.abs(places.lever), 1e-12)
-    away = np.where(places.lever > 0, reach, np.inf).min(1), np.where(places.lever < 0, reach, np.inf).min(1)
-    play = np.maximum(away[0], 0.0) + np.maximum(away[1], 0.0)
+    peak = (lambda v: float(np.quantile(v, 0.95))) if setup.uncertain else (lambda v: float(v.max()))
+    over = [float((v.max(1) * count / np.where(on, v, 0.0).sum(1)).mean()) for v in each]
+    play = play_of(mesh)
     # Discs whose eccentrics stand apart meet the pins at other phases, which evens out the turn.
     turns = full.turn
-    if not setup.pin_error:
+    if not setup.uncertain and setup.together == 1:
         step = [round(k * setup.pins / setup.discs % 1.0 * len(turns)) for k in range(setup.discs)]
         turns = np.mean([np.roll(turns, -k) for k in step], axis=0)
-    pull = np.stack([(force * places.nx).sum(1), (force * places.ny).sum(1)], axis=-1) - torque * mesh.side
+    output = mesh.output_load(full)
     return LoadResult(
         setup=setup, psi=places.psi, gap=mesh.gap, force=force, pressure=pressure,
         peak_force=peak(force.max(1)), peak_pressure=peak(pressure.max(1)), loaded=float(count.mean()),
-        fewest=int(count.min()), equal=float((force.sum(1) ** 2 / (force ** 2).sum(1)).mean()),
-        force_over_mean=over[0], pressure_over_mean=over[1], bearing_force=float(np.hypot(*pull.T).mean()),
+        fewest=int(count.min()), equal=float((each[0].sum(1) ** 2 / (each[0] ** 2).sum(1)).mean()),
+        force_over_mean=over[0], pressure_over_mean=over[1], bearing_force=float(mesh.bearing_load(full, torque).mean()),
         turn=float(full.turn.mean()), transmission_error=float(np.ptp(turns)),
         stiffness=0.5 * setup.torque / float((full.turn - half.turn).mean()),
         play=float(play.mean()), largest_play=float(play.max()),
         lost_motion=float((right.turn - left.turn).mean()),
         hysteresis_at_zero=max(float((falling.turn - rising.turn).mean() - (up.turn - down.turn).mean()), 0.0),
         hysteresis_at_half=float((falling_half.turn - rising_half.turn).mean()),
-        friction_share=setup.friction * float((force * places.friction_lever).sum(1).mean()) / torque,
+        friction_share=setup.friction * float((force * places.friction_lever).sum(1).mean()) / (torque * setup.together),
         rest_pressure=float(mesh.pressure(none.force).max(1).mean()),
         width=float(np.sqrt(force.max() and (4 * force / (np.pi * setup.width * mesh.reduced * mesh.relative)).max())
                     / setup.pin_radius),
-        rest_drag=setup.discs * setup.friction * float((none.force * places.rolling_lever).sum(1).mean()) / setup.lobes,
-        converged=all(one.converged for one in states))
+        rest_drag=setup.discs / setup.together * setup.friction * float((none.force * places.rolling_lever).sum(1).mean())
+        / setup.lobes,
+        converged=all(one.converged for one in states), output_force=output[0], output_stress=output[1])
