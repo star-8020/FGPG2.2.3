@@ -97,6 +97,17 @@ What a gear pair has and a rack does not use is refused on the command line and 
 
 The place of the rack, the default sizes, the ends and the pin are FGPG's choices; the standard does not fix them.
 
+### Where another program may differ
+
+- **Tip round.** On a helical rack it is an arc `e·m_n` in the section normal to the teeth, on a helical gear an arc in the
+  transverse section. So the straight flank ends at a slightly other height than that of a gear with very many
+  teeth: for m_n = 1, β = 20°, e = 0.1 and an 18-tooth pinion the contact ratio over the drawn flanks is 1.5095 instead of 1.5112.
+- **Root.** The arc of a form tool. A rack cut with a pinion-type cutter has another root curve, which FGPG does not draw.
+- **Ends.** A rack given by its length can end in the middle of a tooth.
+- **Sharp tip and a shaped pinion.** A small shaper cutter leaves a higher root fillet than a rack does, and the
+  sharp tip of a rack (`--tooth-edge-2 0`) can run into it: by 0.0057 mm for m = 1, 14 teeth, a cutter with 20 teeth and no
+  backlash. The shapes stay as they are; the run warns.
+
 ## Shapes in the files
 
 The rack is exact: lines and arcs in the normal section. In the transverse section of a helical rack the arcs are
